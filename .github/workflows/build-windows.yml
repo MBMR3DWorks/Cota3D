@@ -1,0 +1,89 @@
+name: Build Windows (.exe + Portable .zip)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to attach Windows binaries to (leave empty to only upload workflow artifacts)"
+        required: false
+        default: "v1.0.0"
+  push:
+    branches:
+      - main
+    paths:
+      - "*.py"
+      - "assets/**"
+      - "Cota3D.spec"
+      - "Cota3D_Setup.iss"
+      - ".github/workflows/build-windows.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install "PySide6==6.8.3" "shiboken6==6.8.3" numpy cadquery-ocp pyinstaller
+
+      - name: Compile Cota3D.exe, Portable ZIP & Inno Setup Installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pyinstaller --noconfirm --clean Cota3D.spec
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit $LASTEXITCODE" }
+
+          if (-not (Test-Path 'dist\Cota3D\_internal\assets\help_interfaz.png')) {
+            throw "Missing bundled help images inside dist\Cota3D\_internal\assets"
+          }
+
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $portZip = 'release\Cota3D_v1.0_Portable_Win64.zip'
+          if (Test-Path $portZip) { Remove-Item -Force $portZip }
+          Compress-Archive -Path 'dist\Cota3D' -DestinationPath $portZip -CompressionLevel Optimal
+
+          $iscc = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup 6 ISCC.exe not found" }
+
+          & $iscc 'Cota3D_Setup.iss'
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit $LASTEXITCODE" }
+
+          Get-Item 'release\Instalar_Cota3D_v1.0.exe', $portZip | Select-Object Name, Length
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cota3D_v1.0_Windows_x64
+          path: |
+            release/Instalar_Cota3D_v1.0.exe
+            release/Cota3D_v1.0_Portable_Win64.zip
+
+      - name: Update GitHub Release assets
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' || github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.0.0' }}
+        run: |
+          if (gh release view $env:TAG 2>$null) {
+            gh release upload $env:TAG release\Instalar_Cota3D_v1.0.exe release\Cota3D_v1.0_Portable_Win64.zip --clobber
+          }
