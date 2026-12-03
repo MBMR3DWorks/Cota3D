@@ -16,7 +16,14 @@ import base64
 import json
 import math
 import os
+
+# Disable OpenBLAS multi-threading before importing numpy (prevents Windows 0xc0000005 under ThreadPoolExecutor/QThread)
+for _blas_env in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_blas_env, "1")
+
 import struct
+import threading
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -24,6 +31,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
+
+_OCP_LOCK = threading.RLock()
 
 # Detect available CAD backend: prefer standalone OCP (cadquery-ocp), fallback to FreeCAD
 CAD_BACKEND = "none"
@@ -208,6 +217,25 @@ def _rot_matrix_3x3(rx: int, ry: int, rz: int) -> np.ndarray:
     return m
 
 
+def _mat3_mul_pts(pts: np.ndarray, m3: np.ndarray) -> np.ndarray:
+    """Thread-safe (N, 3) @ m3.T without invoking OpenBLAS dgemm."""
+    x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
+    out = np.empty((len(pts), 3), dtype=np.float64)
+    out[:, 0] = x * m3[0, 0] + y * m3[0, 1] + z * m3[0, 2]
+    out[:, 1] = x * m3[1, 0] + y * m3[1, 1] + z * m3[1, 2]
+    out[:, 2] = x * m3[2, 0] + y * m3[2, 1] + z * m3[2, 2]
+    return out
+
+
+def _mat4_mul_pts(pts: np.ndarray, m4: np.ndarray) -> np.ndarray:
+    """Thread-safe affine (N, 3) transform by 4x4 matrix without OpenBLAS."""
+    out = _mat3_mul_pts(pts, m4[:3, :3])
+    out[:, 0] += m4[0, 3]
+    out[:, 1] += m4[1, 3]
+    out[:, 2] += m4[2, 3]
+    return out
+
+
 def _transform_vertices(
     verts: np.ndarray,
     up_axis: str = "Z",
@@ -223,18 +251,19 @@ def _transform_vertices(
         v = out
     rx, ry, rz = rot_deg
     if (rx % 360) or (ry % 360) or (rz % 360):
-        v = v @ _rot_matrix_3x3(rx, ry, rz).T
+        v = _mat3_mul_pts(v, _rot_matrix_3x3(rx, ry, rz))
     return v
 
 
 def _cad_shape_bbox(shape: Any) -> Tuple[List[float], List[float]]:
     if CAD_BACKEND == "ocp":
-        box = Bnd_Box()
-        fn = getattr(BRepBndLib, "AddOptimal_s", None) or getattr(BRepBndLib, "AddOptimal")
-        fn(shape, box, True, False)
-        pmin = box.CornerMin()
-        pmax = box.CornerMax()
-        return [pmin.X(), pmin.Y(), pmin.Z()], [pmax.X(), pmax.Y(), pmax.Z()]
+        with _OCP_LOCK:
+            box = Bnd_Box()
+            fn = getattr(BRepBndLib, "AddOptimal_s", None) or getattr(BRepBndLib, "AddOptimal")
+            fn(shape, box, True, False)
+            pmin = box.CornerMin()
+            pmax = box.CornerMax()
+            return [pmin.X(), pmin.Y(), pmin.Z()], [pmax.X(), pmax.Y(), pmax.Z()]
     bb = shape.BoundBox
     return [bb.XMin, bb.YMin, bb.ZMin], [bb.XMax, bb.YMax, bb.ZMax]
 
@@ -251,28 +280,29 @@ def _transform_cad_shape(
         return shape
 
     if CAD_BACKEND == "ocp":
-        trsf = gp_Trsf()
-        if abs(unit_scale - 1.0) >= 1e-9:
-            s = gp_Trsf()
-            s.SetScale(gp_Pnt(0.0, 0.0, 0.0), float(unit_scale))
-            trsf.PreMultiply(s)
-        if up_axis == "Y":
-            r = gp_Trsf()
-            r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), math.pi / 2.0)
-            trsf.PreMultiply(r)
-        if rx % 360:
-            r = gp_Trsf()
-            r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), math.radians(rx))
-            trsf.PreMultiply(r)
-        if ry % 360:
-            r = gp_Trsf()
-            r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0)), math.radians(ry))
-            trsf.PreMultiply(r)
-        if rz % 360:
-            r = gp_Trsf()
-            r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), math.radians(rz))
-            trsf.PreMultiply(r)
-        return BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+        with _OCP_LOCK:
+            trsf = gp_Trsf()
+            if abs(unit_scale - 1.0) >= 1e-9:
+                s = gp_Trsf()
+                s.SetScale(gp_Pnt(0.0, 0.0, 0.0), float(unit_scale))
+                trsf.PreMultiply(s)
+            if up_axis == "Y":
+                r = gp_Trsf()
+                r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), math.pi / 2.0)
+                trsf.PreMultiply(r)
+            if rx % 360:
+                r = gp_Trsf()
+                r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), math.radians(rx))
+                trsf.PreMultiply(r)
+            if ry % 360:
+                r = gp_Trsf()
+                r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0)), math.radians(ry))
+                trsf.PreMultiply(r)
+            if rz % 360:
+                r = gp_Trsf()
+                r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), math.radians(rz))
+                trsf.PreMultiply(r)
+            return BRepBuilderAPI_Transform(shape, trsf, True).Shape()
 
     # FreeCAD fallback
     m = Matrix()
@@ -301,8 +331,14 @@ def _transform_cad_shape(
 # Pure-NumPy Fast Mesh Loaders (STL, OBJ, 3MF, GLB/GLTF, KN5)
 # ---------------------------------------------------------------------------
 
-def _load_stl_arrays(filepath: str) -> Tuple[np.ndarray, np.ndarray]:
+def _check_cancel(cancel_check: Optional[Callable[[], bool]]) -> None:
+    if cancel_check is not None and cancel_check():
+        raise ProjectionCancelled()
+
+
+def _load_stl_arrays(filepath: str, cancel_check: Optional[Callable[[], bool]] = None) -> Tuple[np.ndarray, np.ndarray]:
     """Fast pure-NumPy binary & ASCII STL loader with vertex welding."""
+    _check_cancel(cancel_check)
     fsize = os.path.getsize(filepath)
     is_binary = False
     if fsize >= 84:
@@ -318,11 +354,14 @@ def _load_stl_arrays(filepath: str) -> Tuple[np.ndarray, np.ndarray]:
             (n_tris,) = struct.unpack("<I", f.read(4))
             dt = np.dtype([("normal", "<f4", 3), ("v", "<f4", (3, 3)), ("attr", "<u2")])
             raw = np.fromfile(f, dtype=dt, count=n_tris)
+        _check_cancel(cancel_check)
         tris = raw["v"].reshape(-1, 3).astype(np.float64)
     else:
         pts: List[Tuple[float, float, float]] = []
         with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
-            for line in f:
+            for li, line in enumerate(f):
+                if (li & 4095) == 0:
+                    _check_cancel(cancel_check)
                 s = line.lstrip()
                 if s.startswith("vertex ") or s.startswith("VERTEX "):
                     toks = s.split()
@@ -333,6 +372,7 @@ def _load_stl_arrays(filepath: str) -> Tuple[np.ndarray, np.ndarray]:
             return np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.int32)
         tris = np.array(pts[: n_tris * 3], dtype=np.float64)
 
+    _check_cancel(cancel_check)
     if len(tris) == 0:
         return np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.int32)
 
@@ -341,20 +381,26 @@ def _load_stl_arrays(filepath: str) -> Tuple[np.ndarray, np.ndarray]:
     # Pack 3x int64 rows via structured view for fast np.unique
     q_view = np.ascontiguousarray(q).view(np.dtype((np.void, q.dtype.itemsize * 3))).ravel()
     _, uniq_idx, inv = np.unique(q_view, return_index=True, return_inverse=True)
+    _check_cancel(cancel_check)
     verts = tris[uniq_idx]
     faces = inv.astype(np.int32).reshape(-1, 3)
     return verts, faces
 
 
-def _load_obj_parts(filepath: str) -> List[ModelPart]:
+def _load_obj_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = None) -> List[ModelPart]:
     """Pure-Python/NumPy Wavefront .OBJ loader preserving named objects/groups."""
+    _check_cancel(cancel_check)
     all_verts: List[Tuple[float, float, float]] = []
     groups: Dict[str, List[Tuple[int, int, int]]] = {}
     stem = os.path.splitext(os.path.basename(filepath))[0]
     cur_name = stem
 
     with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
-        for line in f:
+        for li, line in enumerate(f):
+            if (li & 4095) == 0:
+                _check_cancel(cancel_check)
+                if (li & 16383) == 0:
+                    time.sleep(0)
             if not line or line[0] == "#":
                 continue
             if line.startswith("v "):
@@ -385,6 +431,7 @@ def _load_obj_parts(filepath: str) -> List[ModelPart]:
     v_arr = np.array(all_verts, dtype=np.float64)
     parts: List[ModelPart] = []
     for gname, flist in groups.items():
+        _check_cancel(cancel_check)
         if not flist:
             continue
         f_raw = np.array(flist, dtype=np.int32)
@@ -404,11 +451,13 @@ def _load_obj_parts(filepath: str) -> List[ModelPart]:
     return parts
 
 
-def _load_3mf_parts(filepath: str) -> List[ModelPart]:
+def _load_3mf_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = None) -> List[ModelPart]:
+    _check_cancel(cancel_check)
     parts: List[ModelPart] = []
     with zipfile.ZipFile(filepath, "r") as zf:
         model_files = [n for n in zf.namelist() if n.lower().endswith(".model")]
         for mf in model_files:
+            _check_cancel(cancel_check)
             root = ET.fromstring(zf.read(mf))
             ns = root.tag.split("}")[0] + "}" if root.tag.startswith("{") else ""
 
@@ -424,6 +473,7 @@ def _load_3mf_parts(filepath: str) -> List[ModelPart]:
 
             objects: Dict[str, Tuple[str, np.ndarray, np.ndarray]] = {}
             for obj in root.iter(f"{ns}object"):
+                _check_cancel(cancel_check)
                 oid = obj.attrib.get("id", "")
                 oname = obj.attrib.get("name") or f"Parte_{oid}"
                 mesh_el = obj.find(f"{ns}mesh")
@@ -474,7 +524,7 @@ def _load_3mf_parts(filepath: str) -> List[ModelPart]:
                                 dtype=np.float64,
                             )
                             tvec = np.array([vals[9], vals[10], vals[11]], dtype=np.float64) * u_scale
-                            verts = verts @ mat.T + tvec
+                            verts = _mat3_mul_pts(verts, mat) + tvec
                     label = oname if idx == 0 or oname != f"Parte_{oid}" else f"{oname}_{idx+1}"
                     parts.append(ModelPart(name=label, kind="mesh", vertices=verts, faces=faces))
                 if used:
@@ -485,7 +535,8 @@ def _load_3mf_parts(filepath: str) -> List[ModelPart]:
     return parts
 
 
-def _load_gltf_parts(filepath: str) -> List[ModelPart]:
+def _load_gltf_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = None) -> List[ModelPart]:
+    _check_cancel(cancel_check)
     ext = os.path.splitext(filepath)[1].lower()
     base_dir = os.path.dirname(filepath)
     bin_chunk = b""
@@ -574,6 +625,7 @@ def _load_gltf_parts(filepath: str) -> List[ModelPart]:
     meshes = gltf.get("meshes", [])
 
     def visit(n_idx: int, parent_m: np.ndarray):
+        _check_cancel(cancel_check)
         node = nodes[n_idx]
         cur_m = parent_m @ node_matrix(node)
         if "mesh" in node:
@@ -593,8 +645,7 @@ def _load_gltf_parts(filepath: str) -> List[ModelPart]:
                 else:
                     n = (len(pos) // 3) * 3
                     idx = np.arange(n, dtype=np.int32).reshape(-1, 3)
-                pos_h = np.hstack([pos, np.ones((len(pos), 1), dtype=np.float64)])
-                pos_t = (pos_h @ cur_m.T)[:, :3]
+                pos_t = _mat4_mul_pts(pos, cur_m)
                 v_list.append(pos_t)
                 f_list.append(idx + v_off)
                 v_off += len(pos_t)
@@ -615,9 +666,19 @@ def _load_gltf_parts(filepath: str) -> List[ModelPart]:
     return parts
 
 
-def _load_kn5_parts(filepath: str) -> List[ModelPart]:
+def _load_kn5_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = None) -> List[ModelPart]:
+    _check_cancel(cancel_check)
+    chunks: List[bytes] = []
     with open(filepath, "rb") as f:
-        data = f.read()
+        while True:
+            _check_cancel(cancel_check)
+            chunk = f.read(8 * 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    data = b"".join(chunks)
+    del chunks
+    _check_cancel(cancel_check)
 
     pos = 0
 
@@ -646,14 +707,18 @@ def _load_kn5_parts(filepath: str) -> List[ModelPart]:
         read_fmt("<i")
 
     (n_tex,) = read_fmt("<i")
-    for _ in range(n_tex):
+    for ti in range(n_tex):
+        if (ti & 63) == 0:
+            _check_cancel(cancel_check)
         read_fmt("<i")
         read_str()
         (tlen,) = read_fmt("<i")
         pos += max(0, tlen)
 
     (n_mat,) = read_fmt("<i")
-    for _ in range(n_mat):
+    for mi in range(n_mat):
+        if (mi & 63) == 0:
+            _check_cancel(cancel_check)
         read_str()
         read_str()
         read_fmt("<BB")
@@ -673,6 +738,7 @@ def _load_kn5_parts(filepath: str) -> List[ModelPart]:
 
     def read_node(parent_m: np.ndarray):
         nonlocal pos
+        _check_cancel(cancel_check)
         (node_class,) = read_fmt("<i")
         name = read_str()
         (n_children,) = read_fmt("<i")
@@ -711,9 +777,10 @@ def _load_kn5_parts(filepath: str) -> List[ModelPart]:
             pos += 4 + 4 + 4 + 4 + 16 + 1
 
             if len(verts) > 0 and len(faces) > 0:
-                vh = np.hstack([verts, np.ones((len(verts), 1), dtype=np.float64)])
-                vt = (vh @ cur_m.T)[:, :3] * 1000.0
+                vt = _mat4_mul_pts(verts, cur_m) * 1000.0
                 parts.append(ModelPart(name=name or f"Mesh_{len(parts)+1}", kind="mesh", vertices=vt, faces=faces))
+                if (len(parts) & 31) == 0:
+                    time.sleep(0)  # Yield GIL so Qt UI remains smooth while parsing large KN5 files
 
         for _ in range(n_children):
             read_node(cur_m)
@@ -726,39 +793,45 @@ def _load_kn5_parts(filepath: str) -> List[ModelPart]:
 # CAD Loader (OCP standalone or FreeCAD fallback)
 # ---------------------------------------------------------------------------
 
-def _load_cad_parts(filepath: str, ext: str, stem: str) -> List[ModelPart]:
+def _load_cad_parts(filepath: str, ext: str, stem: str, cancel_check: Optional[Callable[[], bool]] = None) -> List[ModelPart]:
+    _check_cancel(cancel_check)
     if CAD_BACKEND == "ocp":
-        if ext in (".step", ".stp"):
-            reader = STEPControl_Reader()
-            if reader.ReadFile(filepath) != IFSelect_RetDone:
-                raise RuntimeError(f"No se pudo leer el archivo STEP: {filepath}")
-            reader.TransferRoots()
-            shape = reader.OneShape()
-        elif ext in (".iges", ".igs"):
-            reader = IGESControl_Reader()
-            if reader.ReadFile(filepath) != IFSelect_RetDone:
-                raise RuntimeError(f"No se pudo leer el archivo IGES: {filepath}")
-            reader.TransferRoots()
-            shape = reader.OneShape()
-        else:
-            shape = TopoDS_Compound()
-            read_fn = getattr(BRepTools, "Read_s", None) or getattr(BRepTools, "Read")
-            read_fn(shape, filepath, BRep_Builder())
+        with _OCP_LOCK:
+            if ext in (".step", ".stp"):
+                reader = STEPControl_Reader()
+                if reader.ReadFile(filepath) != IFSelect_RetDone:
+                    raise RuntimeError(f"No se pudo leer el archivo STEP: {filepath}")
+                _check_cancel(cancel_check)
+                reader.TransferRoots()
+                shape = reader.OneShape()
+            elif ext in (".iges", ".igs"):
+                reader = IGESControl_Reader()
+                if reader.ReadFile(filepath) != IFSelect_RetDone:
+                    raise RuntimeError(f"No se pudo leer el archivo IGES: {filepath}")
+                _check_cancel(cancel_check)
+                reader.TransferRoots()
+                shape = reader.OneShape()
+            else:
+                shape = TopoDS_Compound()
+                read_fn = getattr(BRepTools, "Read_s", None) or getattr(BRepTools, "Read")
+                read_fn(shape, filepath, BRep_Builder())
 
-        parts: List[ModelPart] = []
-        solid_fn = getattr(TopoDS, "Solid_s", None) or getattr(TopoDS, "Solid")
-        exp = TopExp_Explorer(shape, TopAbs_SOLID)
-        idx = 1
-        while exp.More():
-            sol = solid_fn(exp.Current())
-            parts.append(ModelPart(name=f"Sólido {idx}", kind="cad", shape=sol))
-            idx += 1
-            exp.Next()
-        if not parts:
-            parts.append(ModelPart(name=stem, kind="cad", shape=shape))
-        elif len(parts) == 1:
-            parts[0].name = stem
-        return parts
+            _check_cancel(cancel_check)
+            parts: List[ModelPart] = []
+            solid_fn = getattr(TopoDS, "Solid_s", None) or getattr(TopoDS, "Solid")
+            exp = TopExp_Explorer(shape, TopAbs_SOLID)
+            idx = 1
+            while exp.More():
+                _check_cancel(cancel_check)
+                sol = solid_fn(exp.Current())
+                parts.append(ModelPart(name=f"Sólido {idx}", kind="cad", shape=sol))
+                idx += 1
+                exp.Next()
+            if not parts:
+                parts.append(ModelPart(name=stem, kind="cad", shape=shape))
+            elif len(parts) == 1:
+                parts[0].name = stem
+            return parts
 
     elif CAD_BACKEND == "freecad":
         parts = []
@@ -769,13 +842,17 @@ def _load_cad_parts(filepath: str, ext: str, stem: str) -> List[ModelPart]:
         try:
             import Import
             Import.insert(filepath, doc.Name)
+            _check_cancel(cancel_check)
             doc.recompute()
             for obj in doc.Objects:
+                _check_cancel(cancel_check)
                 if hasattr(obj, "Shape") and obj.Shape and not obj.Shape.isNull():
                     if len(obj.Shape.Solids) > 0 or len(obj.Shape.Faces) > 0:
                         if obj.TypeId in ("App::Part", "App::DocumentObjectGroup"):
                             continue
                         parts.append(ModelPart(name=obj.Label or obj.Name, kind="cad", shape=obj.Shape.copy()))
+        except ProjectionCancelled:
+            raise
         except Exception:
             parts = []
         finally:
@@ -797,20 +874,21 @@ def _load_cad_parts(filepath: str, ext: str, stem: str) -> List[ModelPart]:
         raise RuntimeError("No hay motor CAD (OCP ni FreeCAD) disponible para leer archivos STEP/IGES.")
 
 
-def load_model(filepath: str) -> LoadedModel:
+def load_model(filepath: str, cancel_check: Optional[Callable[[], bool]] = None) -> LoadedModel:
     if not os.path.isfile(filepath):
         raise FileNotFoundError(f"No se encontró el archivo: {filepath}")
+    _check_cancel(cancel_check)
 
     ext = os.path.splitext(filepath)[1].lower()
     filename = os.path.basename(filepath)
     stem = os.path.splitext(filename)[0]
 
     if ext in (".step", ".stp", ".iges", ".igs", ".brep", ".brp"):
-        parts = _load_cad_parts(filepath, ext, stem)
+        parts = _load_cad_parts(filepath, ext, stem, cancel_check=cancel_check)
         return LoadedModel(filepath=filepath, filename=filename, kind="cad", parts=parts)
 
     elif ext == ".stl":
-        v, f = _load_stl_arrays(filepath)
+        v, f = _load_stl_arrays(filepath, cancel_check=cancel_check)
         return LoadedModel(
             filepath=filepath,
             filename=filename,
@@ -819,19 +897,19 @@ def load_model(filepath: str) -> LoadedModel:
         )
 
     elif ext == ".obj":
-        parts = _load_obj_parts(filepath)
+        parts = _load_obj_parts(filepath, cancel_check=cancel_check)
         return LoadedModel(filepath=filepath, filename=filename, kind="mesh", parts=parts)
 
     elif ext == ".3mf":
-        parts = _load_3mf_parts(filepath)
+        parts = _load_3mf_parts(filepath, cancel_check=cancel_check)
         return LoadedModel(filepath=filepath, filename=filename, kind="mesh", parts=parts)
 
     elif ext in (".glb", ".gltf"):
-        parts = _load_gltf_parts(filepath)
+        parts = _load_gltf_parts(filepath, cancel_check=cancel_check)
         return LoadedModel(filepath=filepath, filename=filename, kind="mesh", parts=parts)
 
     elif ext == ".kn5":
-        parts = _load_kn5_parts(filepath)
+        parts = _load_kn5_parts(filepath, cancel_check=cancel_check)
         return LoadedModel(filepath=filepath, filename=filename, kind="mesh", parts=parts)
 
     elif ext in (".ply", ".off") and CAD_BACKEND == "freecad":
@@ -884,53 +962,54 @@ def _project_cad_view_ocp(
     view_name: str,
     include_hidden: bool = True,
 ) -> ProjectedView:
-    view_dir, right_ax, up_ax = VIEW_BASIS[view_name]
+    with _OCP_LOCK:
+        view_dir, right_ax, up_ax = VIEW_BASIS[view_name]
 
-    builder = BRep_Builder()
-    comp = TopoDS_Compound()
-    builder.MakeCompound(comp)
-    for s in shapes:
-        builder.Add(comp, s)
+        builder = BRep_Builder()
+        comp = TopoDS_Compound()
+        builder.MakeCompound(comp)
+        for s in shapes:
+            builder.Add(comp, s)
 
-    # Project using gp_Ax2(origin, Z=view_dir, X=right_ax) -> Y automatically equals up_ax!
-    ax2 = gp_Ax2(
-        gp_Pnt(0.0, 0.0, 0.0),
-        gp_Dir(float(view_dir[0]), float(view_dir[1]), float(view_dir[2])),
-        gp_Dir(float(right_ax[0]), float(right_ax[1]), float(right_ax[2])),
-    )
-    hlr = HLRBRep_Algo()
-    hlr.Add(comp)
-    hlr.Projector(HLRAlgo_Projector(ax2))
-    hlr.Update()
-    hlr.Hide()
+        # Project using gp_Ax2(origin, Z=view_dir, X=right_ax) -> Y automatically equals up_ax!
+        ax2 = gp_Ax2(
+            gp_Pnt(0.0, 0.0, 0.0),
+            gp_Dir(float(view_dir[0]), float(view_dir[1]), float(view_dir[2])),
+            gp_Dir(float(right_ax[0]), float(right_ax[1]), float(right_ax[2])),
+        )
+        hlr = HLRBRep_Algo()
+        hlr.Add(comp)
+        hlr.Projector(HLRAlgo_Projector(ax2))
+        hlr.Update()
+        hlr.Hide()
 
-    hlr_shapes = HLRBRep_HLRToShape(hlr)
-    vis_lines: List[np.ndarray] = []
-    for shp in (hlr_shapes.VCompound(), hlr_shapes.OutLineVCompound()):
-        vis_lines.extend(_ocp_edges_to_polylines_2d(shp))
+        hlr_shapes = HLRBRep_HLRToShape(hlr)
+        vis_lines: List[np.ndarray] = []
+        for shp in (hlr_shapes.VCompound(), hlr_shapes.OutLineVCompound()):
+            vis_lines.extend(_ocp_edges_to_polylines_2d(shp))
 
-    hid_lines: List[np.ndarray] = []
-    if include_hidden:
-        for shp in (hlr_shapes.HCompound(), hlr_shapes.OutLineHCompound()):
-            hid_lines.extend(_ocp_edges_to_polylines_2d(shp))
+        hid_lines: List[np.ndarray] = []
+        if include_hidden:
+            for shp in (hlr_shapes.HCompound(), hlr_shapes.OutLineHCompound()):
+                hid_lines.extend(_ocp_edges_to_polylines_2d(shp))
 
-    if vis_lines:
-        all_pts = np.vstack(vis_lines)
-        xmin, xmax = float(all_pts[:, 0].min()), float(all_pts[:, 0].max())
-        ymin, ymax = float(all_pts[:, 1].min()), float(all_pts[:, 1].max())
-    else:
-        xmin = xmax = ymin = ymax = 0.0
+        if vis_lines:
+            all_pts = np.vstack(vis_lines)
+            xmin, xmax = float(all_pts[:, 0].min()), float(all_pts[:, 0].max())
+            ymin, ymax = float(all_pts[:, 1].min()), float(all_pts[:, 1].max())
+        else:
+            xmin = xmax = ymin = ymax = 0.0
 
-    return ProjectedView(
-        name=view_name,
-        label=VIEW_LABELS_ES.get(view_name, view_name.upper()),
-        visible_lines=vis_lines,
-        hidden_lines=hid_lines,
-        xmin=xmin,
-        xmax=xmax,
-        ymin=ymin,
-        ymax=ymax,
-    )
+        return ProjectedView(
+            name=view_name,
+            label=VIEW_LABELS_ES.get(view_name, view_name.upper()),
+            visible_lines=vis_lines,
+            hidden_lines=hid_lines,
+            xmin=xmin,
+            xmax=xmax,
+            ymin=ymin,
+            ymax=ymax,
+        )
 
 
 def _discretize_fc_compound_2d(compound: Any, deflection: float = 0.08) -> List[np.ndarray]:
@@ -1015,9 +1094,11 @@ def _extract_mesh_candidate_edges(
     faces: np.ndarray,
     view_dir: np.ndarray,
     crease_angle_deg: float = 25.0,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> np.ndarray:
     if len(faces) == 0:
         return np.zeros((0, 2), dtype=np.int32)
+    _check_cancel(cancel_check)
 
     v0 = verts[faces[:, 0]]
     v1 = verts[faces[:, 1]]
@@ -1025,7 +1106,8 @@ def _extract_mesh_candidate_edges(
     fn = np.cross(v1 - v0, v2 - v0)
     norms = np.linalg.norm(fn, axis=1, keepdims=True)
     fn = np.divide(fn, norms, out=np.zeros_like(fn), where=norms > 1e-12)
-    facing = fn @ view_dir
+    facing = fn[:, 0] * view_dir[0] + fn[:, 1] * view_dir[1] + fn[:, 2] * view_dir[2]
+    _check_cancel(cancel_check)
 
     e0 = faces[:, [0, 1]]
     e1 = faces[:, [1, 2]]
@@ -1038,7 +1120,9 @@ def _extract_mesh_candidate_edges(
 
     n_verts = int(len(verts)) + 1
     keys = u.astype(np.int64) * n_verts + v.astype(np.int64)
+    _check_cancel(cancel_check)
     order = np.argsort(keys, kind="mergesort")
+    _check_cancel(cancel_check)
     keys_s = keys[order]
     u_s = u[order]
     v_s = v[order]
@@ -1137,8 +1221,10 @@ def _classify_mesh_edges_visibility(
 
     multi_idx = np.nonzero(~single_cell)[0]
     for k, ti in enumerate(multi_idx):
-        if cancel_check and (k & 2047) == 0 and cancel_check():
-            raise ProjectionCancelled()
+        if (k & 2047) == 0:
+            if cancel_check and cancel_check():
+                raise ProjectionCancelled()
+            time.sleep(0)
         ti_int = int(ti)
         for gy in range(int(ty_min[ti]), int(ty_max[ti]) + 1):
             row = gy * grid_res
@@ -1154,8 +1240,10 @@ def _classify_mesh_edges_visibility(
     eends = np.concatenate((ebreaks, [len(ec_sorted)]))
 
     for c_idx_loop, (es, ee) in enumerate(zip(estarts, eends)):
-        if cancel_check and (c_idx_loop & 127) == 0 and cancel_check():
-            raise ProjectionCancelled()
+        if (c_idx_loop & 127) == 0:
+            if cancel_check and cancel_check():
+                raise ProjectionCancelled()
+            time.sleep(0)
         cid = int(ec_sorted[es])
         t_list = grid[cid]
         if not t_list:
@@ -1198,12 +1286,14 @@ def _project_mesh_arrays_view(
 ) -> ProjectedView:
     view_dir, right_ax, up_ax = VIEW_BASIS[view_name]
     basis = np.vstack([right_ax, up_ax, view_dir])
-    v_local = verts @ basis.T
+    v_local = _mat3_mul_pts(verts, basis)
 
     if cancel_check and cancel_check():
         raise ProjectionCancelled()
 
-    edges = _extract_mesh_candidate_edges(verts, faces, view_dir, crease_angle_deg=crease_angle_deg)
+    edges = _extract_mesh_candidate_edges(
+        verts, faces, view_dir, crease_angle_deg=crease_angle_deg, cancel_check=cancel_check
+    )
 
     if cancel_check and cancel_check():
         raise ProjectionCancelled()
@@ -1248,12 +1338,14 @@ def _project_mesh_view(
     faces = np.vstack(f_list)
 
     basis = np.vstack([right_ax, up_ax, view_dir])
-    v_local = verts @ basis.T
+    v_local = _mat3_mul_pts(verts, basis)
 
     if cancel_check and cancel_check():
         raise ProjectionCancelled()
 
-    edges = _extract_mesh_candidate_edges(verts, faces, view_dir, crease_angle_deg=crease_angle_deg)
+    edges = _extract_mesh_candidate_edges(
+        verts, faces, view_dir, crease_angle_deg=crease_angle_deg, cancel_check=cancel_check
+    )
 
     if cancel_check and cancel_check():
         raise ProjectionCancelled()
@@ -1335,9 +1427,11 @@ def project_model(
                 cancel_check=cancel_check,
             )
         else:
-            # Project multiple views concurrently across CPU cores (NumPy releases GIL)
-            max_w = min(4, len(views), max(1, os.cpu_count() or 2))
+            # Project multiple views concurrently while leaving 1 logical core free for the Qt UI thread
+            max_w = max(1, min(3, (os.cpu_count() or 2) - 1, len(views)))
             done_cnt = 0
+            if progress_cb:
+                progress_cb(0, total, VIEW_LABELS_ES.get(views[0], views[0]))
             with ThreadPoolExecutor(max_workers=max_w) as pool:
                 fut_map = {
                     pool.submit(
@@ -1377,7 +1471,7 @@ def _slice_mesh_plane(
 ) -> List[np.ndarray]:
     if len(faces) == 0:
         return []
-    d = verts @ normal - plane_val
+    d = (verts[:, 0] * normal[0] + verts[:, 1] * normal[1] + verts[:, 2] * normal[2]) - plane_val
     d0, d1, d2 = d[faces[:, 0]], d[faces[:, 1]], d[faces[:, 2]]
     dmin = np.minimum(np.minimum(d0, d1), d2)
     dmax = np.maximum(np.maximum(d0, d1), d2)
@@ -1442,38 +1536,39 @@ def project_section(
             return None
 
         if CAD_BACKEND == "ocp":
-            builder = BRep_Builder()
-            comp = TopoDS_Compound()
-            builder.MakeCompound(comp)
-            for s in shapes:
-                builder.Add(comp, s)
-            pt_on_pln = normal * plane_val
-            pln = gp_Pln(
-                gp_Pnt(float(pt_on_pln[0]), float(pt_on_pln[1]), float(pt_on_pln[2])),
-                gp_Dir(float(normal[0]), float(normal[1]), float(normal[2])),
-            )
-            face_pln = BRepBuilderAPI_MakeFace(pln).Face()
-            sec = BRepAlgoAPI_Section(comp, face_pln)
-            sec.Build()
-            if sec.IsDone():
-                sec_shape = sec.Shape()
-                edge_fn = getattr(TopoDS, "Edge_s", None) or getattr(TopoDS, "Edge")
-                exp = TopExp_Explorer(sec_shape, TopAbs_EDGE)
-                while exp.More():
-                    edge = edge_fn(exp.Current())
-                    exp.Next()
-                    try:
-                        curve = BRepAdaptor_Curve(edge)
-                        disc = GCPnts_QuasiUniformDeflection(curve, 0.06)
-                        if disc.IsDone() and disc.NbPoints() >= 2:
-                            arr3 = np.array(
-                                [[curve.Value(disc.Parameter(i)).X(), curve.Value(disc.Parameter(i)).Y(), curve.Value(disc.Parameter(i)).Z()]
-                                 for i in range(1, disc.NbPoints() + 1)],
-                                dtype=np.float64,
-                            )
-                            lines.append(arr3 @ basis2d.T)
-                    except Exception:
-                        continue
+            with _OCP_LOCK:
+                builder = BRep_Builder()
+                comp = TopoDS_Compound()
+                builder.MakeCompound(comp)
+                for s in shapes:
+                    builder.Add(comp, s)
+                pt_on_pln = normal * plane_val
+                pln = gp_Pln(
+                    gp_Pnt(float(pt_on_pln[0]), float(pt_on_pln[1]), float(pt_on_pln[2])),
+                    gp_Dir(float(normal[0]), float(normal[1]), float(normal[2])),
+                )
+                face_pln = BRepBuilderAPI_MakeFace(pln).Face()
+                sec = BRepAlgoAPI_Section(comp, face_pln)
+                sec.Build()
+                if sec.IsDone():
+                    sec_shape = sec.Shape()
+                    edge_fn = getattr(TopoDS, "Edge_s", None) or getattr(TopoDS, "Edge")
+                    exp = TopExp_Explorer(sec_shape, TopAbs_EDGE)
+                    while exp.More():
+                        edge = edge_fn(exp.Current())
+                        exp.Next()
+                        try:
+                            curve = BRepAdaptor_Curve(edge)
+                            disc = GCPnts_QuasiUniformDeflection(curve, 0.06)
+                            if disc.IsDone() and disc.NbPoints() >= 2:
+                                arr3 = np.array(
+                                    [[curve.Value(disc.Parameter(i)).X(), curve.Value(disc.Parameter(i)).Y(), curve.Value(disc.Parameter(i)).Z()]
+                                     for i in range(1, disc.NbPoints() + 1)],
+                                    dtype=np.float64,
+                                )
+                                lines.append(arr3 @ basis2d.T)
+                        except Exception:
+                            continue
         elif CAD_BACKEND == "freecad":
             compound = shapes[0] if len(shapes) == 1 else Part.makeCompound(shapes)
             wires = compound.slice(Vector(float(normal[0]), float(normal[1]), float(normal[2])), plane_val)

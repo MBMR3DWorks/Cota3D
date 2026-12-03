@@ -17,7 +17,8 @@ import datetime
 import math
 import os
 import sys
-from typing import Dict, List
+import time
+from typing import Callable, Dict, List, Optional
 
 from PySide6.QtCore import QMarginsF, QPointF, QRectF, QSizeF, Qt
 from PySide6.QtGui import (
@@ -86,27 +87,45 @@ THEMES: Dict[str, Dict[str, QColor]] = {
 }
 
 
-def _get_cached_paths(v: ProjectedView):
+def prebuild_view_paths(
+    v: ProjectedView,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> None:
+    """Build QPainterPath geometry (safe to invoke from worker QThread so UI never freezes)."""
     if v._cached_vis_path is None:
         vp = QPainterPath()
-        for poly in v.visible_lines:
+        xmin, ymax = v.xmin, v.ymax
+        for idx, poly in enumerate(v.visible_lines):
+            if (idx & 4095) == 0:
+                if cancel_check and cancel_check():
+                    return
+                time.sleep(0)
             if len(poly) < 2:
                 continue
-            vp.moveTo(float(poly[0, 0]) - v.xmin, v.ymax - float(poly[0, 1]))
+            vp.moveTo(float(poly[0, 0]) - xmin, ymax - float(poly[0, 1]))
             for i in range(1, len(poly)):
-                vp.lineTo(float(poly[i, 0]) - v.xmin, v.ymax - float(poly[i, 1]))
+                vp.lineTo(float(poly[i, 0]) - xmin, ymax - float(poly[i, 1]))
         v._cached_vis_path = vp
 
     if v._cached_hid_path is None:
         hp = QPainterPath()
-        for poly in v.hidden_lines:
+        xmin, ymax = v.xmin, v.ymax
+        for idx, poly in enumerate(v.hidden_lines):
+            if (idx & 4095) == 0:
+                if cancel_check and cancel_check():
+                    return
+                time.sleep(0)
             if len(poly) < 2:
                 continue
-            hp.moveTo(float(poly[0, 0]) - v.xmin, v.ymax - float(poly[0, 1]))
+            hp.moveTo(float(poly[0, 0]) - xmin, ymax - float(poly[0, 1]))
             for i in range(1, len(poly)):
-                hp.lineTo(float(poly[i, 0]) - v.xmin, v.ymax - float(poly[i, 1]))
+                hp.lineTo(float(poly[i, 0]) - xmin, ymax - float(poly[i, 1]))
         v._cached_hid_path = hp
 
+
+def _get_cached_paths(v: ProjectedView):
+    if v._cached_vis_path is None or v._cached_hid_path is None:
+        prebuild_view_paths(v)
     return v._cached_vis_path, v._cached_hid_path
 
 

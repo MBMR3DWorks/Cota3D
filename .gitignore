@@ -12,6 +12,7 @@ release/
 
 # Local User Config & Shortcuts
 config.json
+*.log
 *.lnk
 *.vbs
 .DS_Store

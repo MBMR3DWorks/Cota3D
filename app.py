@@ -4,26 +4,37 @@ app.py — Blueprint3D: Native Desktop 1:1 Technical Blueprint Generator (PySide
 
 from __future__ import annotations
 
+import os
+
+# Disable OpenBLAS multi-threading before importing numpy (prevents Windows 0xc0000005 under background QThreads)
+for _blas_env in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_blas_env, "1")
+
 import dataclasses
+import datetime
+import faulthandler
 import json
 import math
-import os
 import sys
+import threading
 import traceback
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QDate, QPointF, QRectF, Qt, QThread, QTimer, QUrl, QtMsgType, Signal, qInstallMessageHandler
 from PySide6.QtGui import (
     QAction,
     QColor,
+    QDesktopServices,
     QDragEnterEvent,
     QDropEvent,
     QFont,
     QIcon,
     QKeySequence,
+    QLinearGradient,
     QPainter,
+    QPainterPath,
     QPen,
     QPixmap,
     QShortcut,
@@ -33,6 +44,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDateEdit,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -57,6 +69,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QStatusBar,
+    QTabWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -72,7 +85,14 @@ from layout import (
     compute_layout,
     format_dim_value,
 )
-from renderer import export_pdf, export_pngs, export_svg, print_blueprint, render_sheet
+from renderer import (
+    export_pdf,
+    export_pngs,
+    export_svg,
+    prebuild_view_paths,
+    print_blueprint,
+    render_sheet,
+)
 
 
 if getattr(sys, "frozen", False):
@@ -92,12 +112,96 @@ if getattr(sys, "frozen", False):
             _cfg_dir = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "Cota3D")
         os.makedirs(_cfg_dir, exist_ok=True)
         CONFIG_PATH = os.path.join(_cfg_dir, "config.json")
-    LOGO_PNG_PATH = os.path.join(RES_DIR, "assets", "logo_256.png")
+    ASSETS_DIR = os.path.join(RES_DIR, "assets")
+    LOGO_PNG_PATH = os.path.join(ASSETS_DIR, "logo_256.png")
 else:
     APP_DIR = os.path.dirname(os.path.abspath(__file__))
     CONFIG_PATH = os.path.join(APP_DIR, "config.json")
-    LOGO_PNG_PATH = os.path.join(APP_DIR, "assets", "logo_256.png")
+    ASSETS_DIR = os.path.join(APP_DIR, "assets")
+    LOGO_PNG_PATH = os.path.join(ASSETS_DIR, "logo_256.png")
 SUPPORTED_EXTS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".stl", ".obj", ".3mf", ".glb", ".gltf", ".kn5", ".ply")
+LOG_PATH = os.path.join(os.path.dirname(CONFIG_PATH), "cota3d_error.log")
+
+_FAULT_LOG_FH = None
+_LOG_LOCK = threading.Lock()
+_PREV_SYS_HOOK = sys.excepthook
+_PREV_THREAD_HOOK = getattr(threading, "excepthook", None)
+_LOGGING_READY = False
+
+
+def log_event(level: str, msg: str) -> None:
+    """Append a timestamped entry cleanly to cota3d_error.log."""
+    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    line = f"[{ts}] [{level}] {msg.rstrip()}\n"
+    try:
+        with _LOG_LOCK:
+            if _FAULT_LOG_FH is not None and not _FAULT_LOG_FH.closed:
+                _FAULT_LOG_FH.write(line)
+                _FAULT_LOG_FH.flush()
+            else:
+                os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+                with open(LOG_PATH, "a", encoding="utf-8") as f:
+                    f.write(line)
+    except Exception:
+        pass
+
+
+def setup_error_logging() -> str:
+    """Enable Python/Qt/native crash logging (faulthandler + excepthooks) into cota3d_error.log."""
+    global _FAULT_LOG_FH, _LOGGING_READY
+    os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+    if _LOGGING_READY and _FAULT_LOG_FH is not None and not _FAULT_LOG_FH.closed:
+        return LOG_PATH
+
+    try:
+        if os.path.isfile(LOG_PATH) and os.path.getsize(LOG_PATH) > 512 * 1024:
+            with open(LOG_PATH, "rb") as rf:
+                rf.seek(-128 * 1024, os.SEEK_END)
+                tail = rf.read()
+            with open(LOG_PATH, "wb") as wf:
+                wf.write(b"... [log recortado] ...\n" + tail)
+    except Exception:
+        pass
+
+    try:
+        _FAULT_LOG_FH = open(LOG_PATH, "a", encoding="utf-8", buffering=1)
+        faulthandler.enable(file=_FAULT_LOG_FH, all_threads=True)
+    except Exception:
+        _FAULT_LOG_FH = None
+
+    if not _LOGGING_READY:
+        _LOGGING_READY = True
+        log_event("INFO", f"=== Cota3D iniciado | Python {sys.version.split()[0]} | Platform {sys.platform} | Frozen={getattr(sys, 'frozen', False)} ===")
+
+        def _sys_hook(exc_type, exc_val, exc_tb):
+            tb_txt = "".join(traceback.format_exception(exc_type, exc_val, exc_tb))
+            log_event("UNHANDLED", tb_txt)
+            if _PREV_SYS_HOOK is not None:
+                _PREV_SYS_HOOK(exc_type, exc_val, exc_tb)
+
+        sys.excepthook = _sys_hook
+
+        def _thread_hook(args):
+            tb_txt = "".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback))
+            tname = getattr(args.thread, "name", "thread")
+            log_event("THREAD_ERR", f"Thread {tname}:\n{tb_txt}")
+            if _PREV_THREAD_HOOK is not None:
+                _PREV_THREAD_HOOK(args)
+
+        if hasattr(threading, "excepthook"):
+            threading.excepthook = _thread_hook
+
+        def _qt_msg_handler(mode, ctx, msg):
+            if mode in (QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
+                lvl = "QT_FATAL" if mode == QtMsgType.QtFatalMsg else "QT_CRITICAL"
+                log_event(lvl, str(msg))
+
+        try:
+            qInstallMessageHandler(_qt_msg_handler)
+        except Exception:
+            pass
+
+    return LOG_PATH
 
 
 DARK_QSS = """
@@ -285,15 +389,85 @@ QMenu::item:selected {
     background-color: #2f6feb;
     color: #ffffff;
 }
-QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit {
+QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit, QDateEdit {
     background-color: #181a1c;
     border: 1px solid #34383f;
     border-radius: 4px;
     padding: 4px 6px;
     color: #e5e7eb;
 }
-QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover, QLineEdit:hover {
+QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover, QLineEdit:hover, QDateEdit:hover {
     border-color: #4b525c;
+}
+QDateEdit:disabled {
+    background-color: #212327;
+    color: #6b7280;
+    border-color: #2b2e33;
+}
+QPushButton#cancelOpBtn {
+    background-color: #2a2d32;
+    border: 1px solid #3c4049;
+    border-radius: 4px;
+    padding: 0px;
+    color: #cbd5e1;
+    font-size: 11px;
+    font-weight: 700;
+}
+QPushButton#cancelOpBtn:hover {
+    background-color: #ef4444;
+    border-color: #ef4444;
+    color: #ffffff;
+}
+QCalendarWidget QWidget#qt_calendar_navigationbar {
+    background-color: #22252a;
+    border-bottom: 1px solid #34383f;
+}
+QCalendarWidget QToolButton {
+    color: #e5e7eb;
+    background-color: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-weight: 600;
+}
+QCalendarWidget QToolButton:hover {
+    background-color: #30353e;
+}
+QCalendarWidget QAbstractItemView:enabled {
+    background-color: #181a1c;
+    color: #e5e7eb;
+    selection-background-color: #2f6feb;
+    selection-color: #ffffff;
+    outline: 0;
+}
+QCalendarWidget QAbstractItemView:disabled {
+    color: #555b66;
+}
+QTabWidget::pane {
+    border: 1px solid #2e3136;
+    border-radius: 6px;
+    background-color: #202225;
+    top: -1px;
+}
+QTabBar::tab {
+    background-color: #26292e;
+    border: 1px solid #2e3136;
+    border-bottom: none;
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
+    padding: 7px 14px;
+    margin-right: 3px;
+    color: #9ca3af;
+    font-weight: 600;
+}
+QTabBar::tab:hover {
+    background-color: #2e3238;
+    color: #f3f4f6;
+}
+QTabBar::tab:selected {
+    background-color: #202225;
+    color: #60a5fa;
+    border-bottom: 2px solid #3b82f6;
 }
 QListWidget {
     background-color: #181a1c;
@@ -512,15 +686,85 @@ QMenu::item:selected {
     background-color: #2563eb;
     color: #ffffff;
 }
-QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit {
+QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit, QDateEdit {
     background-color: #ffffff;
     border: 1px solid #d0d7de;
     border-radius: 4px;
     padding: 4px 6px;
     color: #1f2328;
 }
-QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover, QLineEdit:hover {
+QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover, QLineEdit:hover, QDateEdit:hover {
     border-color: #afb8c1;
+}
+QDateEdit:disabled {
+    background-color: #f1f5f9;
+    color: #94a3b8;
+    border-color: #e2e8f0;
+}
+QPushButton#cancelOpBtn {
+    background-color: #ffffff;
+    border: 1px solid #d0d7de;
+    border-radius: 4px;
+    padding: 0px;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 700;
+}
+QPushButton#cancelOpBtn:hover {
+    background-color: #ef4444;
+    border-color: #ef4444;
+    color: #ffffff;
+}
+QCalendarWidget QWidget#qt_calendar_navigationbar {
+    background-color: #f1f5f9;
+    border-bottom: 1px solid #dfe3e8;
+}
+QCalendarWidget QToolButton {
+    color: #1f2328;
+    background-color: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-weight: 600;
+}
+QCalendarWidget QToolButton:hover {
+    background-color: #e2e8f0;
+}
+QCalendarWidget QAbstractItemView:enabled {
+    background-color: #ffffff;
+    color: #1f2328;
+    selection-background-color: #2563eb;
+    selection-color: #ffffff;
+    outline: 0;
+}
+QCalendarWidget QAbstractItemView:disabled {
+    color: #9ca3af;
+}
+QTabWidget::pane {
+    border: 1px solid #dfe3e8;
+    border-radius: 6px;
+    background-color: #ffffff;
+    top: -1px;
+}
+QTabBar::tab {
+    background-color: #eef0f3;
+    border: 1px solid #dfe3e8;
+    border-bottom: none;
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
+    padding: 7px 14px;
+    margin-right: 3px;
+    color: #57606a;
+    font-weight: 600;
+}
+QTabBar::tab:hover {
+    background-color: #e5e7eb;
+    color: #1f2328;
+}
+QTabBar::tab:selected {
+    background-color: #ffffff;
+    color: #2563eb;
+    border-bottom: 2px solid #2563eb;
 }
 QListWidget {
     background-color: #ffffff;
@@ -678,9 +922,39 @@ class TitleBlockDialog(QDialog):
         self.ed_material.setPlaceholderText("Ej: PLA / PETG / Acero / Calif.")
         form.addRow("Material / Obs. / Calif.:", self.ed_material)
 
-        self.ed_date = QLineEdit(tb.date_str)
-        self.ed_date.setPlaceholderText("(Vacío = fecha de hoy automática)")
-        form.addRow("Fecha:", self.ed_date)
+        date_row = QWidget()
+        date_lay = QHBoxLayout(date_row)
+        date_lay.setContentsMargins(0, 0, 0, 0)
+        date_lay.setSpacing(10)
+
+        self.chk_date_auto = QCheckBox("Hoy (automática)")
+        self.dt_date = QDateEdit()
+        self.dt_date.setCalendarPopup(True)
+        self.dt_date.setDisplayFormat("dd/MM/yyyy")
+        self.dt_date.setMinimumDate(QDate(1900, 1, 1))
+        self.dt_date.setMaximumDate(QDate(2100, 12, 31))
+
+        raw_date = (tb.date_str or "").strip()
+        parsed_date = QDate()
+        for fmt in ("dd/MM/yyyy", "yyyy-MM-dd", "d/M/yyyy"):
+            cand = QDate.fromString(raw_date, fmt)
+            if cand.isValid():
+                parsed_date = cand
+                break
+
+        if parsed_date.isValid():
+            self.chk_date_auto.setChecked(False)
+            self.dt_date.setDate(parsed_date)
+            self.dt_date.setEnabled(True)
+        else:
+            self.chk_date_auto.setChecked(True)
+            self.dt_date.setDate(QDate.currentDate())
+            self.dt_date.setEnabled(False)
+
+        self.chk_date_auto.toggled.connect(lambda chk: self.dt_date.setEnabled(not chk))
+        date_lay.addWidget(self.dt_date, 1)
+        date_lay.addWidget(self.chk_date_auto)
+        form.addRow("Fecha:", date_row)
 
         lay.addLayout(form)
 
@@ -703,7 +977,7 @@ class TitleBlockDialog(QDialog):
             sheet_no=self.ed_sheet.text(),
             reviewer=self.ed_reviewer.text(),
             material=self.ed_material.text(),
-            date_str=self.ed_date.text(),
+            date_str="" if self.chk_date_auto.isChecked() else self.dt_date.date().toString("dd/MM/yyyy"),
         )
 
 
@@ -833,71 +1107,222 @@ class EditDimensionDialog(QDialog):
 
 
 # ---------------------------------------------------------------------------
-# About Dialog ("Acerca de Cota3D")
+# Help Center & About Dialog ("Ayuda y Acerca de Cota3D")
 # ---------------------------------------------------------------------------
 
 class AboutDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Ayuda y Acerca de Cota3D")
-        self.setFixedWidth(500)
+        self.resize(700, 640)
+        self.setMinimumSize(620, 520)
+
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 18, 24, 16)
-        lay.setSpacing(8)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        self.tabs = QTabWidget()
+        lay.addWidget(self.tabs, 1)
+
+        # ---- Tab 1: Guía completa (ordenada top-to-bottom igual que la interfaz) ----
+        scroll_guide = QScrollArea()
+        scroll_guide.setWidgetResizable(True)
+        guide_w = QWidget()
+        g_lay = QVBoxLayout(guide_w)
+        g_lay.setContentsMargins(14, 12, 14, 14)
+        g_lay.setSpacing(10)
+
+        def _add_section_header(title_txt: str):
+            lbl = QLabel(title_txt)
+            lbl.setStyleSheet("font-size: 13.5px; font-weight: 700; color: #3b82f6; margin-top: 6px;")
+            g_lay.addWidget(lbl)
+
+        def _add_body(html_txt: str):
+            lbl = QLabel(html_txt)
+            lbl.setWordWrap(True)
+            lbl.setTextFormat(Qt.RichText)
+            lbl.setStyleSheet("font-size: 11.5px; line-height: 1.45;")
+            g_lay.addWidget(lbl)
+
+        def _add_help_img(fname: str):
+            fpath = os.path.join(ASSETS_DIR, fname)
+            if not os.path.isfile(fpath):
+                return
+            pm = QPixmap(fpath)
+            if pm.isNull():
+                return
+            lbl_img = QLabel()
+            lbl_img.setAlignment(Qt.AlignCenter)
+            lbl_img.setPixmap(pm.scaledToWidth(600, Qt.SmoothTransformation))
+            lbl_img.setStyleSheet("border: 1px solid #34383f; border-radius: 6px; padding: 3px; background-color: #14161a;")
+            g_lay.addWidget(lbl_img)
+
+        _add_section_header("1. Barra Superior, Carga de Modelos y Barra de Estado")
+        _add_body(
+            "• <b>Abrir modelo:</b> Hacé clic en <b>Abrir</b>, sobre el recuadro punteado central o arrastrá un archivo directo al lienzo. "
+            "Soporta CAD vectoriales (<code>.STEP</code>, <code>.STP</code>, <code>.IGES</code>, <code>.IGS</code>, <code>.BREP</code>) "
+            "y mallas 3D (<code>.STL</code>, <code>.OBJ</code>, <code>.3MF</code>, <code>.GLB</code>, <code>.GLTF</code>, <code>.KN5</code>).<br>"
+            "• <b>Píldora de archivo e insignia:</b> Muestra el nombre del modelo cargado (clic para cambiar de archivo) y si es <code>CAD</code> o <code>Malla • triángulos</code>.<br>"
+            "• <b>Imprimir y Exportar ▾:</b> Imprimí en escala real 1:1 (<b>Ctrl+P</b>) o exportá en <b>PDF Vectorial 1:1</b>, <b>PNG 300 DPI</b>, <b>PNG 150 DPI</b> o <b>SVG</b> (hoja actual).<br>"
+            "• <b>Tema de interfaz (☀ / ☾) y Ayuda (?):</b> Cambiá entre modo oscuro y claro para el programa (independiente del color del plano).<br>"
+            "• <b>Barra de estado inferior y cancelar (Esc / ✕):</b> Los archivos pesados se cargan y proyectan en segundo plano con barra animada sin tildar la ventana. "
+            "Si elegiste mal un archivo o querés detener un proceso largo, presioná <b>Esc</b> o hacé clic en el botón <b>✕</b> junto a la barra de carga."
+        )
+        _add_help_img("help_interfaz.png")
+
+        _add_section_header("2. Panel Izquierdo de Propiedades (en orden de aparición)")
+        _add_body(
+            "Podés ocultar o mostrar este panel en cualquier momento con <b>Ctrl+B</b> o la flecha superior:<br>"
+            "• <b>Piezas / Cuerpos del Modelo:</b> Muestra las dimensiones totales del modelo (<code>X × Y × Z mm</code>) y te deja tildar o destildar sólidos o sub-mallas individuales (<code>Todas</code> / <code>Ninguna</code>).<br>"
+            "• <b>Vistas Ortográficas:</b> Elegí la norma de proyección — <b>ISO (IRAM 4501 — 1er Diedro)</b> o <b>ANSI (3er Diedro)</b> — y activá/desactivá las vistas <i>Frente</i>, <i>Planta</i>, <i>Perfil Der.</i>, <i>Perfil Izq.</i>, <i>Inferior</i>, <i>Posterior</i> e <i>Isométrica</i>.<br>"
+            "• <b>Rotación del Modelo (±90°):</b> Girá la orientación inicial en pasos exactos de -90° / +90° sobre los ejes <b>X</b>, <b>Y</b> o <b>Z</b>, o volvé a <b>Reset 0°</b>.<br>"
+            "• <b>Corte / Sección (A-A):</b> Generá un plano de corte automático en vivo (<b>Plano Z Horizontal</b>, <b>Plano X Transversal</b> o <b>Plano Y Longitudinal</b>) "
+            "y definí su posición exacta con el deslizador o escribiendo el valor en <b>%</b> o <b>mm</b>.<br>"
+            "• <b>Escala, Hoja y Auto-Tiling:</b> Elegí escala (<code>1:1 Real</code>, <code>1:2</code>, <code>1:5</code>, <code>1:10</code>, <code>1:20</code>, <code>2:1</code> o <code>Ajustar a 1 hoja</code>), formato de papel (<code>A4</code>, <code>A3</code>, <code>A2</code>, <code>A1</code>, <code>Carta</code>, <code>Oficio</code>) y orientación (<code>Auto</code>, <code>Vertical</code>, <code>Horizontal</code>). "
+            "Con <b>Auto-tiling multi-hoja</b> definís <i>Solape</i>, <i>Separación entre vistas</i> y compensación exacta de impresora (<i>Calib. X %</i> / <i>Calib. Y %</i> / botón <i>Calibrar con regla (50 mm)...</i>).<br>"
+            "• <b>Rótulo Técnico (IRAM 4508):</b> Alterná entre formato <i>Compacto (14 mm)</i> o <i>Técnico IRAM / Escuela Técnica (22 mm)</i>, y personalizá institución, autor, proyecto, título, lámina, revisó, material y fecha con <b>selector de calendario</b> (o fecha automática de hoy). Todos los datos se guardan en <code>config.json</code>.<br>"
+            "• <b>Grosores Técnicos (IRAM 4502):</b> Usá presets (<i>Estándar IRAM</i>, <i>Fino / Detalle</i>, <i>Grueso / Póster</i>) o ajustá manualmente en mm contorno visible, líneas ocultas, líneas de cota y tamaño del texto de cota.<br>"
+            "• <b>Estilo, Grilla y Geometría:</b> Seleccioná tema del plano (<i>Blanco Técnico</i>, <i>Blueprint Clásico</i>, <i>CAD Oscuro</i>), líneas ocultas punteadas, paso de grilla (mm), cotas generales automáticas, <b>Unidad de cotas global</b> (<code>mm</code>, <code>cm</code>, <code>m</code>, <code>in</code>), barra de calibración de 50 mm, eje vertical (<code>Z-up</code> / <code>Y-up</code>), unidades de origen del archivo y <b>Ángulo aristas malla (°)</b> para filtrar facetas curvas en <code>.STL/.OBJ/.KN5</code>."
+        )
+
+        _add_section_header("3. Barra del Lienzo y Herramientas de Acotación (IRAM 4513)")
+        _add_body(
+            "• <b>Navegación y vista:</b> <b>Ajustar vista</b> encuadra el plano completo; <b>Vista: Mosaico / Hoja individual</b> alterna entre ver todas las hojas o recorrer una por una con <b>&lt; Anterior</b> / <b>Siguiente &gt;</b>.<br>"
+            "• <b>Info / Coords:</b> Activa el visor flotante con datos del modelo (archivo, formato, piezas activas, triángulos/vértices, BBox, escala) y coordenadas en tiempo real del cursor (<i>Hoja</i>, <i>Global</i> y <i>Relativa</i> desde el último clic).<br>"
+            "• <b>Acotar (3 clics):</b> <b>Clic 1 (P1)</b> → <b>Clic 2 (P2)</b> → <b>Clic 3</b> para ubicar la línea de cota afuera. Mantené <b>Ctrl</b> para imán OSNAP (centro, vértice o arista) y <b>Shift</b> para restringir a 0° / 90°. Clic derecho reinicia la cota actual.<br>"
+            "• <b>Ø / R (IRAM 4513):</b> Pasá el mouse sobre cualquier círculo o esquina redondeada para resaltarlo; <b>Clic 1</b> fija el arco/agujero y <b>Clic 2</b> ubica el brazo de lectura. <b>Clic derecho</b> antes del 2do clic alterna entre diámetro (<b>Ø</b>) y radio (<b>R</b>).<br>"
+            "• <b>Cancelar sin salir con Esc:</b> Mientras medís con <i>Acotar</i> o <i>Ø / R</i>, el <b>1er Esc</b> cancela la cota en curso y el <b>2do Esc</b> sale de la herramienta. Además, el doble clic en el lienzo queda deshabilitado mientras acotás para que no pierdas el zoom ni el foco."
+        )
+        _add_help_img("help_acotar.png")
+
+        _add_section_header("4. Panel Derecho «Cotas Manuales» y Edición Directa")
+        _add_body(
+            "• <b>Grips interactivos:</b> Arrastrá cualquier <b>punto azul</b> para mover los extremos P1/P2 de una cota lineal o el <b>punto verde</b> para ajustar la altura o el brazo de <i>Ø / R</i>.<br>"
+            "• <b>Lista Cotas Manuales:</b> Hacé clic en <b>Cotas (N)</b> para mostrar u ocultar el panel derecho. Podés prender/apagar cotas individuales con su casilla, usar <b>↶ Deshacer (Ctrl+Z)</b> y <b>↷ Rehacer (Ctrl+Y)</b> (hasta 50 pasos), presionar <b>Supr</b> o <b>Borrar</b>, usar <b>Limpiar todas</b>, o hacer doble clic / <b>Editar texto</b> para convertir esa cota puntual a <code>mm / cm / m / in</code> o escribir un texto propio.<br>"
+            "• <b>Cotas ancladas a su vista:</b> Cada cota manual queda vinculada a su vista (Frente, Planta, Perfil, etc.) y acompaña su posición y escala automáticamente cuando activás <i>Corte A-A</i> o cambiás el tamaño de hoja."
+        )
+
+        _add_section_header("5. Corte A-A, Escala Real 1:1 y Calibración de Impresora")
+        _add_body(
+            "• <b>Verificación física 1:1:</b> En la esquina superior izquierda de la Hoja A1 aparece una <b>barra roja de 50.0 mm reales</b>. Al imprimir en PDF o papel elegí siempre <i>Tamaño real / Escala 100%</i> (desactivá «Ajustar a la página»).<br>"
+            "• <b>Compensación por regla:</b> Si al medir esa barra impresa con regla o calibre te da distinto de 50.0 mm (ej. 49.4 mm), ingresá lo medido en <b>Calibrar con regla (50 mm)...</b> y Cota3D ajustará X/Y automáticamente para futuras impresiones.<br>"
+            "• <b>Mosaicos multi-hoja:</b> Cuando un plano supera una hoja, cada lámina incluye código de grilla (<i>A1, B1, A2...</i>), líneas de solape y cruces de registro para alinear y pegar las hojas sin error."
+        )
+        _add_help_img("help_corte.png")
+
+        g_lay.addStretch(1)
+        scroll_guide.setWidget(guide_w)
+        self.tabs.addTab(scroll_guide, "Guía completa")
+
+        # ---- Tab 2: Atajos y Controles ----
+        scroll_keys = QScrollArea()
+        scroll_keys.setWidgetResizable(True)
+        keys_w = QWidget()
+        k_lay = QVBoxLayout(keys_w)
+        k_lay.setContentsMargins(16, 14, 16, 14)
+        k_lay.setSpacing(10)
+
+        lbl_keys = QLabel(
+            "<h3>Atajos de teclado</h3>"
+            "<table cellspacing='6' cellpadding='5' width='100%'>"
+            "<tr><td><b>Esc</b></td><td>Cancela carga/proyección en curso; si estás midiendo, cancela la cota actual (2do Esc sale de la herramienta).</td></tr>"
+            "<tr><td><b>Ctrl + Z</b></td><td>Deshacer último cambio en cotas manuales (hasta 50 pasos).</td></tr>"
+            "<tr><td><b>Ctrl + Y</b> / <b>Ctrl + Shift + Z</b></td><td>Rehacer cota deshecha.</td></tr>"
+            "<tr><td><b>Supr (Delete)</b></td><td>Borrar la cota seleccionada en la lista <i>Cotas Manuales</i>.</td></tr>"
+            "<tr><td><b>Ctrl + P</b></td><td>Imprimir plano directamente en escala real 1:1.</td></tr>"
+            "<tr><td><b>Ctrl + B</b></td><td>Mostrar u ocultar el panel lateral izquierdo de propiedades.</td></tr>"
+            "</table><br>"
+            "<h3>Controles del mouse y modificadores</h3>"
+            "<table cellspacing='6' cellpadding='5' width='100%'>"
+            "<tr><td><b>Rueda del mouse</b></td><td>Zoom centrado en la posición del cursor.</td></tr>"
+            "<tr><td><b>Clic izquierdo + arrastrar</b></td><td>Desplazar el lienzo (paneo) o mover grips azules/verdes de una cota.</td></tr>"
+            "<tr><td><b>Doble clic en el lienzo</b></td><td>Ajustar plano completo en pantalla (desactivado mientras acotás para no perder foco).</td></tr>"
+            "<tr><td><b>Mantener Ctrl (en Acotar)</b></td><td>Activa imán OSNAP preciso hacia centros de círculo, vértices y aristas.</td></tr>"
+            "<tr><td><b>Mantener Shift (en Acotar)</b></td><td>Restringe el segundo punto estrictamente a horizontal (0°) o vertical (90°).</td></tr>"
+            "<tr><td><b>Clic derecho (en Ø / R)</b></td><td>Alterna el prefijo entre diámetro (<b>Ø</b>) y radio (<b>R</b>) antes de fijar el brazo.</td></tr>"
+            "<tr><td><b>Clic derecho (en Acotar 3 clics)</b></td><td>Reinicia los clics de la medición lineal actual.</td></tr>"
+            "<tr><td><b>Doble clic en cota de la lista</b></td><td>Abre el editor para cambiar unidad (<code>mm/cm/m/in</code>) o texto personalizado.</td></tr>"
+            "</table>"
+        )
+        lbl_keys.setWordWrap(True)
+        lbl_keys.setTextFormat(Qt.RichText)
+        lbl_keys.setStyleSheet("font-size: 11.5px; line-height: 1.45;")
+        k_lay.addWidget(lbl_keys)
+        k_lay.addStretch(1)
+        scroll_keys.setWidget(keys_w)
+        self.tabs.addTab(scroll_keys, "Atajos y Controles")
+
+        # ---- Tab 3: Acerca de (con guía rápida restaurada + créditos + acceso al log) ----
+        scroll_about = QScrollArea()
+        scroll_about.setWidgetResizable(True)
+        about_w = QWidget()
+        a_lay = QVBoxLayout(about_w)
+        a_lay.setContentsMargins(24, 16, 24, 16)
+        a_lay.setSpacing(8)
 
         if os.path.isfile(LOGO_PNG_PATH):
             lbl_logo = QLabel()
-            pm = QPixmap(LOGO_PNG_PATH).scaled(88, 88, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            pm = QPixmap(LOGO_PNG_PATH).scaled(82, 82, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             lbl_logo.setPixmap(pm)
             lbl_logo.setAlignment(Qt.AlignCenter)
-            lay.addWidget(lbl_logo)
+            a_lay.addWidget(lbl_logo)
 
         lbl_title = QLabel("Cota3D  v1.0")
         lbl_title.setAlignment(Qt.AlignCenter)
         lbl_title.setStyleSheet("font-size: 19px; font-weight: 700;")
-        lay.addWidget(lbl_title)
+        a_lay.addWidget(lbl_title)
 
         lbl_sub = QLabel("De tu modelo 3D a un plano técnico real 1:1 listo para imprimir o enmarcar.")
         lbl_sub.setAlignment(Qt.AlignCenter)
         lbl_sub.setWordWrap(True)
         lbl_sub.setStyleSheet("font-size: 12px; color: #8b929e;")
-        lay.addWidget(lbl_sub)
+        a_lay.addWidget(lbl_sub)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.HLine)
         sep.setStyleSheet("color: #34383f;")
-        lay.addWidget(sep)
+        a_lay.addWidget(sep)
 
-        lbl_guide = QLabel(
+        lbl_quick = QLabel(
             "<b>Guía rápida de uso</b><br>"
-            "• <b>Abrir modelo:</b> Arrastrá un .STEP, .STL, .OBJ, .3MF, .GLB o .KN5 al lienzo, o hacé clic en el recuadro punteado / botón <b>Abrir</b>.<br>"
-            "• <b>Acotar lineal (3 clics):</b> Clic 1 (P1) → Clic 2 (P2) → Clic 3 (ubicar cota afuera). Mantené <b>Ctrl</b> para imán (centro/vértice/arista) y <b>Shift</b> para 0°/90°.<br>"
-            "• <b>Acotar Ø / R (IRAM 4513):</b> Clic 1 sobre un círculo o arco → Clic 2 para ubicar el brazo (Clic derecho alterna Ø ↔ R).<br>"
-            "• <b>Mover y deshacer cotas:</b> Arrastrá los puntos azules/verdes de cualquier cota. <b>Ctrl+Z</b> deshace y <b>Ctrl+Y</b> rehace.<br>"
-            "• <b>Atajos:</b> <b>Ctrl+P</b> Imprimir 1:1 · <b>Ctrl+B</b> Panel lateral · Doble clic en el lienzo = Ajustar vista."
+            "• <b>Abrir modelo:</b> Arrastrá un .STEP, .STL, .OBJ, .3MF, .GLB o .KN5 al lienzo, o hacé clic en el recuadro punteado / botón <b>Abrir</b> (<b>Esc</b> o <b>✕</b> cancela la carga).<br>"
+            "• <b>Acotar lineal (3 clics):</b> Clic 1 (P1) → Clic 2 (P2) → Clic 3 (ubicar cota afuera). Mantené <b>Ctrl</b> para imán (centro/vértice/arista), <b>Shift</b> para 0°/90° y <b>Esc</b> para cancelar.<br>"
+            "• <b>Acotar Ø / R (IRAM 4513):</b> Clic 1 sobre un círculo o arco → Clic 2 para ubicar el brazo (Clic derecho alterna Ø ↔ R; <b>Esc</b> cancela).<br>"
+            "• <b>Mover y deshacer cotas:</b> Arrastrá los puntos azules/verdes de cualquier cota. <b>Ctrl+Z</b> deshace, <b>Ctrl+Y</b> rehace y <b>Supr</b> borra.<br>"
+            "• <b>Atajos:</b> <b>Ctrl+P</b> Imprimir 1:1 · <b>Ctrl+B</b> Panel lateral · Doble clic en el lienzo = Ajustar vista (bloqueado al medir)."
         )
-        lbl_guide.setWordWrap(True)
-        lbl_guide.setStyleSheet("font-size: 11.5px; line-height: 1.4;")
-        lay.addWidget(lbl_guide)
+        lbl_quick.setWordWrap(True)
+        lbl_quick.setTextFormat(Qt.RichText)
+        lbl_quick.setStyleSheet("font-size: 11.5px; line-height: 1.4;")
+        a_lay.addWidget(lbl_quick)
 
         sep_f = QFrame()
         sep_f.setFrameShape(QFrame.HLine)
         sep_f.setStyleSheet("color: #34383f;")
-        lay.addWidget(sep_f)
+        a_lay.addWidget(sep_f)
 
         lbl_feat = QLabel(
             "• Proyecciones ortográficas alineadas (ISO IRAM 4501 / ANSI)\n"
-            "• Escala exacta 1:1, Auto-tiling multi-hoja y calibración de impresora\n"
-            "• Cortes / Secciones (A-A), rótulo IRAM 4508 y exportación PDF / SVG / PNG"
+            "• Escala exacta 1:1, Auto-tiling multi-hoja y calibración de impresora 50 mm\n"
+            "• Cortes / Secciones (A-A), rótulo IRAM 4508 con calendario y exportación PDF / SVG / PNG"
         )
         lbl_feat.setWordWrap(True)
         lbl_feat.setStyleSheet("font-size: 11px; color: #8b929e; line-height: 1.35;")
-        lay.addWidget(lbl_feat)
+        a_lay.addWidget(lbl_feat)
 
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.HLine)
         sep2.setStyleSheet("color: #34383f;")
-        lay.addWidget(sep2)
+        a_lay.addWidget(sep2)
+
+        lbl_repo = QLabel(
+            '<a href="https://github.com/MBMR3DWorks/Cota3D" style="color: #3b82f6; text-decoration: none;">'
+            "github.com/MBMR3DWorks/Cota3D</a>"
+        )
+        lbl_repo.setAlignment(Qt.AlignCenter)
+        lbl_repo.setOpenExternalLinks(True)
+        lbl_repo.setStyleSheet("font-size: 11.5px; padding: 2px;")
+        a_lay.addWidget(lbl_repo)
 
         lbl_cred = QLabel(
             "<b>Créditos</b><br>"
@@ -907,7 +1332,19 @@ class AboutDialog(QDialog):
         lbl_cred.setAlignment(Qt.AlignCenter)
         lbl_cred.setWordWrap(True)
         lbl_cred.setStyleSheet("font-size: 11.5px; padding-top: 2px;")
-        lay.addWidget(lbl_cred)
+        a_lay.addWidget(lbl_cred)
+
+        row_log = QHBoxLayout()
+        row_log.addStretch(1)
+        btn_open_log = QPushButton("Abrir log de errores (cota3d_error.log)")
+        btn_open_log.setToolTip(f"Registro de diagnósticos y fallos: {LOG_PATH}")
+        btn_open_log.clicked.connect(self._on_open_log)
+        row_log.addWidget(btn_open_log)
+        row_log.addStretch(1)
+        a_lay.addLayout(row_log)
+
+        scroll_about.setWidget(about_w)
+        self.tabs.addTab(scroll_about, "Acerca de")
 
         btn_ok = QPushButton("Cerrar")
         btn_ok.setObjectName("primaryBtn")
@@ -917,13 +1354,166 @@ class AboutDialog(QDialog):
         row_btn.addStretch(1)
         row_btn.addWidget(btn_ok)
         row_btn.addStretch(1)
-        lay.addSpacing(4)
         lay.addLayout(row_btn)
 
+    def _on_open_log(self):
+        target = LOG_PATH if os.path.isfile(LOG_PATH) else os.path.dirname(LOG_PATH)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(target))
+
 
 # ---------------------------------------------------------------------------
-# Background Worker Threads
+# Animated Shimmer / Striped Progress Bar + Background Worker Threads
 # ---------------------------------------------------------------------------
+
+class AnimatedProgressBar(QWidget):
+    """Smooth continuously animated progress bar (shimmer at any %, striped fill + gliding pulse)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(170, 16)
+        self._min: int = 0
+        self._max: int = 100
+        self._val: int = 0
+        self._display_frac: float = 0.0
+        self._phase: float = 0.0
+        self._text_visible: bool = True
+        self._light_ui: bool = False
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(30)
+        self._timer.timeout.connect(self._on_tick)
+
+    def showEvent(self, event):
+        if not self._timer.isActive():
+            self._timer.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        if self._timer.isActive():
+            self._timer.stop()
+        super().hideEvent(event)
+
+    def set_light_ui(self, light: bool):
+        self._light_ui = light
+        self.update()
+
+    def setTextVisible(self, visible: bool):
+        self._text_visible = visible
+        self.update()
+
+    def maximum(self) -> int:
+        return self._max
+
+    def setRange(self, mn: int, mx: int):
+        self._min = mn
+        self._max = mx
+        if mn == 0 and mx == 0:
+            self._display_frac = 0.0
+        self.update()
+
+    def setValue(self, val: int):
+        self._val = max(self._min, min(self._max, val)) if self._max > self._min else val
+        if self._val <= self._min:
+            self._display_frac = 0.0
+        self.update()
+
+    def _on_tick(self):
+        self._phase = (self._phase + 0.032) % 1.0
+        if self._max > self._min:
+            target = (self._val - self._min) / max(1, self._max - self._min)
+            if abs(target - self._display_frac) < 0.005:
+                self._display_frac = target
+            else:
+                self._display_frac += (target - self._display_frac) * 0.25
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
+
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, 4.0, 4.0)
+        p.setClipPath(clip)
+
+        track_bg = QColor("#e2e8f0") if self._light_ui else QColor("#181a1c")
+        track_bd = QColor("#cbd5e1") if self._light_ui else QColor("#2c313b")
+        p.fillRect(rect, track_bg)
+
+        is_indet = (self._min == 0 and self._max == 0)
+        if is_indet:
+            # Continuous gliding luminous pulse
+            bw = w * 0.45
+            x0 = self._phase * (w + bw) - bw
+            grad = QLinearGradient(x0, 0.0, x0 + bw, 0.0)
+            grad.setColorAt(0.0, QColor(47, 111, 235, 0))
+            grad.setColorAt(0.35, QColor(47, 111, 235, 220))
+            grad.setColorAt(0.65, QColor(96, 165, 250, 245))
+            grad.setColorAt(1.0, QColor(47, 111, 235, 0))
+            p.fillRect(QRectF(x0, 0.0, bw, h), grad)
+            if self._text_visible:
+                p.setPen(QColor("#0f172a") if self._light_ui else QColor("#e5e7eb"))
+                p.setFont(QFont("Segoe UI", 8, QFont.DemiBold))
+                p.drawText(rect, Qt.AlignCenter, "Cargando...")
+        else:
+            # 1) Subtle track shimmer wave so even at 0% the UI clearly pulses alive
+            sw = w * 0.48
+            sx = self._phase * (w + sw) - sw
+            sgrad = QLinearGradient(sx, 0.0, sx + sw, 0.0)
+            s_alpha = 55 if self._light_ui else 45
+            sgrad.setColorAt(0.0, QColor(59, 130, 246, 0))
+            sgrad.setColorAt(0.5, QColor(96, 165, 250, s_alpha))
+            sgrad.setColorAt(1.0, QColor(59, 130, 246, 0))
+            p.fillRect(rect, sgrad)
+
+            # 2) Filled progress bar with animated diagonal stripes + moving highlight sheen
+            fw = w * max(0.0, min(1.0, self._display_frac))
+            if fw > 1.0:
+                f_rect = QRectF(0.0, 0.0, fw, h)
+                fgrad = QLinearGradient(0.0, 0.0, fw, 0.0)
+                fgrad.setColorAt(0.0, QColor("#2563eb"))
+                fgrad.setColorAt(1.0, QColor("#3b82f6"))
+                p.fillRect(f_rect, fgrad)
+
+                p.save()
+                p.setClipRect(f_rect)
+                step = 14.0
+                off = self._phase * step
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(255, 255, 255, 42))
+                x = -h - step + off
+                while x < fw + h:
+                    poly = QPainterPath()
+                    poly.moveTo(x, h)
+                    poly.lineTo(x + 6.0, h)
+                    poly.lineTo(x + 6.0 + h * 0.65, 0.0)
+                    poly.lineTo(x + h * 0.65, 0.0)
+                    poly.closeSubpath()
+                    p.drawPath(poly)
+                    x += step
+
+                sheen_x = self._phase * (fw + 48.0) - 48.0
+                sh_grad = QLinearGradient(sheen_x, 0.0, sheen_x + 48.0, 0.0)
+                sh_grad.setColorAt(0.0, QColor(255, 255, 255, 0))
+                sh_grad.setColorAt(0.5, QColor(255, 255, 255, 80))
+                sh_grad.setColorAt(1.0, QColor(255, 255, 255, 0))
+                p.fillRect(f_rect, sh_grad)
+                p.restore()
+
+            if self._text_visible:
+                pct = int(round((self._val - self._min) * 100.0 / max(1, self._max - self._min)))
+                txt_col = QColor("#ffffff") if (fw > w * 0.54 or not self._light_ui) else QColor("#0f172a")
+                p.setPen(txt_col)
+                p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                p.drawText(rect, Qt.AlignCenter, f"{pct}%")
+
+        p.setClipping(False)
+        p.setPen(QPen(track_bd, 1.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(rect, 4.0, 4.0)
+        p.end()
+
 
 class LoadWorker(QThread):
     loaded = Signal(int, object)
@@ -933,13 +1523,24 @@ class LoadWorker(QThread):
         super().__init__()
         self.req_id = req_id
         self.filepath = filepath
+        self._cancelled = False
+
+    def cancel(self):
+        self._cancelled = True
+
+    def is_cancelled(self) -> bool:
+        return self._cancelled
 
     def run(self):
         try:
-            model = load_model(self.filepath)
-            self.loaded.emit(self.req_id, model)
+            model = load_model(self.filepath, cancel_check=self.is_cancelled)
+            if not self._cancelled:
+                self.loaded.emit(self.req_id, model)
+        except ProjectionCancelled:
+            return
         except Exception as e:
-            self.failed.emit(self.req_id, f"{e}\n\n{traceback.format_exc()}")
+            if not self._cancelled:
+                self.failed.emit(self.req_id, f"{e}\n\n{traceback.format_exc()}")
 
 
 class ProjectWorker(QThread):
@@ -977,10 +1578,16 @@ class ProjectWorker(QThread):
 
     def run(self):
         try:
+            self.progress.emit(self.req_id, 5, 100, "Calculando dimensiones...")
             bmin, bmax = self.model.get_bounds(self.up_axis, self.unit_scale, self.rot_deg)
             dims = (float(bmax[0] - bmin[0]), float(bmax[1] - bmin[1]), float(bmax[2] - bmin[2]))
             if self._cancelled:
                 return
+
+            def _on_proj_cb(cur: int, tot: int, lbl: str):
+                pct = 10 + int(70.0 * cur / max(tot, 1))
+                self.progress.emit(self.req_id, pct, 100, f"Proyectando vista ({max(1, cur)}/{tot}): {lbl}...")
+
             res = project_model(
                 self.model,
                 self.views_to_compute,
@@ -990,9 +1597,22 @@ class ProjectWorker(QThread):
                 crease_angle_deg=self.crease_angle,
                 include_hidden=self.include_hidden,
                 cancel_check=self.is_cancelled,
-                progress_cb=lambda cur, tot, lbl: self.progress.emit(self.req_id, cur, tot, lbl),
+                progress_cb=_on_proj_cb,
             )
+            if self._cancelled:
+                return
+
+            # Prebuild heavy QPainterPaths inside background worker so Qt UI thread never freezes!
+            n_res = max(1, len(res))
+            for idx, (vn, pv) in enumerate(res.items()):
+                if self._cancelled:
+                    return
+                pct = 80 + int(18.0 * idx / n_res)
+                self.progress.emit(self.req_id, pct, 100, f"Preparando trazos vectoriales ({idx + 1}/{n_res})...")
+                prebuild_view_paths(pv, cancel_check=self.is_cancelled)
+
             if not self._cancelled:
+                self.progress.emit(self.req_id, 99, 100, "Renderizando lámina...")
                 self.projected.emit(self.req_id, res, dims)
         except ProjectionCancelled:
             return
@@ -1094,6 +1714,19 @@ class BlueprintCanvas(QWidget):
         self._meas_offset_mm = 0.0
         self._meas_cur_canvas = None
         self._meas_cur_screen = None
+
+    def cancel_active_measurement(self) -> bool:
+        """Cancel an in-progress linear or Ø/R measurement without exiting the tool. Returns True if cancelled."""
+        had_active = (self._meas_p1_canvas is not None) or (self._radial_active is not None)
+        if not had_active:
+            return False
+        self._reset_measure_clicks()
+        self._radial_active = None
+        self._radial_cur_canvas = None
+        self._active_snap_screen = None
+        self._active_snap_kind = ""
+        self.update()
+        return True
 
     def set_measure_mode(self, enabled: bool):
         self.measure_mode = enabled
@@ -1769,6 +2402,9 @@ class BlueprintCanvas(QWidget):
         self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else Qt.ArrowCursor)
 
     def mouseDoubleClickEvent(self, event):
+        if self.measure_mode or self.radial_mode:
+            event.ignore()
+            return
         self.fit_view()
 
     def leaveEvent(self, event):
@@ -2079,8 +2715,11 @@ class MainWindow(QMainWindow):
 
         self._load_req_id: int = 0
         self._proj_req_id: int = 0
+        self._current_load_worker: Optional[LoadWorker] = None
         self._current_proj_worker: Optional[ProjectWorker] = None
         self._active_workers: List[QThread] = []
+        self._pending_open_path: Optional[str] = None
+        self._pending_start_proj: bool = False
         self._pending_views_req: List[str] = []
         self._pending_cache_prefix: tuple = ()
 
@@ -2096,6 +2735,15 @@ class MainWindow(QMainWindow):
         if initial_file and os.path.isfile(initial_file):
             QTimer.singleShot(100, lambda: self.open_file(initial_file))
 
+    def _has_running_workers(self) -> bool:
+        for w in list(self._active_workers):
+            try:
+                if w.isRunning():
+                    return True
+            except RuntimeError:
+                pass
+        return False
+
     def _track_worker(self, worker: QThread):
         self._active_workers.append(worker)
         worker.finished.connect(lambda w=worker: self._release_worker(w))
@@ -2104,6 +2752,14 @@ class MainWindow(QMainWindow):
         if worker in self._active_workers:
             self._active_workers.remove(worker)
         worker.deleteLater()
+        if not self._has_running_workers():
+            if self._pending_open_path:
+                pth = self._pending_open_path
+                self._pending_open_path = None
+                QTimer.singleShot(0, lambda p=pth: self._launch_open_file(p))
+            elif self._pending_start_proj:
+                self._pending_start_proj = False
+                QTimer.singleShot(0, self._start_projection)
 
     def _save_all_prefs(self):
         self.app_cfg["title_block"] = dataclasses.asdict(self.title_block)
@@ -2226,6 +2882,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._save_all_prefs()
+        if self._current_load_worker is not None:
+            self._current_load_worker.cancel()
         if self._current_proj_worker is not None:
             self._current_proj_worker.cancel()
         for w in list(self._active_workers):
@@ -2902,6 +3560,8 @@ class MainWindow(QMainWindow):
         self.sc_del_cota = QShortcut(QKeySequence(Qt.Key_Delete), self.list_cotas)
         self.sc_del_cota.setContext(Qt.WidgetWithChildrenShortcut)
         self.sc_del_cota.activated.connect(self._on_delete_selected_cota)
+        self.sc_escape = QShortcut(QKeySequence(Qt.Key_Escape), self)
+        self.sc_escape.activated.connect(self._on_escape_pressed)
 
         self.cotas_panel.hide()
         splitter.addWidget(self.cotas_panel)
@@ -2909,15 +3569,23 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(1, 1)
         splitter.setStretchFactor(2, 0)
 
-        # --- Status Bar: [Progress Bar] [Status Text] .......... [Sheets Badge] ---
+        # --- Status Bar: [Progress Bar] [✕ Cancel] [Status Text] .......... [Sheets Badge] ---
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
 
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setFixedWidth(150)
+        self.progress_bar = AnimatedProgressBar()
         self.progress_bar.setTextVisible(True)
         self.progress_bar.hide()
         self.status_bar.addWidget(self.progress_bar)
+
+        self.btn_cancel_op = QPushButton("✕")
+        self.btn_cancel_op.setObjectName("cancelOpBtn")
+        self.btn_cancel_op.setFixedSize(22, 18)
+        self.btn_cancel_op.setCursor(Qt.PointingHandCursor)
+        self.btn_cancel_op.setToolTip("Cancelar carga o proyección en curso (Esc)")
+        self.btn_cancel_op.clicked.connect(self._cancel_active_operation)
+        self.btn_cancel_op.hide()
+        self.status_bar.addWidget(self.btn_cancel_op)
 
         self.lbl_status = QLabel("Listo. Arrastrá un archivo .STEP, .STL, .OBJ o .3MF para generar su plano 1:1.")
         self.lbl_status.setStyleSheet("padding-left: 4px;")
@@ -2956,6 +3624,7 @@ class MainWindow(QMainWindow):
         self.btn_ui_theme.setText("☾" if self.ui_light_mode else "☀")
         self.btn_ui_theme.setToolTip("Cambiar a modo oscuro" if self.ui_light_mode else "Cambiar a modo claro")
         self.canvas.set_light_ui(self.ui_light_mode)
+        self.progress_bar.set_light_ui(self.ui_light_mode)
 
     def _on_about(self):
         AboutDialog(self).exec()
@@ -3077,7 +3746,7 @@ class MainWindow(QMainWindow):
             self.btn_radial.blockSignals(False)
         self.canvas.set_measure_mode(checked)
         if checked:
-            self._set_status("Acotar: Clic 1 (P1) → Clic 2 (P2) → Clic 3 (ubicar cota afuera). Ctrl=imán, Shift=0°/90°, Ctrl+Z=deshacer.")
+            self._set_status("Acotar: Clic 1 (P1) → Clic 2 (P2) → Clic 3 (ubicar cota). Ctrl=imán, Shift=0°/90°, Esc=cancelar, Ctrl+Z=deshacer.")
         else:
             self._set_status("Regla lineal desactivada.")
 
@@ -3088,7 +3757,7 @@ class MainWindow(QMainWindow):
             self.btn_measure.blockSignals(False)
         self.canvas.set_radial_mode(checked)
         if checked:
-            self._set_status("Acotar Ø / R (IRAM 4513): Clic 1 sobre círculo o arco → Clic 2 para ubicar (Clic der. alterna Ø ↔ R, Ctrl+Z deshace).")
+            self._set_status("Acotar Ø / R (IRAM 4513): Clic 1 sobre círculo o arco → Clic 2 para ubicar (Clic der. Ø↔R, Esc=cancelar, Ctrl+Z=deshacer).")
         else:
             self._set_status("Herramienta Ø / R desactivada.")
 
@@ -3298,8 +3967,64 @@ class MainWindow(QMainWindow):
                 return
 
     # ------------------------------------------------------------------
-    # Model Loading & Cached Projection + Animated Progress Bar
+    # Model Loading & Cached Projection + Animated Progress Bar & Esc
     # ------------------------------------------------------------------
+
+    def _is_operation_running(self) -> bool:
+        return bool(
+            self.btn_cancel_op.isVisible()
+            or self._current_load_worker is not None
+            or self._current_proj_worker is not None
+            or self._pending_open_path is not None
+            or self._pending_start_proj
+        )
+
+    def _hide_progress_ui(self):
+        self.progress_bar.hide()
+        self.btn_cancel_op.hide()
+
+    def _hide_progress_if_proj_req(self, req_id: int):
+        if (
+            req_id == self._proj_req_id
+            and self._current_load_worker is None
+            and self._current_proj_worker is None
+            and not self._pending_open_path
+            and not self._pending_start_proj
+        ):
+            self._hide_progress_ui()
+
+    def _cancel_active_operation(self):
+        self._proj_debounce.stop()
+        self._pending_open_path = None
+        self._pending_start_proj = False
+        for w in list(self._active_workers):
+            if hasattr(w, "cancel"):
+                w.cancel()
+        self._current_load_worker = None
+        self._load_req_id += 1
+        self._current_proj_worker = None
+        self._proj_req_id += 1
+        self._hide_progress_ui()
+        self.btn_open.setEnabled(True)
+        has_views = bool(self.projected_views)
+        self.btn_print.setEnabled(has_views)
+        self.btn_export.setEnabled(has_views)
+        self._set_status("Operación cancelada (Esc).")
+        log_event("INFO", "Operación cancelada por el usuario.")
+
+    def _on_escape_pressed(self):
+        if self._is_operation_running():
+            self._cancel_active_operation()
+            return
+        if self.canvas.cancel_active_measurement():
+            self._set_status("Medición en curso cancelada (presioná Esc otra vez para salir del modo acotar).")
+            return
+        if self.btn_measure.isChecked():
+            self.btn_measure.setChecked(False)
+            self._set_status("Herramienta Acotar desactivada (Esc).")
+        elif self.btn_radial.isChecked():
+            self.btn_radial.setChecked(False)
+            self._set_status("Herramienta Ø / R desactivada (Esc).")
 
     def _on_open_dialog(self):
         filt = (
@@ -3314,16 +4039,39 @@ class MainWindow(QMainWindow):
             self.open_file(path)
 
     def open_file(self, filepath: str):
-        if self._current_proj_worker is not None:
-            self._current_proj_worker.cancel()
-
+        self._proj_debounce.stop()
+        self._pending_start_proj = False
+        for w in list(self._active_workers):
+            if hasattr(w, "cancel"):
+                w.cancel()
+        self._current_load_worker = None
+        self._current_proj_worker = None
+        self._load_req_id += 1
+        self._proj_req_id += 1
         self.last_dir = os.path.dirname(filepath)
+
+        if self._has_running_workers():
+            self._pending_open_path = filepath
+            self._set_status(f"Deteniendo tarea anterior para abrir {os.path.basename(filepath)}... (Esc para cancelar)")
+            self.progress_bar.setRange(0, 0)
+            self.progress_bar.show()
+            self.btn_cancel_op.show()
+            self.btn_open.setEnabled(False)
+            self.btn_print.setEnabled(False)
+            self.btn_export.setEnabled(False)
+            return
+
+        self._launch_open_file(filepath)
+
+    def _launch_open_file(self, filepath: str):
+        self._pending_open_path = None
         self._load_req_id += 1
         req_id = self._load_req_id
 
-        self._set_status(f"Cargando {os.path.basename(filepath)}...")
+        self._set_status(f"Cargando {os.path.basename(filepath)}... (Esc para cancelar)")
         self.progress_bar.setRange(0, 0)  # Animated pulsing indeterminate bar
         self.progress_bar.show()
+        self.btn_cancel_op.show()
         self.btn_open.setEnabled(False)
         self.btn_print.setEnabled(False)
         self.btn_export.setEnabled(False)
@@ -3331,13 +4079,15 @@ class MainWindow(QMainWindow):
         worker = LoadWorker(req_id, filepath)
         worker.loaded.connect(self._on_model_loaded)
         worker.failed.connect(self._on_load_error)
+        self._current_load_worker = worker
         self._track_worker(worker)
-        worker.start()
+        worker.start(QThread.LowPriority)
 
     def _on_model_loaded(self, req_id: int, model: LoadedModel):
         if req_id != self._load_req_id:
             return
 
+        self._current_load_worker = None
         self.btn_open.setEnabled(True)
         self.model = model
         self._just_loaded_model = True
@@ -3385,8 +4135,13 @@ class MainWindow(QMainWindow):
     def _on_load_error(self, req_id: int, msg: str):
         if req_id != self._load_req_id:
             return
-        self.progress_bar.hide()
+        self._current_load_worker = None
+        self._hide_progress_ui()
         self.btn_open.setEnabled(True)
+        has_views = bool(self.projected_views)
+        self.btn_print.setEnabled(has_views)
+        self.btn_export.setEnabled(has_views)
+        log_event("LOAD_ERROR", msg)
         self._set_status("Error al cargar el archivo.")
         QMessageBox.critical(self, "Error de carga", msg[:1200])
 
@@ -3433,7 +4188,7 @@ class MainWindow(QMainWindow):
         views = [k for k, cb in self.chk_views.items() if cb.isChecked()]
         if not views:
             self.projected_views = {}
-            self.progress_bar.hide()
+            self._hide_progress_ui()
             self._rebuild_layout_only()
             return
 
@@ -3448,7 +4203,7 @@ class MainWindow(QMainWindow):
         missing = [vn for vn in views if (*cache_prefix, vn) not in self._view_cache]
 
         if not missing and cache_prefix in self._cached_dims:
-            self.progress_bar.hide()
+            self._hide_progress_ui()
             self.projected_views = {vn: self._view_cache[(*cache_prefix, vn)] for vn in views}
             self.model_dims = self._cached_dims[cache_prefix]
             self.lbl_dims.setText(f"Dimensiones: {self.model_dims[0]:.2f} × {self.model_dims[1]:.2f} × {self.model_dims[2]:.2f} mm")
@@ -3466,18 +4221,30 @@ class MainWindow(QMainWindow):
                 self._set_status("Plano actualizado al instante (desde caché).")
             return
 
-        if self._current_proj_worker is not None:
-            self._current_proj_worker.cancel()
+        if self._has_running_workers():
+            for w in list(self._active_workers):
+                if hasattr(w, "cancel"):
+                    w.cancel()
+            self._current_proj_worker = None
+            self._proj_req_id += 1
+            self._pending_start_proj = True
+            self.progress_bar.setRange(0, 0)
+            self.progress_bar.show()
+            self.btn_cancel_op.show()
+            self._set_status("Deteniendo tarea anterior... (Esc para cancelar)")
+            return
 
+        self._pending_start_proj = False
         self._proj_req_id += 1
         req_id = self._proj_req_id
         self._pending_views_req = views
         self._pending_cache_prefix = cache_prefix
 
-        self.progress_bar.setRange(0, len(missing))
-        self.progress_bar.setValue(0)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(2)
         self.progress_bar.show()
-        self._set_status(f"Proyectando {len(missing)} vista(s) nueva(s)...")
+        self.btn_cancel_op.show()
+        self._set_status(f"Proyectando {len(missing)} vista(s) nueva(s)... (Esc para cancelar)")
 
         worker = ProjectWorker(req_id, self.model, missing, up_axis, unit_scale, rot_tuple, crease, inc_hidden)
         worker.progress.connect(self._on_proj_progress)
@@ -3485,21 +4252,23 @@ class MainWindow(QMainWindow):
         worker.failed.connect(self._on_proj_error)
         self._current_proj_worker = worker
         self._track_worker(worker)
-        worker.start()
+        worker.start(QThread.LowPriority)
 
     def _on_proj_progress(self, req_id: int, cur: int, total: int, label: str):
         if req_id != self._proj_req_id:
             return
         self.progress_bar.setRange(0, total)
-        self.progress_bar.setValue(max(0, cur - 1))
-        self._set_status(f"Proyectando vista {cur}/{total}: {label}...")
+        self.progress_bar.setValue(cur)
+        self._set_status(label)
 
     def _on_projection_done(self, req_id: int, new_views: Dict[str, ProjectedView], dims: tuple):
         if req_id != self._proj_req_id:
             return
 
+        self._current_proj_worker = None
         self.progress_bar.setValue(self.progress_bar.maximum())
-        QTimer.singleShot(350, self.progress_bar.hide)
+        self.btn_cancel_op.hide()
+        QTimer.singleShot(350, lambda r=req_id: self._hide_progress_if_proj_req(r))
 
         prefix = self._pending_cache_prefix
         self._cached_dims[prefix] = dims
@@ -3531,7 +4300,9 @@ class MainWindow(QMainWindow):
     def _on_proj_error(self, req_id: int, msg: str):
         if req_id != self._proj_req_id:
             return
-        self.progress_bar.hide()
+        self._current_proj_worker = None
+        self._hide_progress_ui()
+        log_event("PROJ_ERROR", msg)
         self._set_status("Error al proyectar el modelo.")
         QMessageBox.critical(self, "Error de proyección", msg[:1200])
 
@@ -3689,6 +4460,7 @@ class MainWindow(QMainWindow):
                 print_blueprint(printer, lay, self._read_config(), self.model.filename)
                 self._set_status(f"Enviado a impresora ({len(lay.tiles)} hoja/s).")
             except Exception as e:
+                log_event("PRINT_ERROR", traceback.format_exc())
                 QMessageBox.critical(self, "Error de impresión", str(e))
 
     def _on_export_pdf(self):
@@ -3711,6 +4483,7 @@ class MainWindow(QMainWindow):
                 "y verificar la barra de 50.0 mm en la Hoja A1 con regla.",
             )
         except Exception as e:
+            log_event("EXPORT_PDF_ERROR", traceback.format_exc())
             QMessageBox.critical(self, "Error al exportar PDF", str(e))
 
     def _on_export_png(self, dpi: int = 300):
@@ -3731,6 +4504,7 @@ class MainWindow(QMainWindow):
                 "Archivos guardados:\n" + "\n".join(saved),
             )
         except Exception as e:
+            log_event("EXPORT_PNG_ERROR", traceback.format_exc())
             QMessageBox.critical(self, "Error al exportar PNG", str(e))
 
     def _on_export_svg(self):
@@ -3750,10 +4524,12 @@ class MainWindow(QMainWindow):
             self._set_status(f"SVG exportado: {path}")
             QMessageBox.information(self, "SVG Exportado", f"Archivo vectorial guardado:\n{path}")
         except Exception as e:
+            log_event("EXPORT_SVG_ERROR", traceback.format_exc())
             QMessageBox.critical(self, "Error al exportar SVG", str(e))
 
 
 def main():
+    setup_error_logging()
     app = QApplication(sys.argv)
     app.setApplicationName("Cota3D")
     app.setDesktopFileName("cota3d")
