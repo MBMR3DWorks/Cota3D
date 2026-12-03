@@ -1,0 +1,18 @@
+# Python & Build Artifacts
+__pycache__/
+*.py[cod]
+*.pyo
+.build_venv/
+.build_venv_linux/
+.venv/
+venv/
+build/
+dist/
+release/
+
+# Local User Config & Shortcuts
+config.json
+*.lnk
+*.vbs
+.DS_Store
+Thumbs.db

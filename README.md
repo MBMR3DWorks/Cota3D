@@ -1,0 +1,118 @@
+<p align="center">
+  <img src="assets/logo_256.png" alt="Cota3D Logo" width="110" />
+</p>
+
+<h1 align="center">Cota3D</h1>
+
+<p align="center">
+  <strong>De tu modelo 3D a un plano técnico real 1:1, listo para imprimir, verificar con piezas físicas o enmarcar.</strong>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Versi%C3%B3n-1.0.0-2f6feb?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux-2b7a5b?style=flat-square" alt="Platforms" />
+  <img src="https://img.shields.io/badge/CAD%20%26%20Mallas-STEP%20%7C%20STL%20%7C%20OBJ%20%7C%203MF%20%7C%20GLB%20%7C%20KN5-4b5563?style=flat-square" alt="Formats" />
+  <img src="https://img.shields.io/badge/Licencia-MIT-64748b?style=flat-square" alt="License" />
+</p>
+
+---
+
+**Cota3D** es una aplicación de escritorio gratuita y multiplataforma diseñada para makers, diseñadores 3D, estudiantes de escuelas técnicas e ingenieros que quieren convertir cualquier modelo 3D (`.STEP`, `.STL`, `.OBJ`, `.3MF`, `.GLB`/`.GLTF`, `.IGES`, `.KN5`) en un **plano técnico ortográfico a escala exacta 1:1** en segundos — sin necesidad de configurar láminas manualmente en un CAD pesado.
+
+Ideal para:
+- Imprimir un plano **1:1 en papel** y presentar tus PCBs, tornillos o piezas físicas encima antes de gastar horas de impresión 3D.
+- Presentar proyectos técnicos con **rótulo editable norma IRAM 4508**, cotas **IRAM 4513** (`mm`, `cm`, `m`, `in`, `Ø`, `R`), cortes/secciones y símbolo oficial **ISO / ANSI**.
+- Armar pósters o cuadros técnicos de piezas o vehículos completos en estilo **Blueprint Clásico**, **Blanco Técnico** o **CAD Oscuro** (en `A5` a `A0`, `Carta`, `Oficio`, `Tabloide` o divididos automáticamente en mosaico multi-hoja).
+
+<p align="center">
+  <img src="docs/screenshot_01_step_dark_iram.jpg" alt="Cota3D — Plano técnico 1:1 desde STEP en Modo Oscuro con cotas IRAM 4513" width="95%" />
+</p>
+
+---
+
+## Galería de interfaz y modos
+
+| Modo Claro + Blueprint Clásico + Corte `A-A` | Malla `.KN5` (907k triángulos — Toyota Cressida RX60 '81) + HUD |
+| :---: | :---: |
+| ![Blueprint y Corte A-A](docs/screenshot_02_blueprint_section_light.jpg) | ![Toyota Cressida KN5 en CAD Oscuro](docs/screenshot_03_kn5_cressida_cad_dark.jpg) |
+
+| Pantalla inicial (arrastrar o hacer clic) | Guía rápida y Acerca de (`?`) |
+| :---: | :---: |
+| ![Pantalla inicial](docs/screenshot_04_welcome_screen.png) | ![Ayuda y Acerca de Cota3D](docs/screenshot_05_about_guide.png) |
+
+---
+
+## Características principales
+
+- **Soporte nativo de CAD y Mallas (sin FreeCAD instalado):**
+  - **CAD vectorial exacto:** `.STEP`, `.STP`, `.IGES`, `.IGS`, `.BREP` mediante OpenCASCADE (`cadquery-ocp`) con aristas visibles sólidas y ocultas punteadas matemáticas.
+  - **Mallas 3D de alto rendimiento:** `.STL` (binario/ASCII), `.OBJ`, `.3MF`, `.GLB` / `.GLTF` y `.KN5` (*Assetto Corsa*), con motor NumPy vectorizado multi-núcleo capaz de proyectar mallas de **900k+ triángulos** en segundos, filtro de ángulo de aristas editable (`°` + slider) y selector de piezas individuales.
+- **Proyecciones ortográficas reales y alineadas:**
+  - Norma **ISO (1er Diedro / IRAM 4501)** y **ANSI (3er Diedro)** con su **símbolo oficial de proyección** dibujado en vector dentro del rótulo.
+  - Planta, Frente, Perfiles (Derecho/Izquierdo), Inferior, Posterior e Isométrica.
+  - Rotación rápida **`±90°` en X, Y, Z**, selector de eje vertical (`Z-up` / `Y-up`) y conversión de unidades de archivo (`mm`, `cm`, `m`, `in`).
+- **Acotación técnica completa (Norma IRAM 4513):**
+  - **Lineal en 3 clics (`Acotar`):** `Clic 1 (P1)` → `Clic 2 (P2)` → `Clic 3` para ubicar la cota afuera de la pieza con líneas auxiliares finas y flechas rellenas 4:1, manteniendo `Ctrl` para **OSNAP** (centros `⊙`, vértices `□`, aristas `◇`) y `Shift` para traba ortogonal `0°/90°`.
+  - **Diámetros (`Ø`) y Radios (`R`):** detección automática de agujeros, círculos y bordes redondeados (*fillets*) en modelos CAD y mallas, con clic derecho para alternar `Ø ↔ R` y brazo horizontal según IRAM 4513.
+  - **Edición directa y segura:** *grips* arrastrables para reubicar extremos o brazos, **anclaje automático a cada vista** (las cotas acompañan a su vista al activar Cortes `A-A` o cambiar la escala), **unidades globales o por cota** (`mm`, `cm`, `m`, `in`), historial **`Ctrl+Z` / `Ctrl+Y`** y borrado con **`Supr`**.
+- **Escala exacta 1:1 + Auto-Tiling multi-hoja:**
+  - Escalas `1:1`, `1:2`, `1:5`, `1:10`, `1:20`, `2:1` y **`Ajustar a 1 hoja`** con cálculo exacto y protección automática al abrir modelos a escala real (autos/aviones).
+  - Formatos **`A5`**, **`A4`**, **`A3`**, **`A2`**, **`A1`**, **`A0`**, **`Carta`**, **`Oficio`** y **`Tabloide`**.
+  - Mosaico continuo multi-hoja con solape configurable, líneas de corte punteadas, cruces de registro (`+`), caché LRU por viewport, una sola barra de calibración (`50.0 mm` en `A1`) y un solo rótulo abajo a la derecha.
+- **Cortes, Rótulo y Exportación:**
+  - **Cortes / Secciones (`CORTE A-A`)** en planos X, Y o Z con casilleros editables en **`%` y `mm` exactos** sincronizados con el slider.
+  - **Rótulo técnico editable** (Compacto `14 mm` o IRAM 4508 `22 mm`) con memoria automática entre sesiones, grosores IRAM 4502 configurables y calibración fina de impresora (`X%` / `Y%`).
+  - **Exportación e Impresión directa (`Ctrl+P`):** **PDF Vectorial 1:1** (600 DPI), **PNG 300 / 150 DPI** y **SVG Vectorial**.
+  - Interfaz moderna con **Modo Oscuro / Modo Claro**, panel lateral colapsable (`Ctrl+B`), HUD flotante (`Info / Coords`), recuadro inicial clickeable y guía rápida integrada (`?`).
+
+---
+
+## Descarga rápida (sin instalar Python)
+
+Andá a la sección **[Releases](../../releases)** y bajá la versión para tu sistema:
+- **Windows (Instalador):** `Instalar_Cota3D_v1.0.exe`
+- **Windows (Portable):** `Cota3D_v1.0_Portable_Win64.zip` *(descomprimir y ejecutar `Cota3D.exe`)*
+- **Linux x86_64 (Portable — Debian, Ubuntu, Bazzite, Fedora, Arch):** `Cota3D_v1.0_Linux_x64.tar.gz` *(descomprimir y correr `./instalar_icono.sh` para agregar el ícono al menú)*
+
+---
+
+## Ejecutar o compilar desde el código fuente
+
+### Requisitos
+- Python 3.11 o 3.12 (`pip install -r requirements.txt`)
+
+### Windows
+```bat
+python -m venv .build_venv
+.build_venv\Scripts\pip install -r requirements.txt pyinstaller
+.build_venv\Scripts\python app.py
+```
+Para compilar el ejecutable portable y el instalador (con Inno Setup 6):
+```bat
+Compilar_Todo.bat
+```
+
+### Linux (Debian / Ubuntu / Bazzite / Fedora)
+En Debian/Ubuntu instalar primero las librerías base de Qt si no están presentes:
+```bash
+sudo apt install -y python3-venv libgl1 libegl1 libxkbcommon0 libxcb-cursor0
+```
+Luego instalar en espacio de usuario (sin `sudo`, ideal también para sistemas inmutables como **Bazzite**):
+```bash
+chmod +x instalar_linux.sh
+./instalar_linux.sh
+```
+O compilar el paquete portable `.tar.gz`:
+```bash
+chmod +x compilar_linux.sh
+./compilar_linux.sh
+```
+
+---
+
+## Créditos
+
+- **Idea original, diseño de producto y dirección técnica:** **MBMR**
+- **Arquitectura, desarrollo e ingeniería de software:** **Gemini (Antigravity)**
+
+Publicado bajo licencia **MIT**.
