@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from PySide6.QtCore import QDate, QPointF, QRectF, Qt, QThread, QTimer, QUrl, QtMsgType, Signal, qInstallMessageHandler
+from PySide6.QtCore import QDate, QEvent, QPointF, QRectF, Qt, QThread, QTimer, QUrl, QtMsgType, Signal, qInstallMessageHandler
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -98,20 +98,26 @@ from renderer import (
 if getattr(sys, "frozen", False):
     EXE_DIR = os.path.dirname(sys.executable)
     RES_DIR = getattr(sys, "_MEIPASS", EXE_DIR)
-    # Portable if exe folder is writable; otherwise store config in %APPDATA%\Cota3D (for Program Files install)
-    _test_cfg = os.path.join(EXE_DIR, ".write_test")
-    try:
-        with open(_test_cfg, "w") as _f:
-            _f.write("ok")
-        os.remove(_test_cfg)
-        CONFIG_PATH = os.path.join(EXE_DIR, "config.json")
-    except Exception:
-        if sys.platform.startswith("win"):
-            _cfg_dir = os.path.join(os.environ.get("APPDATA", EXE_DIR), "Cota3D")
-        else:
-            _cfg_dir = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "Cota3D")
+    if sys.platform == "darwin":
+        # Never write inside Cota3D.app bundle on macOS; use standard Application Support folder
+        _cfg_dir = os.path.expanduser("~/Library/Application Support/Cota3D")
         os.makedirs(_cfg_dir, exist_ok=True)
         CONFIG_PATH = os.path.join(_cfg_dir, "config.json")
+    else:
+        # Portable if exe folder is writable; otherwise store config in %APPDATA%\Cota3D (for Program Files install)
+        _test_cfg = os.path.join(EXE_DIR, ".write_test")
+        try:
+            with open(_test_cfg, "w") as _f:
+                _f.write("ok")
+            os.remove(_test_cfg)
+            CONFIG_PATH = os.path.join(EXE_DIR, "config.json")
+        except Exception:
+            if sys.platform.startswith("win"):
+                _cfg_dir = os.path.join(os.environ.get("APPDATA", EXE_DIR), "Cota3D")
+            else:
+                _cfg_dir = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "Cota3D")
+            os.makedirs(_cfg_dir, exist_ok=True)
+            CONFIG_PATH = os.path.join(_cfg_dir, "config.json")
     ASSETS_DIR = os.path.join(RES_DIR, "assets")
     LOGO_PNG_PATH = os.path.join(ASSETS_DIR, "logo_256.png")
 else:
@@ -208,7 +214,7 @@ DARK_QSS = """
 QMainWindow, QWidget, QDialog {
     background-color: #1c1d1f;
     color: #dcdfe4;
-    font-family: "Segoe UI", Arial, sans-serif;
+    font-family: "Segoe UI", -apple-system, "SF Pro Text", Arial, sans-serif;
     font-size: 12px;
 }
 QFrame#topToolbar {
@@ -505,7 +511,7 @@ LIGHT_QSS = """
 QMainWindow, QWidget, QDialog {
     background-color: #f4f5f7;
     color: #1f2328;
-    font-family: "Segoe UI", Arial, sans-serif;
+    font-family: "Segoe UI", -apple-system, "SF Pro Text", Arial, sans-serif;
     font-size: 12px;
 }
 QFrame#topToolbar {
@@ -4528,15 +4534,46 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Error al exportar SVG", str(e))
 
 
+class Cota3DApp(QApplication):
+    """QApplication subclass handling macOS Finder FileOpen events cleanly."""
+
+    def __init__(self, argv):
+        super().__init__(argv)
+        self._main_win: Optional[MainWindow] = None
+        self._queued_file: Optional[str] = None
+
+    def set_main_window(self, win: MainWindow):
+        self._main_win = win
+        if self._queued_file and os.path.isfile(self._queued_file):
+            f = self._queued_file
+            self._queued_file = None
+            QTimer.singleShot(120, lambda p=f: win.open_file(p))
+
+    def event(self, ev):
+        if ev.type() == QEvent.FileOpen:
+            try:
+                fp = ev.file()
+                if fp and os.path.isfile(fp):
+                    if self._main_win is not None:
+                        self._main_win.open_file(fp)
+                    else:
+                        self._queued_file = fp
+                    return True
+            except Exception:
+                pass
+        return super().event(ev)
+
+
 def main():
     setup_error_logging()
-    app = QApplication(sys.argv)
+    app = Cota3DApp(sys.argv)
     app.setApplicationName("Cota3D")
     app.setDesktopFileName("cota3d")
     if os.path.isfile(LOGO_PNG_PATH):
         app.setWindowIcon(QIcon(LOGO_PNG_PATH))
     initial = sys.argv[1] if len(sys.argv) > 1 else None
     win = MainWindow(initial_file=initial)
+    app.set_main_window(win)
     win.show()
     sys.exit(app.exec())
 

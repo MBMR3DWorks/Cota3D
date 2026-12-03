@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Versi%C3%B3n-1.0.0-2f6feb?style=flat-square" alt="Version" />
-  <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux-2b7a5b?style=flat-square" alt="Platforms" />
+  <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux%20%7C%20macOS-2b7a5b?style=flat-square" alt="Platforms" />
   <img src="https://img.shields.io/badge/CAD%20%26%20Mallas-STEP%20%7C%20STL%20%7C%20OBJ%20%7C%203MF%20%7C%20GLB%20%7C%20KN5-4b5563?style=flat-square" alt="Formats" />
   <img src="https://img.shields.io/badge/Licencia-MIT-64748b?style=flat-square" alt="License" />
 </p>
@@ -73,6 +73,10 @@ Andá a la sección **[Releases](../../releases)** y bajá la versión para tu s
 - **Windows (Instalador):** `Instalar_Cota3D_v1.0.exe`
 - **Windows (Portable):** `Cota3D_v1.0_Portable_Win64.zip` *(descomprimir y ejecutar `Cota3D.exe`)*
 - **Linux x86_64 (Portable — Debian, Ubuntu, Bazzite, Fedora, Arch):** `Cota3D_v1.0_Linux_x64.tar.gz` *(descomprimir y correr `./instalar_icono.sh` para agregar el ícono al menú)*
+- **macOS Apple Silicon (M1 / M2 / M3 / M4):** `Cota3D_v1.0_macOS_AppleSilicon.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
+- **macOS Intel (x86_64):** `Cota3D_v1.0_macOS_Intel.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
+
+> **Nota para macOS:** Al no contar con firma paga/notarización de Apple Developer, la primera vez podés abrirla con **Clic derecho → Abrir → Abrir**, o ejecutando en Terminal: `xattr -cr /Applications/Cota3D.app`.
 
 ---
 
@@ -106,6 +110,18 @@ O compilar el paquete portable `.tar.gz`:
 ```bash
 chmod +x compilar_linux.sh
 ./compilar_linux.sh
+```
+
+### macOS (Apple Silicon y Intel)
+```bash
+python3 -m venv .build_venv_macos
+.build_venv_macos/bin/pip install -r requirements.txt pyinstaller
+.build_venv_macos/bin/python app.py
+```
+O compilar la app `.app` y el instalador `.dmg`:
+```bash
+chmod +x compilar_macos.sh
+./compilar_macos.sh
 ```
 
 ---

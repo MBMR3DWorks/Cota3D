@@ -1,10 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
-# Cota3D.spec — PyInstaller build spec (standalone Windows app with OCP STEP + PySide6)
+# Cota3D.spec — PyInstaller build spec (Windows, Linux & macOS standalone app with OCP STEP + PySide6)
 
 import os
-from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
+import sys
+from PyInstaller.utils.hooks import collect_dynamic_libs
 
 ocp_bins = collect_dynamic_libs("OCP")
+is_mac = (sys.platform == "darwin")
+app_icon = "assets/logo.icns" if (is_mac and os.path.isfile("assets/logo.icns")) else "assets/logo.ico"
 
 a = Analysis(
     ["app.py"],
@@ -81,7 +84,7 @@ exe = EXE(
     strip=False,
     upx=False,
     console=False,
-    icon="assets/logo.ico",
+    icon=app_icon,
 )
 
 coll = COLLECT(
@@ -92,3 +95,29 @@ coll = COLLECT(
     upx=False,
     name="Cota3D",
 )
+
+if is_mac:
+    app = BUNDLE(
+        coll,
+        name="Cota3D.app",
+        icon="assets/logo.icns" if os.path.isfile("assets/logo.icns") else None,
+        bundle_identifier="com.mbmr.cota3d",
+        info_plist={
+            "CFBundleName": "Cota3D",
+            "CFBundleDisplayName": "Cota3D",
+            "CFBundleShortVersionString": "1.0.0",
+            "CFBundleVersion": "1.0.0",
+            "NSHighResolutionCapable": True,
+            "LSMinimumSystemVersion": "12.0",
+            "CFBundleDocumentTypes": [
+                {
+                    "CFBundleTypeName": "3D Model",
+                    "CFBundleTypeRole": "Viewer",
+                    "CFBundleTypeExtensions": [
+                        "step", "stp", "iges", "igs", "brep",
+                        "stl", "obj", "3mf", "glb", "gltf", "kn5",
+                    ],
+                }
+            ],
+        },
+    )

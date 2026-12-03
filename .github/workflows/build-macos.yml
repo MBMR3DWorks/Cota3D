@@ -1,0 +1,66 @@
+name: Build macOS (.dmg)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to attach macOS .dmg files to (leave empty to only upload workflow artifacts)"
+        required: false
+        default: "v1.0.0"
+  push:
+    branches:
+      - main
+    paths:
+      - "*.py"
+      - "assets/**"
+      - "Cota3D.spec"
+      - "compilar_macos.sh"
+      - ".github/workflows/build-macos.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            arch_label: AppleSilicon
+          - os: macos-15-intel
+            arch_label: Intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compile Cota3D.app & .dmg (${{ matrix.arch_label }})
+        run: |
+          sed -i '' 's/\r$//' compilar_macos.sh
+          chmod +x compilar_macos.sh
+          DMG_SUFFIX=${{ matrix.arch_label }} ./compilar_macos.sh
+          test -f "dist/Cota3D.app/Contents/MacOS/Cota3D"
+          find "dist/Cota3D.app" -name "help_*.png" | grep -q "help_interfaz.png"
+          ls -lh "release/Cota3D_v1.0_macOS_${{ matrix.arch_label }}.dmg"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cota3D_v1.0_macOS_${{ matrix.arch_label }}
+          path: release/Cota3D_v1.0_macOS_${{ matrix.arch_label }}.dmg
+
+      - name: Update GitHub Release asset
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' || github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.0.0' }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "release/Cota3D_v1.0_macOS_${{ matrix.arch_label }}.dmg" --clobber
+          fi
