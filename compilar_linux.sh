@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# compilar_linux.sh — Genera Cota3D_v1.1.0_Linux_x64.tar.gz portable con PyInstaller + script de ícono .desktop
+# compilar_linux.sh — Genera Cota3D_v1.2.0_Linux_x64.tar.gz portable con PyInstaller + script de ícono .desktop
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -44,5 +44,5 @@ EOF
 chmod +x "dist/Cota3D/instalar_icono.sh"
 
 mkdir -p release
-tar -czf release/Cota3D_v1.1.0_Linux_x64.tar.gz -C dist Cota3D
-echo "LISTO: release/Cota3D_v1.1.0_Linux_x64.tar.gz"
+tar -czf release/Cota3D_v1.2.0_Linux_x64.tar.gz -C dist Cota3D
+echo "LISTO: release/Cota3D_v1.2.0_Linux_x64.tar.gz"

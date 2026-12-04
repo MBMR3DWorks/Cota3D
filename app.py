@@ -16,6 +16,7 @@ import datetime
 import faulthandler
 import json
 import math
+import re
 import sys
 import threading
 import traceback
@@ -24,7 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from PySide6.QtCore import QDate, QEvent, QObject, QPointF, QRectF, Qt, QThread, QTimer, QUrl, QtMsgType, Signal, qInstallMessageHandler
+from PySide6.QtCore import QDate, QEvent, QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, QtMsgType, Signal, qInstallMessageHandler
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -135,9 +136,13 @@ else:
     CONFIG_PATH = os.path.join(APP_DIR, "config.json")
     ASSETS_DIR = os.path.join(APP_DIR, "assets")
     LOGO_PNG_PATH = os.path.join(ASSETS_DIR, "logo_256.png")
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
+PROJECT_EXT = ".cota3d"
+PROJECT_SCHEMA_VERSION = 1
 HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
-    ("open_file", "Archivo", "Abrir modelo 3D", "Ctrl+O"),
+    ("open_file", "Archivo", "Abrir modelo 3D o proyecto (.cota3d)", "Ctrl+O"),
+    ("save_project", "Archivo", "Guardar proyecto (.cota3d)", "Ctrl+S"),
+    ("save_project_as", "Archivo", "Guardar proyecto como...", "Ctrl+Shift+S"),
     ("print_plan", "Archivo", "Imprimir plano 1:1", "Ctrl+P"),
     ("export_pdf", "Archivo", "Exportar PDF vectorial 1:1", "Ctrl+E"),
     ("export_png300", "Archivo", "Exportar PNG 300 DPI", "Ctrl+Shift+E"),
@@ -213,6 +218,10 @@ APP_SETTINGS_DEFAULTS: Dict[str, Any] = {
     "remember_last_dir": True,
     "confirm_close_with_dims": False,
     "confirm_reset_all": False,
+    # Autosave (Blender-style per tab)
+    "autosave_enabled": True,
+    "autosave_interval_min": 3,
+    "autosave_overwrite_saved": False,
     # Usability / Canvas
     "zoom_sensitivity": 1.15,
     "invert_zoom": False,
@@ -259,6 +268,12 @@ def normalize_app_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     s["remember_last_dir"] = bool(s["remember_last_dir"])
     s["confirm_close_with_dims"] = bool(s["confirm_close_with_dims"])
     s["confirm_reset_all"] = bool(s["confirm_reset_all"])
+    s["autosave_enabled"] = bool(s.get("autosave_enabled", True))
+    try:
+        s["autosave_interval_min"] = max(1, min(60, int(s.get("autosave_interval_min", 3))))
+    except Exception:
+        s["autosave_interval_min"] = 3
+    s["autosave_overwrite_saved"] = bool(s.get("autosave_overwrite_saved", False))
     try:
         s["zoom_sensitivity"] = max(1.05, min(1.40, float(s["zoom_sensitivity"])))
     except Exception:
@@ -326,6 +341,9 @@ def normalize_app_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 I18N_UI: Dict[str, Dict[str, str]] = {
     "es": {
         "open": "Abrir",
+        "save_btn": "Guardar  ▾",
+        "save_act": "Guardar proyecto (.cota3d)",
+        "save_as_act": "Guardar proyecto como...",
         "no_model": "Ningún modelo cargado",
         "print": "Imprimir",
         "export": "Exportar  ▾",
@@ -360,6 +378,9 @@ I18N_UI: Dict[str, Dict[str, str]] = {
     },
     "en": {
         "open": "Open",
+        "save_btn": "Save  ▾",
+        "save_act": "Save Project (.cota3d)",
+        "save_as_act": "Save Project As...",
         "no_model": "No model loaded",
         "print": "Print",
         "export": "Export  ▾",
@@ -399,7 +420,9 @@ def _tr(lang: str, key: str) -> str:
     l = "en" if lang == "en" else "es"
     return I18N_UI.get(l, I18N_UI["es"]).get(key, I18N_UI["es"].get(key, key))
 
-SUPPORTED_EXTS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".stl", ".obj", ".3mf", ".glb", ".gltf", ".kn5", ".ply")
+MODEL_EXTS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".stl", ".obj", ".3mf", ".glb", ".gltf", ".kn5", ".ply")
+SUPPORTED_EXTS = MODEL_EXTS + (PROJECT_EXT,)
+AUTOSAVE_DIR = os.path.join(os.path.dirname(CONFIG_PATH), "autosave")
 LOG_DIR = os.path.join(os.path.dirname(CONFIG_PATH), "logs")
 LOG_PATH = os.path.join(LOG_DIR, "cota3d_error.log")
 LOG_LEVELS = ("OFF", "ERROR", "WARNING", "INFO", "DEBUG")
@@ -753,6 +776,30 @@ QPushButton#flatBtn:hover {
 QPushButton#flatBtn:checked {
     background-color: #30353d;
     color: #ffffff;
+}
+QPushButton#iconFlatBtn {
+    background-color: transparent;
+    border: none;
+    border-radius: 5px;
+    padding: 0px;
+}
+QPushButton#iconFlatBtn:hover {
+    background-color: #2d3036;
+}
+QPushButton#iconFlatBtn:pressed {
+    background-color: #373c44;
+}
+QPushButton#tabAddBtn {
+    background-color: transparent;
+    border: none;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    border-bottom-left-radius: 4px;
+    border-bottom-right-radius: 4px;
+    padding: 0px;
+}
+QPushButton#tabAddBtn:hover {
+    background-color: #2a2d33;
 }
 QPushButton#edgeExpandBtn {
     background-color: #222427;
@@ -1148,6 +1195,30 @@ QPushButton#flatBtn:checked {
     background-color: #e2e8f0;
     color: #111827;
 }
+QPushButton#iconFlatBtn {
+    background-color: transparent;
+    border: none;
+    border-radius: 5px;
+    padding: 0px;
+}
+QPushButton#iconFlatBtn:hover {
+    background-color: #e2e8f0;
+}
+QPushButton#iconFlatBtn:pressed {
+    background-color: #cbd5e1;
+}
+QPushButton#tabAddBtn {
+    background-color: transparent;
+    border: none;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    border-bottom-left-radius: 4px;
+    border-bottom-right-radius: 4px;
+    padding: 0px;
+}
+QPushButton#tabAddBtn:hover {
+    background-color: #e5e7eb;
+}
 QPushButton#edgeExpandBtn {
     background-color: #fafafa;
     border: none;
@@ -1422,6 +1493,9 @@ QWidget {
 QPushButton {
     padding: 4px 9px;
 }
+QPushButton#iconFlatBtn, QPushButton#tabAddBtn, QPushButton#edgeExpandBtn, QPushButton#cancelOpBtn, QPushButton#paramResetBtn {
+    padding: 0px;
+}
 QPushButton#sectionHeaderBtn {
     padding: 4px 10px;
 }
@@ -1429,6 +1503,44 @@ QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit, QDateEdit {
     padding: 2px 6px;
 }
 """
+
+
+def _make_vector_icon(kind: str, color: str = "#d4d8e0", size: int = 16) -> QIcon:
+    """Render a crisp 2x HiDPI monochrome vector icon (never clipped by QSS padding)."""
+    icon = QIcon()
+    for mode, col in ((QIcon.Normal, QColor(color)), (QIcon.Disabled, QColor(100, 116, 139, 115))):
+        px = int(size * 2)
+        pm = QPixmap(px, px)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.scale(2.0, 2.0)
+        pen = QPen(col, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        if kind == "search":
+            p.drawEllipse(QPointF(6.8, 6.8), 4.1, 4.1)
+            p.drawLine(QPointF(9.9, 9.9), QPointF(13.4, 13.4))
+        elif kind == "reset":
+            p.drawArc(QRectF(3.2, 3.2, 9.6, 9.6), 45 * 16, 275 * 16)
+            p.drawLine(QPointF(5.2, 3.0), QPointF(3.0, 5.4))
+            p.drawLine(QPointF(5.2, 3.0), QPointF(6.9, 5.5))
+        elif kind == "collapse_left":
+            p.drawLine(QPointF(10.0, 3.5), QPointF(5.6, 8.0))
+            p.drawLine(QPointF(5.6, 8.0), QPointF(10.0, 12.5))
+        elif kind == "collapse_right":
+            p.drawLine(QPointF(6.0, 3.5), QPointF(10.4, 8.0))
+            p.drawLine(QPointF(10.4, 8.0), QPointF(6.0, 12.5))
+        elif kind == "plus":
+            p.drawLine(QPointF(8.0, 3.2), QPointF(8.0, 12.8))
+            p.drawLine(QPointF(3.2, 8.0), QPointF(12.8, 8.0))
+        elif kind == "close":
+            p.drawLine(QPointF(4.2, 4.2), QPointF(11.8, 11.8))
+            p.drawLine(QPointF(11.8, 4.2), QPointF(4.2, 11.8))
+        p.end()
+        pm.setDevicePixelRatio(2.0)
+        icon.addPixmap(pm, mode)
+    return icon
 
 
 def _detect_system_light_mode() -> bool:
@@ -2054,6 +2166,29 @@ class SettingsDialog(QDialog):
         for cb in (self.chk_remember_win, self.chk_remember_dir, self.chk_confirm_close, self.chk_confirm_reset):
             vb_beh.addWidget(cb)
         l0.addWidget(gb_beh)
+
+        gb_auto = QGroupBox("Autoguardado por Pestaña (estilo Blender)")
+        fl_auto = QFormLayout(gb_auto)
+        fl_auto.setSpacing(8)
+        self.chk_autosave = QCheckBox("Activar autoguardado automático de planos (.cota3d)")
+        fl_auto.addRow("", self.chk_autosave)
+
+        self.spn_autosave_min = QSpinBox()
+        self.spn_autosave_min.setRange(1, 60)
+        self.spn_autosave_min.setSuffix(" min")
+        fl_auto.addRow("Intervalo de autoguardado:", self.spn_autosave_min)
+        self.chk_autosave.toggled.connect(self.spn_autosave_min.setEnabled)
+
+        self.chk_autosave_overwrite = QCheckBox("Guardar también directo sobre el archivo .cota3d ya guardado")
+        fl_auto.addRow("", self.chk_autosave_overwrite)
+
+        row_as = QHBoxLayout()
+        self.btn_open_autosave_dir = QPushButton("Abrir carpeta autosave/")
+        self.btn_open_autosave_dir.clicked.connect(lambda: (os.makedirs(AUTOSAVE_DIR, exist_ok=True), QDesktopServices.openUrl(QUrl.fromLocalFile(AUTOSAVE_DIR))))
+        row_as.addWidget(self.btn_open_autosave_dir)
+        row_as.addStretch(1)
+        fl_auto.addRow("Respaldo automático:", row_as)
+        l0.addWidget(gb_auto)
         l0.addStretch(1)
         self.pages.addWidget(sc0)
 
@@ -2341,6 +2476,10 @@ class SettingsDialog(QDialog):
         self.chk_remember_dir.setChecked(s["remember_last_dir"])
         self.chk_confirm_close.setChecked(s["confirm_close_with_dims"])
         self.chk_confirm_reset.setChecked(s["confirm_reset_all"])
+        self.chk_autosave.setChecked(s["autosave_enabled"])
+        self.spn_autosave_min.setValue(s["autosave_interval_min"])
+        self.spn_autosave_min.setEnabled(s["autosave_enabled"])
+        self.chk_autosave_overwrite.setChecked(s["autosave_overwrite_saved"])
 
         self.spn_zoom_sens.setValue(s["zoom_sensitivity"])
         self.chk_invert_zoom.setChecked(s["invert_zoom"])
@@ -2383,6 +2522,9 @@ class SettingsDialog(QDialog):
             "remember_last_dir": self.chk_remember_dir.isChecked(),
             "confirm_close_with_dims": self.chk_confirm_close.isChecked(),
             "confirm_reset_all": self.chk_confirm_reset.isChecked(),
+            "autosave_enabled": self.chk_autosave.isChecked(),
+            "autosave_interval_min": self.spn_autosave_min.value(),
+            "autosave_overwrite_saved": self.chk_autosave_overwrite.isChecked(),
             "zoom_sensitivity": self.spn_zoom_sens.value(),
             "invert_zoom": self.chk_invert_zoom.isChecked(),
             "pan_button": self.cmb_pan_btn.currentData(),
@@ -2434,6 +2576,9 @@ class SettingsDialog(QDialog):
             self.chk_remember_dir.setChecked(d["remember_last_dir"])
             self.chk_confirm_close.setChecked(d["confirm_close_with_dims"])
             self.chk_confirm_reset.setChecked(d["confirm_reset_all"])
+            self.chk_autosave.setChecked(d["autosave_enabled"])
+            self.spn_autosave_min.setValue(d["autosave_interval_min"])
+            self.chk_autosave_overwrite.setChecked(d["autosave_overwrite_saved"])
         elif idx == 1:
             self.spn_zoom_sens.setValue(d["zoom_sensitivity"])
             self.chk_invert_zoom.setChecked(d["invert_zoom"])
@@ -2688,9 +2833,10 @@ class AboutDialog(QDialog):
 
         _add_section_header("1. Barra Superior, Carga de Modelos y Barra de Estado")
         _add_body(
-            "• <b>Abrir modelo:</b> Hacé clic en <b>Abrir</b>, sobre el recuadro punteado central o arrastrá un archivo directo al lienzo. "
-            "Soporta CAD vectoriales (<code>.STEP</code>, <code>.STP</code>, <code>.IGES</code>, <code>.IGS</code>, <code>.BREP</code>) "
-            "y mallas 3D (<code>.STL</code>, <code>.OBJ</code>, <code>.3MF</code>, <code>.GLB</code>, <code>.GLTF</code>, <code>.KN5</code>).<br>"
+            "• <b>Abrir modelo o proyecto (.cota3d):</b> Hacé clic en <b>Abrir</b>, sobre el recuadro punteado central o arrastrá un archivo directo al lienzo. "
+            "Soporta CAD vectoriales (<code>.STEP</code>, <code>.STP</code>, <code>.IGES</code>, <code>.IGS</code>, <code>.BREP</code>), "
+            "mallas 3D (<code>.STL</code>, <code>.OBJ</code>, <code>.3MF</code>, <code>.GLB</code>, <code>.GLTF</code>, <code>.KN5</code>) y proyectos guardados <code>.cota3d</code>.<br>"
+            "• <b>Guardar proyecto por pestaña (Guardar ▾ / Ctrl+S):</b> Guardá toda la pestaña activa (modelo linkeado, cotas manuales, corte A-A, rotación, parámetros y rótulo) en un archivo <code>.cota3d</code> editable. Además cuenta con autoguardado configurable estilo Blender en Ajustes.<br>"
             "• <b>Píldora de archivo e insignia:</b> Muestra el nombre del modelo cargado (clic para cambiar de archivo) y si es <code>CAD</code> o <code>Malla • triángulos</code>.<br>"
             "• <b>Imprimir y Exportar ▾:</b> Imprimí en escala real 1:1 (<b>Ctrl+P</b>) o exportá en <b>PDF Vectorial 1:1</b>, <b>PNG 300 DPI</b>, <b>PNG 150 DPI</b> o <b>SVG</b> (hoja actual).<br>"
             "• <b>Tema (☀ / ☾), Ajustes (⚙) y Ayuda (?):</b> Alterná modo oscuro/claro, abrí <b>Ajustes (Ctrl+,)</b> para configurar idioma, usabilidad, atajos, rendimiento y logs, o consultá esta guía.<br>"
@@ -4398,6 +4544,8 @@ class TabState:
     need_fit: bool = True
     mosaic_mode: bool = True
     show_hud: bool = False
+    project_path: str = ""
+    project_dirty: bool = False
 
 
 class MainWindow(QMainWindow):
@@ -4453,6 +4601,8 @@ class MainWindow(QMainWindow):
         self._syncing_vp: bool = False
         self._load_req_tabs: Dict[int, int] = {}
         self._proj_req_meta: Dict[int, Tuple[int, List[str], tuple]] = {}
+        self._pending_project_restore: Dict[int, Tuple[str, Dict[str, Any]]] = {}
+        self._restoring_project_clean: bool = False
 
         self.model: Optional[LoadedModel] = None
         self.projected_views: Dict[str, ProjectedView] = {}
@@ -4485,12 +4635,15 @@ class MainWindow(QMainWindow):
         self._proj_debounce.setInterval(200)
         self._proj_debounce.timeout.connect(self._start_projection)
 
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.timeout.connect(self._on_autosave_tick)
+
         self._build_ui()
         self._apply_hotkeys()
         self._restore_ui_prefs()
         self._create_initial_tab()
         self._refresh_param_indicators()
-        self.apply_app_settings(self.app_settings, save=False)
+        self.apply_app_settings(self.app_settings, save=False, force=True)
 
         if initial_file and os.path.isfile(initial_file):
             QTimer.singleShot(100, lambda: self.open_file(initial_file))
@@ -4806,6 +4959,22 @@ class MainWindow(QMainWindow):
 
         top_bar.addStretch(1)
 
+        # Save Per-Tab Project Button (.cota3d)
+        self.btn_save = QPushButton("Guardar  ▾")
+        self.btn_save.setObjectName("exportDropBtn")
+        self.btn_save.setCursor(Qt.PointingHandCursor)
+        self.btn_save.setEnabled(False)
+        self.btn_save.setToolTip("Guardar proyecto de la pestaña actual (.cota3d) (Ctrl+S)")
+        save_menu = QMenu(self.btn_save)
+        self.act_save_proj = QAction("Guardar proyecto (.cota3d)", self)
+        self.act_save_proj.triggered.connect(self._on_save_project)
+        save_menu.addAction(self.act_save_proj)
+        self.act_save_proj_as = QAction("Guardar proyecto como...", self)
+        self.act_save_proj_as.triggered.connect(self._on_save_project_as)
+        save_menu.addAction(self.act_save_proj_as)
+        self.btn_save.setMenu(save_menu)
+        top_bar.addWidget(self.btn_save)
+
         # Direct Native Print Button
         self.btn_print = QPushButton("Imprimir")
         self.btn_print.setEnabled(False)
@@ -4878,9 +5047,10 @@ class MainWindow(QMainWindow):
         root_lay.addLayout(body_row, 1)
 
         # Slim edge handle built into left border (visible when sidebar is collapsed)
-        self.btn_edge_expand = QPushButton("›")
+        self.btn_edge_expand = QPushButton("")
         self.btn_edge_expand.setObjectName("edgeExpandBtn")
         self.btn_edge_expand.setFixedWidth(18)
+        self.btn_edge_expand.setIconSize(QSize(13, 13))
         self.btn_edge_expand.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
         self.btn_edge_expand.setToolTip("Mostrar panel lateral (Ctrl+B)")
         self.btn_edge_expand.setCursor(Qt.PointingHandCursor)
@@ -4907,26 +5077,29 @@ class MainWindow(QMainWindow):
         self.lbl_sidebar_hdr.setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.8px; color: #7c8594;")
         sb_hdr_lay.addWidget(self.lbl_sidebar_hdr, 1)
 
-        self.btn_search_params = QPushButton("🔍")
-        self.btn_search_params.setObjectName("flatBtn")
-        self.btn_search_params.setFixedSize(24, 24)
+        self.btn_search_params = QPushButton("")
+        self.btn_search_params.setObjectName("iconFlatBtn")
+        self.btn_search_params.setFixedSize(26, 26)
+        self.btn_search_params.setIconSize(QSize(15, 15))
         self.btn_search_params.setToolTip("Buscar propiedad en el panel (Ctrl+F)")
         self.btn_search_params.setCursor(Qt.PointingHandCursor)
         self.btn_search_params.clicked.connect(self._on_search_params)
         sb_hdr_lay.addWidget(self.btn_search_params)
 
-        self.btn_reset_all_params = QPushButton("↺")
-        self.btn_reset_all_params.setObjectName("flatBtn")
-        self.btn_reset_all_params.setFixedSize(24, 24)
+        self.btn_reset_all_params = QPushButton("")
+        self.btn_reset_all_params.setObjectName("iconFlatBtn")
+        self.btn_reset_all_params.setFixedSize(26, 26)
+        self.btn_reset_all_params.setIconSize(QSize(15, 15))
         self.btn_reset_all_params.setToolTip("Restaurar todos los parámetros a valores de fábrica")
         self.btn_reset_all_params.setCursor(Qt.PointingHandCursor)
         self.btn_reset_all_params.setEnabled(False)
         self.btn_reset_all_params.clicked.connect(self._on_reset_all_to_factory)
         sb_hdr_lay.addWidget(self.btn_reset_all_params)
 
-        self.btn_collapse_sb = QPushButton("‹")
-        self.btn_collapse_sb.setObjectName("flatBtn")
-        self.btn_collapse_sb.setFixedSize(26, 24)
+        self.btn_collapse_sb = QPushButton("")
+        self.btn_collapse_sb.setObjectName("iconFlatBtn")
+        self.btn_collapse_sb.setFixedSize(26, 26)
+        self.btn_collapse_sb.setIconSize(QSize(15, 15))
         self.btn_collapse_sb.setToolTip("Ocultar panel lateral (Ctrl+B)")
         self.btn_collapse_sb.setCursor(Qt.PointingHandCursor)
         self.btn_collapse_sb.clicked.connect(self._toggle_sidebar)
@@ -5471,6 +5644,7 @@ class MainWindow(QMainWindow):
         self.tab_bar.setTabsClosable(True)
         self.tab_bar.setMovable(True)
         self.tab_bar.setExpanding(False)
+        self.tab_bar.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         self.tab_bar.setDocumentMode(True)
         self.tab_bar.setDrawBase(False)
         self.tab_bar.setToolTip("Pestañas de proyecto (doble clic para renombrar, ＋ para agregar, ⧉ para duplicar)")
@@ -5478,20 +5652,24 @@ class MainWindow(QMainWindow):
         self.tab_bar.tabCloseRequested.connect(self._on_close_tab)
         self.tab_bar.tabBarDoubleClicked.connect(self._on_rename_tab)
         self.tab_bar.tabMoved.connect(self._on_tab_moved)
-        tab_strip_lay.addWidget(self.tab_bar, 1)
+        tab_strip_lay.addWidget(self.tab_bar, 0)
 
-        self.btn_new_tab = QPushButton("+")
-        self.btn_new_tab.setObjectName("flatBtn")
-        self.btn_new_tab.setFixedSize(26, 24)
+        self.btn_new_tab = QPushButton("")
+        self.btn_new_tab.setObjectName("tabAddBtn")
+        self.btn_new_tab.setFixedSize(28, 25)
+        self.btn_new_tab.setIconSize(QSize(13, 13))
+        self.btn_new_tab.setCursor(Qt.PointingHandCursor)
         self.btn_new_tab.setToolTip("Nueva pestaña vacía (Ctrl+T)")
         self.btn_new_tab.clicked.connect(self._on_new_tab)
-        tab_strip_lay.addWidget(self.btn_new_tab)
+        tab_strip_lay.addWidget(self.btn_new_tab, 0)
+
+        tab_strip_lay.addStretch(1)
 
         self.btn_dup_tab = QPushButton("⧉ Duplicar")
         self.btn_dup_tab.setObjectName("flatBtn")
         self.btn_dup_tab.setToolTip("Duplicar la pestaña actual para probar otra variante (comparte el modelo 3D sin consumir más RAM)")
         self.btn_dup_tab.clicked.connect(lambda: self._on_duplicate_tab(switch_to_new=True))
-        tab_strip_lay.addWidget(self.btn_dup_tab)
+        tab_strip_lay.addWidget(self.btn_dup_tab, 0)
         right_lay.addWidget(tab_strip)
 
         nav_frame = QFrame()
@@ -5601,12 +5779,14 @@ class MainWindow(QMainWindow):
         self.btn_fit_both.clicked.connect(self._on_fit_both_compare)
         cmp_hdr_lay.addWidget(self.btn_fit_both)
 
-        btn_close_cmp = QPushButton("✕")
-        btn_close_cmp.setObjectName("flatBtn")
-        btn_close_cmp.setFixedSize(22, 22)
-        btn_close_cmp.setToolTip("Cerrar vista comparativa")
-        btn_close_cmp.clicked.connect(lambda: self.btn_compare.setChecked(False))
-        cmp_hdr_lay.addWidget(btn_close_cmp)
+        self.btn_close_cmp = QPushButton("")
+        self.btn_close_cmp.setObjectName("iconFlatBtn")
+        self.btn_close_cmp.setFixedSize(24, 24)
+        self.btn_close_cmp.setIconSize(QSize(13, 13))
+        self.btn_close_cmp.setCursor(Qt.PointingHandCursor)
+        self.btn_close_cmp.setToolTip("Cerrar vista comparativa")
+        self.btn_close_cmp.clicked.connect(lambda: self.btn_compare.setChecked(False))
+        cmp_hdr_lay.addWidget(self.btn_close_cmp)
         self.compare_header_bar.hide()
         right_lay.addWidget(self.compare_header_bar)
 
@@ -5686,11 +5866,13 @@ class MainWindow(QMainWindow):
         self.lbl_cotas_hdr = QLabel("COTAS MANUALES")
         self.lbl_cotas_hdr.setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.8px; color: #7c8594;")
         cotas_hdr_lay.addWidget(self.lbl_cotas_hdr, 1)
-        btn_close_cotas = QPushButton("›")
-        btn_close_cotas.setObjectName("flatBtn")
-        btn_close_cotas.setFixedSize(26, 24)
-        btn_close_cotas.clicked.connect(lambda: self.btn_cotas_panel.setChecked(False))
-        cotas_hdr_lay.addWidget(btn_close_cotas)
+        self.btn_close_cotas = QPushButton("")
+        self.btn_close_cotas.setObjectName("iconFlatBtn")
+        self.btn_close_cotas.setFixedSize(26, 26)
+        self.btn_close_cotas.setIconSize(QSize(15, 15))
+        self.btn_close_cotas.setCursor(Qt.PointingHandCursor)
+        self.btn_close_cotas.clicked.connect(lambda: self.btn_cotas_panel.setChecked(False))
+        cotas_hdr_lay.addWidget(self.btn_close_cotas)
         cotas_lay.addWidget(cotas_hdr)
 
         cotas_inner = QVBoxLayout()
@@ -6192,8 +6374,10 @@ class MainWindow(QMainWindow):
                 self.lbl_sheets_badge.hide()
 
             has_views = bool(self.projected_views)
+            self.btn_save.setEnabled(self.model is not None)
             self.btn_print.setEnabled(has_views)
             self.btn_export.setEnabled(has_views)
+            self._update_tab_title_display(self._active_tab_idx)
             self._refresh_metadata_hud()
             self._update_page_controls()
             self._refresh_param_indicators()
@@ -6308,6 +6492,8 @@ class MainWindow(QMainWindow):
             t.cached_dims = {}
             t.custom_title = False
             t.title = "Plano 1"
+            t.project_path = ""
+            t.project_dirty = False
             t.need_fit = True
             self.tab_bar.setTabText(0, t.title)
             self._load_tab_state(0)
@@ -6484,6 +6670,8 @@ class MainWindow(QMainWindow):
     def _hotkey_actions_map(self) -> Dict[str, Any]:
         return {
             "open_file": self._on_open_dialog,
+            "save_project": self._on_save_project,
+            "save_project_as": self._on_save_project_as,
             "print_plan": self._on_print_dialog,
             "export_pdf": self._on_export_pdf,
             "export_png300": lambda: self._on_export_png(300),
@@ -6544,7 +6732,9 @@ class MainWindow(QMainWindow):
         def _fmt(base: str, aid: str) -> str:
             s = hk.get(aid, "")
             return f"{base} ({s})" if s else base
-        self.btn_open.setToolTip(_fmt("Abrir modelo 3D (.STEP, .STL, .OBJ, .3MF, .GLB, .KN5)", "open_file"))
+        self.btn_open.setToolTip(_fmt("Abrir modelo 3D o proyecto (.STEP, .STL, .OBJ, .3MF, .GLB, .KN5, .cota3d)", "open_file"))
+        if hasattr(self, "btn_save"):
+            self.btn_save.setToolTip(_fmt("Guardar proyecto de la pestaña actual (.cota3d)", "save_project"))
         self.btn_print.setToolTip(_fmt("Imprimir directamente en escala exacta 1:1", "print_plan"))
         self.btn_new_tab.setToolTip(_fmt("Nueva pestaña vacía", "new_tab"))
         self.btn_dup_tab.setToolTip(_fmt("Duplicar pestaña actual (comparte el modelo 3D sin RAM extra)", "dup_tab"))
@@ -6693,6 +6883,23 @@ class MainWindow(QMainWindow):
         self._apply_ui_theme()
         self._save_all_prefs()
 
+    def _refresh_vector_icons(self):
+        col = "#374151" if self.ui_light_mode else "#d4d8e0"
+        if hasattr(self, "btn_search_params"):
+            self.btn_search_params.setIcon(_make_vector_icon("search", col, 15))
+        if hasattr(self, "btn_reset_all_params"):
+            self.btn_reset_all_params.setIcon(_make_vector_icon("reset", col, 15))
+        if hasattr(self, "btn_collapse_sb"):
+            self.btn_collapse_sb.setIcon(_make_vector_icon("collapse_left", col, 15))
+        if hasattr(self, "btn_edge_expand"):
+            self.btn_edge_expand.setIcon(_make_vector_icon("collapse_right", col, 13))
+        if hasattr(self, "btn_new_tab"):
+            self.btn_new_tab.setIcon(_make_vector_icon("plus", col, 13))
+        if hasattr(self, "btn_close_cmp"):
+            self.btn_close_cmp.setIcon(_make_vector_icon("close", col, 13))
+        if hasattr(self, "btn_close_cotas"):
+            self.btn_close_cotas.setIcon(_make_vector_icon("collapse_right", col, 15))
+
     def _apply_ui_theme(self):
         app = QApplication.instance()
         if app is not None:
@@ -6700,6 +6907,7 @@ class MainWindow(QMainWindow):
             if self.app_settings.get("ui_compact", False):
                 qss = qss + "\n" + COMPACT_QSS_OVERRIDE
             app.setStyleSheet(qss)
+        self._refresh_vector_icons()
         lang = self.app_settings.get("language", "es")
         self.btn_ui_theme.setText("☾" if self.ui_light_mode else "☀")
         self.btn_ui_theme.setToolTip(_tr(lang, "theme_to_dark" if self.ui_light_mode else "theme_to_light"))
@@ -6711,6 +6919,10 @@ class MainWindow(QMainWindow):
     def _apply_language(self):
         lang = self.app_settings.get("language", "es")
         self.btn_open.setText(_tr(lang, "open"))
+        if hasattr(self, "btn_save"):
+            self.btn_save.setText(_tr(lang, "save_btn"))
+            self.act_save_proj.setText(_tr(lang, "save_act"))
+            self.act_save_proj_as.setText(_tr(lang, "save_as_act"))
         if self.model is None:
             self.btn_file_pill.setText(_tr(lang, "no_model"))
         self.btn_print.setText(_tr(lang, "print"))
@@ -6742,40 +6954,305 @@ class MainWindow(QMainWindow):
         new_settings: Dict[str, Any],
         new_log_level: Optional[str] = None,
         save: bool = True,
-    ):
-        old_dec = int(self.app_settings.get("dim_decimals", 2))
+        force: bool = False,
+    ) -> set:
+        old_s = dict(self.app_settings)
         s = normalize_app_settings(new_settings)
+        changed = {k for k in s if s[k] != old_s.get(k)}
+
+        norm_lvl = _normalize_log_level(new_log_level) if new_log_level is not None else None
+        log_lvl_changed = (norm_lvl is not None and norm_lvl != get_log_level())
+
+        if not force and not changed and not log_lvl_changed:
+            self._set_status("Sin cambios pendientes en Ajustes.")
+            return set()
+
         self.app_settings = s
 
-        tm = s["ui_theme_mode"]
-        if tm == "system":
-            self.ui_light_mode = _detect_system_light_mode()
-        else:
-            self.ui_light_mode = (tm == "light")
-        self._apply_ui_theme()
+        # 1) Expensive full-app QSS re-polish ONLY if theme or compact density actually changed!
+        if force or bool(changed & {"ui_theme_mode", "ui_compact"}):
+            tm = s["ui_theme_mode"]
+            if tm == "system":
+                self.ui_light_mode = _detect_system_light_mode()
+            else:
+                self.ui_light_mode = (tm == "light")
+            self._apply_ui_theme()
 
-        self._reset_filter.wheel_protect_enabled = s["sidebar_wheel_protect"]
-        self._reset_filter.middle_reset_enabled = s["middle_click_reset"]
+        # 2) Sidebar wheel / middle-click toggles
+        if force or bool(changed & {"sidebar_wheel_protect", "middle_click_reset"}):
+            self._reset_filter.wheel_protect_enabled = s["sidebar_wheel_protect"]
+            self._reset_filter.middle_reset_enabled = s["middle_click_reset"]
 
-        self.canvas.apply_canvas_settings(s)
-        if hasattr(self, "compare_canvas"):
-            self.compare_canvas.apply_canvas_settings(s)
+        # 3) Canvas viewport / OSNAP / preview quality
+        canvas_keys = {
+            "zoom_sensitivity", "invert_zoom", "pan_button",
+            "osnap_radius_px", "osnap_always_on", "preview_quality",
+            "tile_cache_limit", "fast_pan_aa", "language",
+        }
+        if force or bool(changed & canvas_keys):
+            self.canvas.apply_canvas_settings(s)
+            if hasattr(self, "compare_canvas"):
+                self.compare_canvas.apply_canvas_settings(s)
 
-        configure_logging(s["log_max_kb"], s["log_retention_files"])
-        if new_log_level is not None:
-            set_log_level(new_log_level)
+        # 4) Logging lifecycle & level
+        if force or bool(changed & {"log_max_kb", "log_retention_files"}):
+            configure_logging(s["log_max_kb"], s["log_retention_files"])
+        if log_lvl_changed and norm_lvl is not None:
+            set_log_level(norm_lvl)
 
-        self._apply_language()
-        if int(s["dim_decimals"]) != old_dec:
+        # 5) Live chrome language
+        if force or "language" in changed:
+            self._apply_language()
+
+        # 6) Decimal precision rebuild
+        if "dim_decimals" in changed:
             self._refresh_cotas_list()
             if self.model is not None:
                 self._rebuild_layout_only(reset_view=False)
             else:
                 self._refresh_compare_view()
 
+        # 7) Blender-style autosave timer
+        if force or bool(changed & {"autosave_enabled", "autosave_interval_min"}):
+            self._configure_autosave_timer()
+
         if save:
             self._save_all_prefs()
         self._set_status("Ajustes aplicados y guardados.")
+        return changed
+
+    def _configure_autosave_timer(self):
+        if self.app_settings.get("autosave_enabled", True):
+            mins = max(1, min(60, int(self.app_settings.get("autosave_interval_min", 3))))
+            self._autosave_timer.start(mins * 60 * 1000)
+        else:
+            self._autosave_timer.stop()
+
+    def _on_autosave_tick(self):
+        if self._has_running_workers():
+            return
+        self.run_autosave_now()
+
+    def run_autosave_now(self) -> List[str]:
+        """Save recovery .cota3d snapshots per tab (and optionally update saved project files)."""
+        self._save_active_tab_state()
+        written: List[str] = []
+        os.makedirs(AUTOSAVE_DIR, exist_ok=True)
+        overwrite_saved = bool(self.app_settings.get("autosave_overwrite_saved", False))
+
+        for idx, t in enumerate(self._tabs):
+            if t.model is None:
+                continue
+            was_dirty = bool(t.project_dirty)
+            if t.project_path and was_dirty and overwrite_saved:
+                try:
+                    payload = self._serialize_tab_project(t, t.project_path)
+                    with open(t.project_path, "w", encoding="utf-8") as fh:
+                        json.dump(payload, fh, ensure_ascii=False, indent=2)
+                    t.project_dirty = False
+                    self._update_tab_title_display(idx)
+                    written.append(t.project_path)
+                except Exception as exc:
+                    log_event("WARNING", f"No se pudo autoguardar {t.project_path}: {exc}")
+
+            if was_dirty or not t.project_path:
+                stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.splitext(t.model.filename)[0] or f"tab{t.tab_id}")
+                rec_path = os.path.join(AUTOSAVE_DIR, f"{stem}_tab{t.tab_id}_autosave{PROJECT_EXT}")
+                try:
+                    payload = self._serialize_tab_project(t, rec_path)
+                    with open(rec_path, "w", encoding="utf-8") as fh:
+                        json.dump(payload, fh, ensure_ascii=False, indent=2)
+                    written.append(rec_path)
+                except Exception as exc:
+                    log_event("WARNING", f"Fallo al escribir respaldo autosave {rec_path}: {exc}")
+
+        try:
+            rec_files = [
+                (os.path.getmtime(os.path.join(AUTOSAVE_DIR, fn)), os.path.join(AUTOSAVE_DIR, fn))
+                for fn in os.listdir(AUTOSAVE_DIR)
+                if fn.endswith(PROJECT_EXT)
+            ]
+            rec_files.sort(reverse=True)
+            for _mt, old_f in rec_files[20:]:
+                os.remove(old_f)
+        except Exception:
+            pass
+
+        if written:
+            log_event("DEBUG", f"Autoguardado completado ({len(written)} archivo/s).")
+            self._set_status(f"Autoguardado completado ({len(written)} plano/s).")
+        return written
+
+    def _update_tab_title_display(self, idx: int):
+        if not (0 <= idx < len(self._tabs)):
+            return
+        t = self._tabs[idx]
+        suffix = " *" if (t.project_path and t.project_dirty) else ""
+        self.tab_bar.setTabText(idx, f"{t.title}{suffix}")
+
+    def _mark_active_tab_dirty(self):
+        if self._switching_tab or self._restoring_project_clean:
+            return
+        t = self._active_tab()
+        if t is None or self.model is None:
+            return
+        if not t.project_dirty:
+            t.project_dirty = True
+            self._update_tab_title_display(self._active_tab_idx)
+
+    def _serialize_tab_project(self, tab: TabState, target_path: str) -> Dict[str, Any]:
+        assert tab.model is not None
+        proj_dir = os.path.dirname(os.path.abspath(target_path))
+        abs_model = os.path.abspath(tab.model.filepath)
+        try:
+            rel_model = os.path.relpath(abs_model, proj_dir)
+        except Exception:
+            rel_model = abs_model
+        return {
+            "format": "Cota3D Project",
+            "schema_version": PROJECT_SCHEMA_VERSION,
+            "app_version": APP_VERSION,
+            "saved_at": datetime.datetime.now().isoformat(timespec="seconds"),
+            "tab_title": tab.title,
+            "model": {
+                "filepath_abs": abs_model,
+                "filepath_rel": rel_model,
+                "filename": tab.model.filename,
+                "kind": tab.model.kind,
+            },
+            "parts_enabled": list(tab.parts_enabled),
+            "rot_deg": list(tab.rot_deg),
+            "sec_ratio": float(tab.sec_ratio),
+            "prefs": copy.deepcopy(tab.prefs),
+            "title_block": dataclasses.asdict(tab.title_block),
+            "custom_dims": [dataclasses.asdict(cd) for cd in tab.custom_dims],
+            "view_state": {
+                "mosaic_mode": bool(tab.mosaic_mode),
+                "show_hud": bool(tab.show_hud),
+                "current_page": int(tab.current_page),
+            },
+        }
+
+    def save_project_to(self, filepath: str) -> str:
+        """Save ONLY the active tab as an editable .cota3d project file."""
+        if self.model is None:
+            raise ValueError("No hay ningún modelo cargado en la pestaña activa para guardar.")
+        if not filepath.lower().endswith(PROJECT_EXT):
+            filepath = f"{filepath}{PROJECT_EXT}"
+        filepath = os.path.abspath(filepath)
+        self._save_active_tab_state()
+        tab = self._active_tab()
+        assert tab is not None
+        proj_name = os.path.splitext(os.path.basename(filepath))[0]
+        tab.title = proj_name
+        tab.custom_title = True
+        payload = self._serialize_tab_project(tab, filepath)
+        os.makedirs(os.path.dirname(filepath), exist_ok=True)
+        with open(filepath, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
+        tab.project_path = filepath
+        tab.project_dirty = False
+        self._update_tab_title_display(self._active_tab_idx)
+        self.last_dir = os.path.dirname(filepath)
+        self._save_all_prefs()
+        self._set_status(f"Proyecto guardado: {os.path.basename(filepath)}")
+        log_event("INFO", f"Proyecto .cota3d guardado: {filepath}")
+        return filepath
+
+    def _on_save_project(self):
+        if self.model is None:
+            return
+        tab = self._active_tab()
+        if tab is not None and tab.project_path and os.path.isdir(os.path.dirname(tab.project_path)):
+            try:
+                self.save_project_to(tab.project_path)
+            except Exception as exc:
+                QMessageBox.critical(self, "Error al guardar proyecto", str(exc))
+            return
+        self._on_save_project_as()
+
+    def _on_save_project_as(self):
+        if self.model is None:
+            return
+        tab = self._active_tab()
+        base = (
+            tab.project_path
+            if tab and tab.project_path
+            else os.path.join(
+                self.last_dir if self.last_dir and os.path.isdir(self.last_dir) else os.path.dirname(self.model.filepath),
+                f"{os.path.splitext(self.model.filename)[0]}{PROJECT_EXT}",
+            )
+        )
+        path, _ = QFileDialog.getSaveFileName(self, "Guardar proyecto Cota3D", base, f"Proyecto Cota3D (*{PROJECT_EXT})")
+        if not path:
+            return
+        try:
+            self.save_project_to(path)
+        except Exception as exc:
+            QMessageBox.critical(self, "Error al guardar proyecto", str(exc))
+
+    def open_project_file(self, project_path: str, relink_resolver=None) -> bool:
+        """Open a saved .cota3d project file into the current empty tab (or a new tab)."""
+        abs_proj = os.path.abspath(project_path)
+        try:
+            with open(abs_proj, "r", encoding="utf-8") as fh:
+                payload = json.load(fh)
+            if not isinstance(payload, dict) or "model" not in payload:
+                raise ValueError("El archivo .cota3d no tiene una estructura de proyecto válida.")
+        except Exception as exc:
+            QMessageBox.critical(self, "Error al abrir proyecto", str(exc))
+            return False
+
+        proj_dir = os.path.dirname(abs_proj)
+        m_info = payload.get("model", {}) if isinstance(payload.get("model"), dict) else {}
+        rel_p = str(m_info.get("filepath_rel", "") or "")
+        abs_p = str(m_info.get("filepath_abs", "") or "")
+        fname = str(m_info.get("filename", "") or "")
+
+        candidates = []
+        if rel_p:
+            candidates.append(os.path.normpath(os.path.join(proj_dir, rel_p)))
+        if abs_p:
+            candidates.append(abs_p)
+        if fname:
+            candidates.append(os.path.join(proj_dir, fname))
+
+        resolved_model = next((c for c in candidates if c and os.path.isfile(c)), "")
+        if not resolved_model:
+            if relink_resolver is not None:
+                cand = str(relink_resolver(fname, proj_dir) or "")
+                if cand and os.path.isfile(cand):
+                    resolved_model = os.path.abspath(cand)
+            else:
+                ans = QMessageBox.question(
+                    self,
+                    "Modelo 3D no encontrado",
+                    f"No se encontró el archivo 3D original «{fname or abs_p}» vinculado a este proyecto.\n"
+                    "¿Querés buscar manualmente su nueva ubicación?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.Yes,
+                )
+                if ans == QMessageBox.Yes:
+                    ext_pats = " ".join(f"*{e} *{e.upper()}" for e in MODEL_EXTS)
+                    picked, _ = QFileDialog.getOpenFileName(
+                        self,
+                        f"Buscar modelo 3D ({fname})",
+                        proj_dir,
+                        f"Modelos 3D ({ext_pats});;Todos (*.*)",
+                    )
+                    if picked and os.path.isfile(picked):
+                        resolved_model = os.path.abspath(picked)
+
+        if not resolved_model:
+            self._set_status("Apertura de proyecto cancelada: modelo 3D faltante.")
+            return False
+
+        if self.model is not None:
+            self._on_new_tab()
+
+        self.last_dir = proj_dir
+        self.open_file(resolved_model, project_payload=(abs_proj, payload))
+        return True
 
     def apply_work_defaults_to_current(self):
         s = self.app_settings
@@ -7203,8 +7680,15 @@ class MainWindow(QMainWindow):
         self._hide_progress_ui()
         self.btn_open.setEnabled(True)
         has_views = bool(self.projected_views)
+        self.btn_save.setEnabled(self.model is not None)
         self.btn_print.setEnabled(has_views)
         self.btn_export.setEnabled(has_views)
+        if self._restoring_project_clean:
+            self._restoring_project_clean = False
+            cur_t = self._active_tab()
+            if cur_t is not None:
+                cur_t.project_dirty = False
+                self._update_tab_title_display(self._active_tab_idx)
         self._set_status("Operación cancelada (Esc).")
         log_event("INFO", "Operación cancelada por el usuario.")
 
@@ -7223,18 +7707,21 @@ class MainWindow(QMainWindow):
             self._set_status("Herramienta Ø / R desactivada (Esc).")
 
     def _on_open_dialog(self):
+        ext_pats = " ".join(f"*{e} *{e.upper()}" for e in MODEL_EXTS)
         filt = (
-            "Modelos 3D ("
-            "*.step *.STEP *.stp *.STP *.stl *.STL *.obj *.OBJ *.3mf *.3MF "
-            "*.glb *.GLB *.gltf *.GLTF *.kn5 *.KN5 *.iges *.IGES *.igs *.IGS *.brep *.BREP"
-            ");;Todos (*.*)"
+            f"Modelos 3D y Proyectos ({ext_pats} *{PROJECT_EXT});;"
+            f"Proyectos Cota3D (*{PROJECT_EXT});;"
+            "Todos (*.*)"
         )
         start_dir = self.last_dir if self.last_dir and os.path.isdir(self.last_dir) else ""
-        path, _ = QFileDialog.getOpenFileName(self, "Abrir Modelo 3D", start_dir, filt)
+        path, _ = QFileDialog.getOpenFileName(self, "Abrir Modelo 3D o Proyecto Cota3D", start_dir, filt)
         if path:
             self.open_file(path)
 
-    def open_file(self, filepath: str):
+    def open_file(self, filepath: str, project_payload: Optional[Tuple[str, Dict[str, Any]]] = None):
+        if project_payload is None and filepath.lower().endswith(PROJECT_EXT):
+            self.open_project_file(filepath)
+            return
         self._proj_debounce.stop()
         self._pending_start_proj = False
         for w in list(self._active_workers):
@@ -7248,29 +7735,38 @@ class MainWindow(QMainWindow):
 
         if self._has_running_workers():
             self._pending_open_path = filepath
+            if project_payload is not None:
+                self._next_pending_proj_payload = project_payload
             self._set_status(f"Deteniendo tarea anterior para abrir {os.path.basename(filepath)}... (Esc para cancelar)")
             self.progress_bar.setRange(0, 0)
             self.progress_bar.show()
             self.btn_cancel_op.show()
             self.btn_open.setEnabled(False)
+            self.btn_save.setEnabled(False)
             self.btn_print.setEnabled(False)
             self.btn_export.setEnabled(False)
             return
 
-        self._launch_open_file(filepath)
+        self._launch_open_file(filepath, project_payload=project_payload)
 
-    def _launch_open_file(self, filepath: str):
+    def _launch_open_file(self, filepath: str, project_payload: Optional[Tuple[str, Dict[str, Any]]] = None):
         self._pending_open_path = None
+        if project_payload is None:
+            project_payload = getattr(self, "_next_pending_proj_payload", None)
+        self._next_pending_proj_payload = None
         self._load_req_id += 1
         req_id = self._load_req_id
         cur_tab = self._active_tab()
         self._load_req_tabs[req_id] = cur_tab.tab_id if cur_tab else 0
+        if project_payload is not None:
+            self._pending_project_restore[req_id] = project_payload
 
         self._set_status(f"Cargando {os.path.basename(filepath)}... (Esc para cancelar)")
         self.progress_bar.setRange(0, 0)  # Animated pulsing indeterminate bar
         self.progress_bar.show()
         self.btn_cancel_op.show()
         self.btn_open.setEnabled(False)
+        self.btn_save.setEnabled(False)
         self.btn_print.setEnabled(False)
         self.btn_export.setEnabled(False)
 
@@ -7284,6 +7780,7 @@ class MainWindow(QMainWindow):
 
     def _on_model_loaded(self, req_id: int, model: LoadedModel):
         target_tab_id = self._load_req_tabs.pop(req_id, None)
+        proj_restore = self._pending_project_restore.pop(req_id, None)
         cur_tab = self._active_tab()
         cur_tab_id = cur_tab.tab_id if cur_tab else None
         if req_id != self._load_req_id:
@@ -7301,6 +7798,8 @@ class MainWindow(QMainWindow):
                 bg_tab.cached_dims = {}
                 bg_tab.custom_dims = []
                 bg_tab.rot_deg = [0, 0, 0]
+                bg_tab.project_path = ""
+                bg_tab.project_dirty = False
                 if not bg_tab.custom_title:
                     bg_tab.title = model.filename
                     tidx = self._tabs.index(bg_tab)
@@ -7310,25 +7809,87 @@ class MainWindow(QMainWindow):
             return
 
         self.model = model
-        if cur_tab is not None:
-            cur_tab.parts_enabled = [p.enabled for p in model.parts]
-            if not cur_tab.custom_title:
-                cur_tab.title = model.filename
-                self.tab_bar.setTabText(self._active_tab_idx, cur_tab.title)
-        self._just_loaded_model = True
-        self._auto_fit_guard_msg = ""
         self._view_cache.clear()
         self._cached_dims.clear()
-        self.custom_dims.clear()
         self._dims_undo_stack.clear()
         self._dims_redo_stack.clear()
         self._pending_drag_snapshot = None
+
+        if proj_restore is not None:
+            proj_path, payload = proj_restore
+            self._restoring_project_clean = True
+            self._just_loaded_model = False
+            parts_en = payload.get("parts_enabled", [])
+            if isinstance(parts_en, list):
+                for idx_p, part in enumerate(model.parts):
+                    if idx_p < len(parts_en):
+                        part.enabled = bool(parts_en[idx_p])
+            rot = payload.get("rot_deg", [0, 0, 0])
+            if isinstance(rot, list) and len(rot) == 3:
+                self.rot_deg = [int(rot[0]), int(rot[1]), int(rot[2])]
+            else:
+                self.rot_deg = [0, 0, 0]
+            for i, lbl in enumerate(self.lbl_rot_vals):
+                lbl.setText(f"{self.rot_deg[i]}°")
+
+            tb_d = payload.get("title_block", {})
+            if isinstance(tb_d, dict) and tb_d:
+                self.title_block = title_block_from_dict(tb_d)
+            try:
+                self._sec_ratio = max(0.01, min(0.99, float(payload.get("sec_ratio", 0.5))))
+            except Exception:
+                self._sec_ratio = 0.5
+
+            prefs_d = payload.get("prefs", {})
+            if isinstance(prefs_d, dict) and prefs_d:
+                self._apply_prefs_dict(prefs_d, include_ui_flags=False)
+
+            vs = payload.get("view_state", {}) if isinstance(payload.get("view_state"), dict) else {}
+            mos = bool(vs.get("mosaic_mode", True))
+            hud = bool(vs.get("show_hud", False))
+            self.btn_mode_mosaic.blockSignals(True)
+            self.btn_mode_mosaic.setChecked(mos)
+            self.btn_mode_mosaic.setText(_tr(self.app_settings.get("language", "es"), "mosaic" if mos else "single_page"))
+            self.btn_mode_mosaic.blockSignals(False)
+            self.canvas.mosaic_mode = mos
+            self.canvas.current_page = max(0, int(vs.get("current_page", 0)))
+            self.btn_hud.blockSignals(True)
+            self.btn_hud.setChecked(hud)
+            self.btn_hud.blockSignals(False)
+            self.canvas.set_show_hud(hud)
+
+            valid_cd_keys = {f.name for f in dataclasses.fields(CustomDimension)}
+            self.custom_dims = [
+                CustomDimension(**{k: v for k, v in item.items() if k in valid_cd_keys})
+                for item in payload.get("custom_dims", [])
+                if isinstance(item, dict)
+            ]
+            if cur_tab is not None:
+                cur_tab.parts_enabled = [p.enabled for p in model.parts]
+                cur_tab.project_path = proj_path
+                cur_tab.project_dirty = False
+                cur_tab.title = str(payload.get("tab_title") or os.path.splitext(os.path.basename(proj_path))[0])
+                cur_tab.custom_title = True
+                self._update_tab_title_display(self._active_tab_idx)
+        else:
+            if cur_tab is not None:
+                cur_tab.parts_enabled = [p.enabled for p in model.parts]
+                cur_tab.project_path = ""
+                cur_tab.project_dirty = False
+                if not cur_tab.custom_title:
+                    cur_tab.title = model.filename
+                    self.tab_bar.setTabText(self._active_tab_idx, cur_tab.title)
+            self._just_loaded_model = True
+            self.custom_dims.clear()
+            self.rot_deg = [0, 0, 0]
+            for lbl in self.lbl_rot_vals:
+                lbl.setText("0°")
+
+        self._auto_fit_guard_msg = ""
         self._update_dim_undo_buttons()
         self._refresh_cotas_list()
-        self.rot_deg = [0, 0, 0]
-        for lbl in self.lbl_rot_vals:
-            lbl.setText("0°")
         self._refresh_param_indicators()
+        self.btn_save.setEnabled(True)
 
         if model.kind == "cad":
             badge_str = "CAD"
@@ -7375,8 +7936,15 @@ class MainWindow(QMainWindow):
         self._hide_progress_ui()
         self.btn_open.setEnabled(True)
         has_views = bool(self.projected_views)
+        self.btn_save.setEnabled(self.model is not None)
         self.btn_print.setEnabled(has_views)
         self.btn_export.setEnabled(has_views)
+        if self._restoring_project_clean:
+            self._restoring_project_clean = False
+            cur_t = self._active_tab()
+            if cur_t is not None:
+                cur_t.project_dirty = False
+                self._update_tab_title_display(self._active_tab_idx)
         log_event("LOAD_ERROR", msg)
         self._set_status("Error al cargar el archivo.")
         QMessageBox.critical(self, "Error de carga", msg[:1200])
@@ -7555,8 +8123,15 @@ class MainWindow(QMainWindow):
         else:
             self._rebuild_layout_only(reset_view=first_render)
         has_views = bool(self.projected_views)
+        self.btn_save.setEnabled(self.model is not None)
         self.btn_print.setEnabled(has_views)
         self.btn_export.setEnabled(has_views)
+        if self._restoring_project_clean:
+            self._restoring_project_clean = False
+            cur_t = self._active_tab()
+            if cur_t is not None:
+                cur_t.project_dirty = False
+                self._update_tab_title_display(self._active_tab_idx)
         if self._auto_fit_guard_msg:
             self._set_status(self._auto_fit_guard_msg)
             self._auto_fit_guard_msg = ""
@@ -7618,6 +8193,7 @@ class MainWindow(QMainWindow):
 
     def _rebuild_layout_only(self, reset_view: bool = False):
         self._refresh_param_indicators()
+        self._mark_active_tab_dirty()
         if self.model is None or not self.projected_views:
             self.current_layout = None
             self.canvas.set_blueprint(None, self._read_config(), "", reset_view=True)

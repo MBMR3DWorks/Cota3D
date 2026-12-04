@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versi%C3%B3n-1.1.0-2f6feb?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Versi%C3%B3n-1.2.0-2f6feb?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux%20%7C%20macOS-2b7a5b?style=flat-square" alt="Platforms" />
   <img src="https://img.shields.io/badge/CAD%20%26%20Mallas-STEP%20%7C%20STL%20%7C%20OBJ%20%7C%203MF%20%7C%20GLB%20%7C%20KN5-4b5563?style=flat-square" alt="Formats" />
   <img src="https://img.shields.io/badge/Licencia-MIT-64748b?style=flat-square" alt="License" />
@@ -68,16 +68,19 @@ Ideal para:
   - **Rótulo técnico editable** (Compacto `14 mm` o IRAM 4508 `22 mm`) con memoria automática entre sesiones, grosores IRAM 4502 configurables y calibración fina de impresora (`X%` / `Y%`).
   - **Exportación e Impresión directa (`Ctrl+P`):** **PDF Vectorial 1:1** (600 DPI), **PNG 300 / 150 DPI** y **SVG Vectorial**.
   - Interfaz moderna con **Modo Oscuro / Modo Claro**, panel lateral colapsable (`Ctrl+B`), HUD flotante (`Info / Coords`), recuadro inicial clickeable y guía rápida integrada (`?`).
+- **Proyectos editables por pestaña (`.cota3d`) + Autoguardado estilo Blender:**
+  - Guardá la pestaña activa (**`Guardar ▾`** / `Ctrl+S` / `Ctrl+Shift+S`) en un archivo **`.cota3d`** con ruta relativa + absoluta al modelo 3D, piezas activas, rotación, corte `A-A`, parámetros, rótulo y todas las cotas manuales (con relink guiado si moviste o renombraste el modelo 3D).
+  - **Autoguardado automático configurable** en *Ajustes → General e Interfaz* (activar/desactivar, intervalo en minutos de `1` a `60`, copias de respaldo en `autosave/` y opción de guardar también directo sobre `.cota3d` guardados).
 - **Ventana dedicada de Ajustes y Configuración (`⚙` / `Ctrl+,`):**
-  - **6 secciones especializadas:** *General e Interfaz* (idioma **Español / English**, tema Oscuro / Claro / **Seguir al sistema**, **modo compacto**, confirmaciones y memoria de sesión), *Usabilidad y Lienzo* (sensibilidad de zoom, invertir rueda, botón de paneo, toggles de rueda lateral/clic medio, radio e imán OSNAP siempre activo, precisión de `0` a `3` decimales en cotas), *Atajos de teclado*, *Predeterminados de trabajo* (norma, papel, unidad, calibración fija, autor y encabezado), *Rendimiento y 3D* (calidad de vista previa, caché LRU de hojas, suavizado rápido y umbrales de modelos grandes/mallas) y *Diagnóstico y Respaldo* (nivel/tamaño/retención de logs y exportar/importar `config.json`).
-- **Indicadores de parámetros modificados, buscador y protección UX:**
-  - **Buscador de propiedades tipo Orca Slicer (`🔍` / `Ctrl+F`):** filtrá cualquier parámetro por nombre o palabra clave sin importar tildes; al elegirlo, expande su bloque, hace scroll automático y parpadea para ubicarlo al instante.
-  - Cada parámetro cambiado respecto al valor de fábrica se marca en **naranja** junto a un botón **`↺` clickeable** para restaurarlo (y botón **`↺`** arriba de *Propiedades* para restaurar todo a fábrica de una vez).
-  - Protección de rueda del mouse en el panel lateral y **clic medio** sobre cualquier control para restaurarlo a fábrica.
+  - **Aplicación instantánea por diferencia:** al guardar ajustes solo se actualiza el parámetro o subsistema cambiado sin recargar estilos ni caché innecesariamente.
+  - **6 secciones especializadas:** *General e Interfaz* (idioma **Español / English**, tema Oscuro / Claro / **Seguir al sistema**, **modo compacto**, autoguardado, confirmaciones y memoria de sesión), *Usabilidad y Lienzo* (sensibilidad de zoom, invertir rueda, botón de paneo, toggles de rueda lateral/clic medio, radio e imán OSNAP siempre activo, precisión de `0` a `3` decimales en cotas), *Atajos de teclado*, *Predeterminados de trabajo* (norma, papel, unidad, calibración fija, autor y encabezado), *Rendimiento y 3D* (calidad de vista previa, caché LRU de hojas, suavizado rápido y umbrales de modelos grandes/mallas) y *Diagnóstico y Respaldo* (nivel/tamaño/retención de logs y exportar/importar `config.json`).
+- **Indicadores de parámetros modificados, buscador e íconos vectoriales:**
+  - **Buscador de propiedades tipo Orca Slicer (`Ctrl+F`):** filtrá cualquier parámetro por nombre o palabra clave sin importar tildes; al elegirlo, expande su bloque, hace scroll automático y parpadea para ubicarlo al instante.
+  - Íconos vectoriales HiDPI nítidos en encabezados y barra superior, cada parámetro cambiado respecto al valor de fábrica en **naranja** junto a **`↺`**, protección de rueda lateral y **clic medio** de fábrica.
 - **Atajos de teclado de fábrica y personalizables:**
-  - **27 acciones mapeables** (abrir, imprimir, exportar PDF/PNG/SVG, zoom `Ctrl++` / `Ctrl+-` / `Ctrl+0`, ajustar vista, nueva/duplicar/cerrar pestaña, comparar, acotar, buscar, Ajustes `Ctrl+,`, tema y más) editables en vivo desde **Ajustes (`⚙`) → Atajos de teclado** con buscador en vivo, detección de conflictos y guardado automático.
+  - **29 acciones mapeables** (abrir, guardar `Ctrl+S` / `Ctrl+Shift+S`, imprimir, exportar PDF/PNG/SVG, zoom `Ctrl++` / `Ctrl+-` / `Ctrl+0`, ajustar vista, nueva/duplicar/cerrar pestaña, comparar, acotar, buscar, Ajustes `Ctrl+,`, tema y más) editables en vivo desde **Ajustes (`⚙`) → Atajos de teclado** con buscador en vivo, detección de conflictos y guardado automático.
 - **Espacio de trabajo Multitab y Modo Comparar alineado:**
-  - Múltiples pestañas dentro del mismo proyecto (`+` `Ctrl+T`, `⧉ Duplicar` compartiendo el modelo 3D sin duplicar RAM, doble clic para renombrar).
+  - Múltiples pestañas dentro del proyecto con **botón `+` estilo navegador pegado a la última pestaña** (`Ctrl+T`), `⧉ Duplicar` compartiendo el modelo 3D sin duplicar RAM y doble clic para renombrar.
   - **Comparar lado a lado** con barra superior única (`A vs B`), **planos A y B perfectamente alineados horizontal y verticalmente** (`Alinear ambos`), **zoom y paneo sincronizados** más tabla en vivo con diferencias (`Δ mm` y `%`) de dimensiones y cotas manuales.
 
 ---
@@ -85,11 +88,11 @@ Ideal para:
 ## Descarga rápida (sin instalar Python)
 
 Andá a la sección **[Releases](../../releases)** y bajá la versión para tu sistema:
-- **Windows (Instalador):** `Instalar_Cota3D_v1.1.0.exe`
-- **Windows (Portable):** `Cota3D_v1.1.0_Portable_Win64.zip` *(descomprimir y ejecutar `Cota3D.exe`)*
-- **Linux x86_64 (Portable — Debian, Ubuntu, Bazzite, Fedora, Arch):** `Cota3D_v1.1.0_Linux_x64.tar.gz` *(descomprimir y correr `./instalar_icono.sh` para agregar el ícono al menú)*
-- **macOS Apple Silicon (M1 / M2 / M3 / M4):** `Cota3D_v1.1.0_macOS_AppleSilicon.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
-- **macOS Intel (x86_64):** `Cota3D_v1.1.0_macOS_Intel.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
+- **Windows (Instalador):** `Instalar_Cota3D_v1.2.0.exe`
+- **Windows (Portable):** `Cota3D_v1.2.0_Portable_Win64.zip` *(descomprimir y ejecutar `Cota3D.exe`)*
+- **Linux x86_64 (Portable — Debian, Ubuntu, Bazzite, Fedora, Arch):** `Cota3D_v1.2.0_Linux_x64.tar.gz` *(descomprimir y correr `./instalar_icono.sh` para agregar el ícono al menú)*
+- **macOS Apple Silicon (M1 / M2 / M3 / M4):** `Cota3D_v1.2.0_macOS_AppleSilicon.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
+- **macOS Intel (x86_64):** `Cota3D_v1.2.0_macOS_Intel.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
 
 > **Nota para macOS:** Al no contar con firma paga/notarización de Apple Developer, la primera vez podés abrirla con **Clic derecho → Abrir → Abrir**, o ejecutando en Terminal: `xattr -cr /Applications/Cota3D.app`.
 

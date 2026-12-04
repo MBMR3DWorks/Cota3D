@@ -4,6 +4,31 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [v1.2.0] — 2026-12-04
+
+### Novedades principales
+- **Proyectos editables por pestaña (`.cota3d`) y Autoguardado estilo Blender:**
+  - Nuevo botón **`Guardar ▾`** (`Ctrl+S` / `Ctrl+Shift+S`) para guardar **únicamente la pestaña activa** como proyecto editable `.cota3d`, conservando todas tus cotas manuales (con unidad, texto y anclaje por vista), corte `A-A`, rotación, piezas activas, parámetros de hoja/estilo y rótulo.
+  - Vincula automáticamente el modelo 3D por **ruta relativa + absoluta**, y si moviste o renombraste el modelo te ofrece un selector rápido para relinkearlo sin perder trabajo.
+  - **Autoguardado por pestaña** configurable desde *Ajustes → General e Interfaz* (activar/desactivar, intervalo `1–60 min`, respaldos en `autosave/` y opción de actualizar también el `.cota3d` ya guardado).
+- **Ajustes instantáneos por diferencia (Delta-Only Apply):**
+  - `apply_app_settings()` ahora detecta exactamente qué opción cambió y actualiza **solo** ese subsistema, evitando reconstruir hojas de estilo Qt ni limpiar caché de manera innecesaria.
+- **UX de Pestañas e Íconos Vectoriales HiDPI:**
+  - Botón **`+`** estilo navegador ubicado pegado inmediatamente al lado de las pestañas abiertas (con `⧉ Duplicar` a la derecha).
+  - Íconos vectoriales monocromo nítidos en **2× HiDPI** (`Buscar`, `Restaurar`, `Colapsar panel`, `+`, `Cerrar`) con estilos dedicados sin padding que eliminan por completo el recorte anterior.
+  - **29 acciones** personalizables en *Ajustes → Atajos de teclado* (sumando `Guardar proyecto` `Ctrl+S` y `Guardar como...` `Ctrl+Shift+S`).
+
+### Artefactos incluidos (`release/v1.2.0/`)
+- `Instalar_Cota3D_v1.2.0.exe` *(Instalador Windows x64)*
+- `Cota3D_v1.2.0_Portable_Win64.zip` *(Portable Windows x64)*
+- `Cota3D_v1.2.0_Linux_x64.tar.gz` *(Portable Linux x64)*
+- `Cota3D_v1.2.0_Linux_Kit.zip` *(Código fuente + instalador para Linux)*
+- `Cota3D_v1.2.0_macOS_AppleSilicon.dmg` *(macOS M1/M2/M3/M4)*
+- `Cota3D_v1.2.0_macOS_Intel.dmg` *(macOS x86_64)*
+- `RELEASE_NOTES.md` y `SHA256SUMS.txt`
+
+---
+
 ## [v1.1.0] — 2026-12-04
 
 ### Novedades principales

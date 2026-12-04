@@ -6,7 +6,7 @@ on:
       release_tag:
         description: "Release tag to attach Windows binaries to (leave empty to only upload workflow artifacts)"
         required: false
-        default: "v1.1.0"
+        default: "v1.2.0"
   push:
     branches:
       - main
@@ -49,7 +49,7 @@ jobs:
           }
 
           New-Item -ItemType Directory -Force -Path release | Out-Null
-          $portZip = 'release\Cota3D_v1.1.0_Portable_Win64.zip'
+          $portZip = 'release\Cota3D_v1.2.0_Portable_Win64.zip'
           if (Test-Path $portZip) { Remove-Item -Force $portZip }
           Compress-Archive -Path 'dist\Cota3D' -DestinationPath $portZip -CompressionLevel Optimal
 
@@ -67,23 +67,23 @@ jobs:
           & $iscc 'Cota3D_Setup.iss'
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit $LASTEXITCODE" }
 
-          Get-Item 'release\Instalar_Cota3D_v1.1.0.exe', $portZip | Select-Object Name, Length
+          Get-Item 'release\Instalar_Cota3D_v1.2.0.exe', $portZip | Select-Object Name, Length
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Cota3D_v1.1.0_Windows_x64
+          name: Cota3D_v1.2.0_Windows_x64
           path: |
-            release/Instalar_Cota3D_v1.1.0.exe
-            release/Cota3D_v1.1.0_Portable_Win64.zip
+            release/Instalar_Cota3D_v1.2.0.exe
+            release/Cota3D_v1.2.0_Portable_Win64.zip
 
       - name: Update GitHub Release assets
         if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' || github.event_name == 'push'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.1.0' }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.2.0' }}
         run: |
           if (gh release view $env:TAG 2>$null) {
-            gh release upload $env:TAG release\Instalar_Cota3D_v1.1.0.exe release\Cota3D_v1.1.0_Portable_Win64.zip --clobber
+            gh release upload $env:TAG release\Instalar_Cota3D_v1.2.0.exe release\Cota3D_v1.2.0_Portable_Win64.zip --clobber
           }

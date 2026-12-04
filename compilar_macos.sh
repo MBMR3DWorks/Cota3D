@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# compilar_macos.sh — Genera Cota3D.app + Cota3D_v1.1.0_macOS_<Arch>.dmg portable para Apple Silicon / Intel
+# compilar_macos.sh — Genera Cota3D.app + Cota3D_v1.2.0_macOS_<Arch>.dmg portable para Apple Silicon / Intel
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,7 +53,7 @@ ditto "dist/Cota3D.app" "$STAGE/Cota3D.app"
 ln -s /Applications "$STAGE/Applications"
 
 cat > "$STAGE/LEEME_macOS.txt" << 'EOF'
-Cota3D v1.1.0 para macOS
+Cota3D v1.2.0 para macOS
 ========================
 
 1. Arrastra Cota3D.app hacia la carpeta Applications.
@@ -64,8 +64,8 @@ Cota3D v1.1.0 para macOS
 EOF
 
 mkdir -p release
-DMG_OUT="release/Cota3D_v1.1.0_macOS_${ARCH_LABEL}.dmg"
+DMG_OUT="release/Cota3D_v1.2.0_macOS_${ARCH_LABEL}.dmg"
 rm -f "$DMG_OUT"
-hdiutil create -volname "Cota3D v1.1.0" -srcfolder "$STAGE" -ov -format UDZO "$DMG_OUT"
+hdiutil create -volname "Cota3D v1.2.0" -srcfolder "$STAGE" -ov -format UDZO "$DMG_OUT"
 rm -rf "$STAGE"
 echo "LISTO: $DMG_OUT"
