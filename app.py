@@ -126,8 +126,20 @@ else:
     ASSETS_DIR = os.path.join(APP_DIR, "assets")
     LOGO_PNG_PATH = os.path.join(ASSETS_DIR, "logo_256.png")
 SUPPORTED_EXTS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".stl", ".obj", ".3mf", ".glb", ".gltf", ".kn5", ".ply")
-LOG_PATH = os.path.join(os.path.dirname(CONFIG_PATH), "cota3d_error.log")
+LOG_DIR = os.path.join(os.path.dirname(CONFIG_PATH), "logs")
+LOG_PATH = os.path.join(LOG_DIR, "cota3d_error.log")
+LOG_LEVELS = ("OFF", "ERROR", "WARNING", "INFO", "DEBUG")
+LOG_LEVEL_NUM = {
+    "OFF": 100,
+    "ERROR": 40,
+    "WARNING": 30,
+    "INFO": 20,
+    "DEBUG": 10,
+}
+LOG_RETENTION_MAX_FILES = 10
+LOG_MAX_FILE_BYTES = 512 * 1024
 
+_LOG_LEVEL = "INFO"
 _FAULT_LOG_FH = None
 _LOG_LOCK = threading.Lock()
 _PREV_SYS_HOOK = sys.excepthook
@@ -135,49 +147,141 @@ _PREV_THREAD_HOOK = getattr(threading, "excepthook", None)
 _LOGGING_READY = False
 
 
+def _normalize_log_level(level: Optional[str]) -> str:
+    lvl = str(level or "INFO").strip().upper()
+    return lvl if lvl in LOG_LEVEL_NUM else "INFO"
+
+
+def _level_severity(tag: str) -> int:
+    t = str(tag or "").strip().upper()
+    if t == "DEBUG":
+        return 10
+    if t == "INFO":
+        return 20
+    if t in ("WARNING", "WARN", "QT_WARNING"):
+        return 30
+    return 40
+
+
+def get_log_level() -> str:
+    return _LOG_LEVEL
+
+
+def _close_log_handle_locked() -> None:
+    global _FAULT_LOG_FH
+    try:
+        faulthandler.disable()
+    except Exception:
+        pass
+    if _FAULT_LOG_FH is not None:
+        try:
+            if not _FAULT_LOG_FH.closed:
+                _FAULT_LOG_FH.flush()
+                _FAULT_LOG_FH.close()
+        except Exception:
+            pass
+        _FAULT_LOG_FH = None
+
+
+def _prune_old_logs_locked(max_files: int = LOG_RETENTION_MAX_FILES) -> None:
+    try:
+        if not os.path.isdir(LOG_DIR):
+            return
+        entries = []
+        for name in os.listdir(LOG_DIR):
+            if name.startswith("cota3d_") and name.endswith(".log"):
+                full = os.path.join(LOG_DIR, name)
+                if os.path.isfile(full):
+                    entries.append((os.path.getmtime(full), name, full))
+        entries.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        for _, _, old_path in entries[max(1, int(max_files)):]:
+            try:
+                os.remove(old_path)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def _open_new_log_file_locked() -> str:
+    global LOG_PATH, _FAULT_LOG_FH
+    os.makedirs(LOG_DIR, exist_ok=True)
+    _close_log_handle_locked()
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    candidate = os.path.join(LOG_DIR, f"cota3d_{stamp}.log")
+    idx = 1
+    while os.path.exists(candidate):
+        candidate = os.path.join(LOG_DIR, f"cota3d_{stamp}_{idx:02d}.log")
+        idx += 1
+    LOG_PATH = candidate
+    try:
+        _FAULT_LOG_FH = open(LOG_PATH, "a", encoding="utf-8", buffering=1)
+        faulthandler.enable(file=_FAULT_LOG_FH, all_threads=True)
+    except Exception:
+        _FAULT_LOG_FH = None
+    _prune_old_logs_locked(LOG_RETENTION_MAX_FILES)
+    return LOG_PATH
+
+
+def set_log_level(level: str) -> str:
+    global _LOG_LEVEL
+    new_lvl = _normalize_log_level(level)
+    with _LOG_LOCK:
+        _LOG_LEVEL = new_lvl
+        if new_lvl == "OFF":
+            _close_log_handle_locked()
+        elif _LOGGING_READY and (_FAULT_LOG_FH is None or _FAULT_LOG_FH.closed):
+            _open_new_log_file_locked()
+    return _LOG_LEVEL
+
+
 def log_event(level: str, msg: str) -> None:
-    """Append a timestamped entry cleanly to cota3d_error.log."""
+    """Append a timestamped entry cleanly to the active session log file when enabled."""
     ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     line = f"[{ts}] [{level}] {msg.rstrip()}\n"
     try:
         with _LOG_LOCK:
+            threshold = LOG_LEVEL_NUM.get(_LOG_LEVEL, 20)
+            if _level_severity(level) < threshold:
+                return
+            if _FAULT_LOG_FH is None or _FAULT_LOG_FH.closed:
+                _open_new_log_file_locked()
+            elif os.path.isfile(LOG_PATH) and os.path.getsize(LOG_PATH) >= LOG_MAX_FILE_BYTES:
+                _open_new_log_file_locked()
             if _FAULT_LOG_FH is not None and not _FAULT_LOG_FH.closed:
                 _FAULT_LOG_FH.write(line)
                 _FAULT_LOG_FH.flush()
             else:
-                os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+                os.makedirs(LOG_DIR, exist_ok=True)
                 with open(LOG_PATH, "a", encoding="utf-8") as f:
                     f.write(line)
     except Exception:
         pass
 
 
-def setup_error_logging() -> str:
-    """Enable Python/Qt/native crash logging (faulthandler + excepthooks) into cota3d_error.log."""
-    global _FAULT_LOG_FH, _LOGGING_READY
-    os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
-    if _LOGGING_READY and _FAULT_LOG_FH is not None and not _FAULT_LOG_FH.closed:
-        return LOG_PATH
+def setup_error_logging(level: Optional[str] = None) -> str:
+    """Enable Python/Qt/native crash logging into per-session files inside logs/."""
+    global _LOG_LEVEL, _LOGGING_READY
+    resolved = level
+    if resolved is None:
+        try:
+            if os.path.isfile(CONFIG_PATH):
+                with open(CONFIG_PATH, "r", encoding="utf-8") as cf:
+                    cfg_data = json.load(cf)
+                resolved = cfg_data.get("log_level", _LOG_LEVEL)
+        except Exception:
+            resolved = _LOG_LEVEL
 
-    try:
-        if os.path.isfile(LOG_PATH) and os.path.getsize(LOG_PATH) > 512 * 1024:
-            with open(LOG_PATH, "rb") as rf:
-                rf.seek(-128 * 1024, os.SEEK_END)
-                tail = rf.read()
-            with open(LOG_PATH, "wb") as wf:
-                wf.write(b"... [log recortado] ...\n" + tail)
-    except Exception:
-        pass
-
-    try:
-        _FAULT_LOG_FH = open(LOG_PATH, "a", encoding="utf-8", buffering=1)
-        faulthandler.enable(file=_FAULT_LOG_FH, all_threads=True)
-    except Exception:
-        _FAULT_LOG_FH = None
+    with _LOG_LOCK:
+        _LOG_LEVEL = _normalize_log_level(resolved)
+        if _LOG_LEVEL == "OFF":
+            _close_log_handle_locked()
+        elif _FAULT_LOG_FH is None or _FAULT_LOG_FH.closed:
+            _open_new_log_file_locked()
 
     if not _LOGGING_READY:
         _LOGGING_READY = True
-        log_event("INFO", f"=== Cota3D iniciado | Python {sys.version.split()[0]} | Platform {sys.platform} | Frozen={getattr(sys, 'frozen', False)} ===")
+        log_event("INFO", f"=== Cota3D iniciado | Nivel={_LOG_LEVEL} | Python {sys.version.split()[0]} | Platform {sys.platform} | Frozen={getattr(sys, 'frozen', False)} ===")
 
         def _sys_hook(exc_type, exc_val, exc_tb):
             tb_txt = "".join(traceback.format_exception(exc_type, exc_val, exc_tb))
@@ -198,7 +302,9 @@ def setup_error_logging() -> str:
             threading.excepthook = _thread_hook
 
         def _qt_msg_handler(mode, ctx, msg):
-            if mode in (QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
+            if mode == QtMsgType.QtWarningMsg:
+                log_event("WARNING", str(msg))
+            elif mode in (QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
                 lvl = "QT_FATAL" if mode == QtMsgType.QtFatalMsg else "QT_CRITICAL"
                 log_event(lvl, str(msg))
 
@@ -837,12 +943,24 @@ def title_block_from_dict(d: Dict[str, Any]) -> TitleBlockData:
 # ---------------------------------------------------------------------------
 
 class _MiddleClickResetFilter(QObject):
-    """Intercepts middle-click on sidebar controls to restore their factory default cleanly."""
+    """Intercepts middle-click reset and blocks accidental wheel edits on sidebar controls."""
 
-    def __init__(self, parent=None, on_reset=None):
+    def __init__(self, parent=None, on_reset=None, scroll_area: Optional[QScrollArea] = None):
         super().__init__(parent)
         self._targets: Dict[QObject, Tuple[str, Any]] = {}
+        self._wheel_blocked: set = set()
         self._on_reset = on_reset
+        self._scroll_area = scroll_area
+
+    def block_wheel(self, widget: QWidget) -> None:
+        self._wheel_blocked.add(widget)
+        widget.setFocusPolicy(Qt.StrongFocus)
+        widget.installEventFilter(self)
+        if hasattr(widget, "lineEdit"):
+            le = widget.lineEdit()
+            if le is not None:
+                self._wheel_blocked.add(le)
+                le.installEventFilter(self)
 
     def register(self, widget: QWidget, label: str, reset_fn) -> None:
         entry = (label, reset_fn)
@@ -860,6 +978,19 @@ class _MiddleClickResetFilter(QObject):
 
     def eventFilter(self, obj: QObject, ev: QEvent) -> bool:
         etype = ev.type()
+        if etype == QEvent.Wheel and obj in self._wheel_blocked:
+            if self._scroll_area is not None:
+                sb = self._scroll_area.verticalScrollBar()
+                if sb is not None and sb.maximum() > sb.minimum():
+                    px = ev.pixelDelta().y() if hasattr(ev, "pixelDelta") else 0
+                    dy = ev.angleDelta().y() if hasattr(ev, "angleDelta") else 0
+                    if px:
+                        sb.setValue(sb.value() - int(px))
+                    elif dy:
+                        step = max(sb.singleStep(), 24)
+                        sb.setValue(sb.value() - int(round((dy / 120.0) * step * 3)))
+            ev.accept()
+            return True
         if etype in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease) and obj in self._targets:
             if getattr(ev, "button", lambda: None)() == Qt.MiddleButton:
                 if etype == QEvent.MouseButtonPress:
@@ -1156,9 +1287,24 @@ class EditDimensionDialog(QDialog):
 # ---------------------------------------------------------------------------
 
 class AboutDialog(QDialog):
+    _LOG_LEVEL_ITEMS = [
+        ("OFF — Desactivado", "OFF"),
+        ("ERROR — Solo errores", "ERROR"),
+        ("WARNING — Advertencias y errores", "WARNING"),
+        ("INFO — Estándar (recomendado)", "INFO"),
+        ("DEBUG — Diagnóstico detallado", "DEBUG"),
+    ]
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Ayuda y Acerca de Cota3D")
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowMinimizeButtonHint
+            | Qt.WindowMaximizeButtonHint
+            | Qt.WindowSystemMenuHint
+        )
+        self.setSizeGripEnabled(True)
         self.resize(700, 640)
         self.setMinimumSize(620, 520)
 
@@ -1287,6 +1433,7 @@ class AboutDialog(QDialog):
             "<tr><td><b>Clic derecho (en Ø / R)</b></td><td>Alterna el prefijo entre diámetro (<b>Ø</b>) y radio (<b>R</b>) antes de fijar el brazo.</td></tr>"
             "<tr><td><b>Clic derecho (en Acotar 3 clics)</b></td><td>Reinicia los clics de la medición lineal actual.</td></tr>"
             "<tr><td><b>Clic medio (rueda) sobre un parámetro</b></td><td>Restaura ese control del panel lateral a su valor de fábrica.</td></tr>"
+            "<tr><td><b>Rueda sobre panel lateral</b></td><td>Desplaza únicamente la barra lateral (evita modificar desplegables o valores numéricos por accidente).</td></tr>"
             "<tr><td><b>Doble clic en cota de la lista</b></td><td>Abre el editor para cambiar unidad (<code>mm/cm/m/in</code>) o texto personalizado.</td></tr>"
             "</table>"
         )
@@ -1381,13 +1528,33 @@ class AboutDialog(QDialog):
         a_lay.addWidget(lbl_cred)
 
         row_log = QHBoxLayout()
+        row_log.setSpacing(8)
         row_log.addStretch(1)
-        btn_open_log = QPushButton("Abrir log de errores (cota3d_error.log)")
-        btn_open_log.setToolTip(f"Registro de diagnósticos y fallos: {LOG_PATH}")
-        btn_open_log.clicked.connect(self._on_open_log)
-        row_log.addWidget(btn_open_log)
+        row_log.addWidget(QLabel("Nivel de log:"))
+        self.cmb_log_level = QComboBox()
+        for label_txt, level_val in self._LOG_LEVEL_ITEMS:
+            self.cmb_log_level.addItem(label_txt, level_val)
+        cur_lvl = get_log_level()
+        idx_lvl = self.cmb_log_level.findData(cur_lvl)
+        self.cmb_log_level.setCurrentIndex(idx_lvl if idx_lvl >= 0 else 3)
+        self.cmb_log_level.setToolTip(
+            "Define cuánto detalle registra Cota3D en la carpeta logs/ "
+            "(máximo 10 sesiones recientes y rotación automática por tamaño)."
+        )
+        self.cmb_log_level.currentIndexChanged.connect(self._on_log_level_changed)
+        row_log.addWidget(self.cmb_log_level)
+
+        self.btn_open_logs_dir = QPushButton("Abrir carpeta logs/")
+        self.btn_open_logs_dir.setToolTip(f"Abrir carpeta de registros: {LOG_DIR}")
+        self.btn_open_logs_dir.clicked.connect(self._on_open_logs_dir)
+        row_log.addWidget(self.btn_open_logs_dir)
+
+        self.btn_open_log = QPushButton("Abrir log actual")
+        self.btn_open_log.clicked.connect(self._on_open_log)
+        row_log.addWidget(self.btn_open_log)
         row_log.addStretch(1)
         a_lay.addLayout(row_log)
+        self._refresh_log_ui_state()
 
         scroll_about.setWidget(about_w)
         self.tabs.addTab(scroll_about, "Acerca de")
@@ -1402,8 +1569,35 @@ class AboutDialog(QDialog):
         row_btn.addStretch(1)
         lay.addLayout(row_btn)
 
+    def _refresh_log_ui_state(self):
+        has_log = os.path.isfile(LOG_PATH) and get_log_level() != "OFF"
+        self.btn_open_log.setEnabled(has_log or os.path.isfile(LOG_PATH))
+        self.btn_open_log.setToolTip(f"Archivo de sesión actual: {LOG_PATH}")
+
+    def _on_log_level_changed(self):
+        new_lvl = str(self.cmb_log_level.currentData() or "INFO")
+        set_log_level(new_lvl)
+        if new_lvl != "OFF":
+            log_event("INFO", f"Nivel de log actualizado a {new_lvl}.")
+        p = self.parent()
+        if p is not None and hasattr(p, "app_cfg") and hasattr(p, "_save_all_prefs"):
+            p.app_cfg["log_level"] = new_lvl
+            p._save_all_prefs()
+        else:
+            cfg = load_app_config()
+            cfg["log_level"] = new_lvl
+            save_app_config(cfg)
+        self._refresh_log_ui_state()
+
+    def _on_open_logs_dir(self):
+        os.makedirs(LOG_DIR, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(LOG_DIR))
+
     def _on_open_log(self):
-        target = LOG_PATH if os.path.isfile(LOG_PATH) else os.path.dirname(LOG_PATH)
+        target = LOG_PATH if os.path.isfile(LOG_PATH) else LOG_DIR
+        if not os.path.exists(target):
+            os.makedirs(LOG_DIR, exist_ok=True)
+            target = LOG_DIR
         QDesktopServices.openUrl(QUrl.fromLocalFile(target))
 
 
@@ -2737,6 +2931,8 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(LOGO_PNG_PATH))
 
         self.app_cfg: Dict[str, Any] = load_app_config()
+        if "log_level" in self.app_cfg:
+            set_log_level(str(self.app_cfg["log_level"]))
         self.title_block: TitleBlockData = title_block_from_dict(self.app_cfg.get("title_block", {}))
         self.ui_light_mode: bool = bool(self.app_cfg.get("ui_light_mode", False))
         self.sidebar_visible: bool = bool(self.app_cfg.get("sidebar_visible", True))
@@ -2860,6 +3056,7 @@ class MainWindow(QMainWindow):
             rf.register(w_cr, "Ángulo aristas malla", lambda: self.spn_crease.setValue(25))
 
     def _save_all_prefs(self):
+        self.app_cfg["log_level"] = get_log_level()
         self.app_cfg["title_block"] = dataclasses.asdict(self.title_block)
         self.app_cfg["ui_light_mode"] = self.ui_light_mode
         self.app_cfg["sidebar_visible"] = self.sidebar_visible
@@ -3499,7 +3696,14 @@ class MainWindow(QMainWindow):
         for spn in ctrl_container.findChildren(QDoubleSpinBox) + ctrl_container.findChildren(QSpinBox):
             spn.setMinimumWidth(68)
             spn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self._reset_filter = _MiddleClickResetFilter(self, self._set_status)
+        self._reset_filter = _MiddleClickResetFilter(self, self._set_status, scroll_area=self.sidebar_scroll)
+        for w_blk in (
+            ctrl_container.findChildren(QComboBox)
+            + ctrl_container.findChildren(QDoubleSpinBox)
+            + ctrl_container.findChildren(QSpinBox)
+            + ctrl_container.findChildren(QSlider)
+        ):
+            self._reset_filter.block_wheel(w_blk)
         self._register_default_resets()
         scroll.setWidget(ctrl_container)
         splitter.addWidget(self.sidebar_panel)
@@ -4177,6 +4381,7 @@ class MainWindow(QMainWindow):
         self.btn_export.setEnabled(False)
 
         worker = LoadWorker(req_id, filepath)
+        log_event("DEBUG", f"Abriendo archivo: {filepath}")
         worker.loaded.connect(self._on_model_loaded)
         worker.failed.connect(self._on_load_error)
         self._current_load_worker = worker
@@ -4214,6 +4419,7 @@ class MainWindow(QMainWindow):
         self.btn_file_pill.setToolTip(f"{model.filepath}\nHacé clic para abrir otro archivo")
         self.lbl_file_badge.setText(badge_str)
         self.lbl_file_badge.show()
+        log_event("DEBUG", f"Modelo cargado ({model.kind}): {model.filename} | partes={len(model.parts)} | tris={model.total_faces}")
 
         self.list_parts.blockSignals(True)
         self.list_parts.clear()
@@ -4396,6 +4602,7 @@ class MainWindow(QMainWindow):
             self._auto_fit_guard_msg = ""
         else:
             self._set_status("Plano actualizado en escala exacta.")
+        log_event("DEBUG", f"Proyección completada: vistas={list(self.projected_views.keys())} | dims={dims[0]:.2f}x{dims[1]:.2f}x{dims[2]:.2f} mm")
 
     def _on_proj_error(self, req_id: int, msg: str):
         if req_id != self._proj_req_id:
