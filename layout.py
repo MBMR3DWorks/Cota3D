@@ -187,77 +187,36 @@ def _base_grid_slots(standard: str) -> Dict[str, Tuple[int, int]]:
         }
 
 
-def _primary_aux_key(views: Dict[str, ProjectedView]) -> Optional[str]:
-    if "iso" in views:
-        return "iso"
-    if "cavalier" in views:
-        return "cavalier"
-    return None
+def _has_secondary(views: Dict[str, ProjectedView]) -> bool:
+    return any(k in views for k in SECONDARY_VIEWS)
 
 
-def _slot_creates_ortho_gap(
-    cand: Tuple[int, int],
-    ortho_cols: List[int],
-    ortho_rows: List[int],
+def _rects_clear(
+    ax: float,
+    ay: float,
+    aw: float,
+    ah: float,
+    others: List[PlacedView],
+    gap: float,
 ) -> bool:
-    """Prevent secondary views from opening phantom blank columns/rows inside active orthographic views."""
-    c, r = cand
-    if ortho_cols and (min(ortho_cols) < c < max(ortho_cols)) and (c not in ortho_cols):
-        return True
-    if ortho_rows and (min(ortho_rows) < r < max(ortho_rows)) and (r not in ortho_rows):
-        return True
-    return False
-
-
-def _pick_secondary_slot(
-    pref_order: List[Tuple[int, int]],
-    used_slots: set,
-    ortho_cols: List[int],
-    ortho_rows: List[int],
-    cur_cols: set,
-    cur_rows: set,
-    fallback: Tuple[int, int],
-) -> Tuple[int, int]:
-    """Choose best free quadrant without ever inserting gaps between orthographic views."""
-    valid = [
-        cand for cand in pref_order
-        if cand not in used_slots and not _slot_creates_ortho_gap(cand, ortho_cols, ortho_rows)
-    ]
-    # Tier 1: fits strictly inside already-active columns AND rows (zero new tracks!)
-    for cand in valid:
-        if cand[0] in cur_cols and cand[1] in cur_rows:
-            return cand
-    # Tier 2: any valid slot outside the ortho span
-    if valid:
-        return valid[0]
-    return fallback
+    """Return True iff [ax, ay, ax+aw, ay+ah] maintains >= gap clearance from all views in others."""
+    eps = 1e-4
+    ax1 = ax + aw
+    ay1 = ay + ah
+    for opv in others:
+        ox0, oy0 = opv.x, opv.y
+        ox1, oy1 = opv.x + opv.w, opv.y + opv.h
+        ov_x = min(ax1, ox1) - max(ax, ox0)
+        ov_y = min(ay1, oy1) - max(ay, oy0)
+        if ov_x > -gap + eps and ov_y > -gap + eps:
+            return False
+    return True
 
 
 def _candidate_iso_slots(views: Dict[str, ProjectedView], standard: str) -> List[object]:
-    base = _base_grid_slots(standard)
-    ortho_items = [base[k] for k in ORTHO_VIEWS if k in views and k in base]
-    used = set(ortho_items)
-    ortho_cols = sorted({c for c, _ in ortho_items})
-    ortho_rows = sorted({r for _, r in ortho_items})
-    if standard.upper() == "ANSI":
-        grid_cands: List[Tuple[int, int]] = [(2, 0), (2, 2), (0, 2), (0, 0), (3, 2), (3, 0)]
-    else:
-        grid_cands = [(0, 2), (2, 2), (3, 2), (0, 0), (2, 0), (3, 0)]
-
-    in_track = [
-        c for c in grid_cands
-        if c not in used
-        and not _slot_creates_ortho_gap(c, ortho_cols, ortho_rows)
-        and (not ortho_cols or (c[0] in ortho_cols and c[1] in ortho_rows))
-    ]
-    out_track = [
-        c for c in grid_cands
-        if c not in used
-        and c not in in_track
-        and not _slot_creates_ortho_gap(c, ortho_cols, ortho_rows)
-    ]
-    ordered: List[object] = list(in_track) + ["side_right"] + list(out_track)
-    return ordered or ["side_right"]
+    if not _has_secondary(views):
+        return [None]
+    return ["pocket_strict", "pocket_expand", "bottom_row", "side_right", "side_right_row"]
 
 
 def _place_views_at_scale(
@@ -274,106 +233,209 @@ def _place_views_at_scale(
     if not views:
         return [], 0.0, 0.0
 
-    # --- Phase 1: Strictly pack aligned Orthographic views (ISO 1st-angle / ANSI 3rd-angle) ---
+    # --- Phase 1: Immutable Orthographic Grid (ONLY ORTHO_VIEWS ever affect col_w / row_h) ---
     base = _base_grid_slots(standard)
-    slots: Dict[str, Tuple[int, int]] = {k: base[k] for k in ORTHO_VIEWS if k in views and k in base}
-    ortho_coords = list(slots.values())
-    ortho_cols = sorted({c for c, _ in ortho_coords})
-    ortho_rows = sorted({r for _, r in ortho_coords})
-
-    cur_cols = set(ortho_cols)
-    cur_rows = set(ortho_rows)
-    used_slots = set(ortho_coords)
-
-    # --- Phase 2: Place independent Secondary views (iso, cavalier, section) in free quadrants ---
-    prim_key = _primary_aux_key(views)
-    prim_side_right = (iso_slot == "side_right" and prim_key is not None)
-    if prim_key is not None and not prim_side_right:
-        prim_slot = iso_slot if isinstance(iso_slot, tuple) else (
-            (2, 0) if standard.upper() == "ANSI" else (0, 2)
-        )
-        if _slot_creates_ortho_gap(prim_slot, ortho_cols, ortho_rows) or prim_slot in used_slots:
-            prim_order = [(2, 0), (0, 2), (2, 2), (0, 0), (3, 2), (3, 0)] if standard.upper() == "ANSI" else [(0, 2), (2, 2), (3, 2), (0, 0), (2, 0), (3, 0)]
-            prim_slot = _pick_secondary_slot(prim_order, used_slots, ortho_cols, ortho_rows, cur_cols, cur_rows, (4, 0))
-        slots[prim_key] = prim_slot
-        used_slots.add(prim_slot)
-        cur_cols.add(prim_slot[0])
-        cur_rows.add(prim_slot[1])
-
-    # Place remaining secondary views (e.g. cavalier alongside iso, and section)
-    sec_prefs = (
-        [(2, 2), (0, 2), (2, 0), (0, 0), (3, 2), (3, 0), (3, 1)]
-        if standard.upper() == "ANSI"
-        else [(0, 2), (2, 2), (3, 2), (2, 0), (0, 0), (3, 0), (3, 1)]
-    )
-    for idx_sec, skey in enumerate(("iso", "cavalier", "section")):
-        if skey not in views or skey == prim_key:
-            continue
-        if skey == "cavalier" and standard.upper() == "ISO" and (0, 2) in used_slots and (2, 2) not in used_slots and not _slot_creates_ortho_gap((2, 2), ortho_cols, ortho_rows):
-            # Symmetrical framing below Frontal when both Iso & Cavalier are active
-            chosen_slot = (2, 2)
-        else:
-            chosen_slot = _pick_secondary_slot(
-                sec_prefs, used_slots, ortho_cols, ortho_rows, cur_cols, cur_rows, (4, min(2, idx_sec))
-            )
-        slots[skey] = chosen_slot
-        used_slots.add(chosen_slot)
-        cur_cols.add(chosen_slot[0])
-        cur_rows.add(chosen_slot[1])
-
-    active_items = [(k, v, slots[k]) for k, v in views.items() if k in slots]
-    if not active_items and not prim_side_right:
-        return [], 0.0, 0.0
-
-    cols = sorted({c for _, _, (c, r) in active_items})
-    rows = sorted({r for _, _, (c, r) in active_items})
-
-    col_w: Dict[int, float] = {c: 0.0 for c in cols}
-    row_h: Dict[int, float] = {r: 0.0 for r in rows}
-
-    for _, v, (c, r) in active_items:
-        col_w[c] = max(col_w[c], v.width * scale)
-        row_h[r] = max(row_h[r], v.height * scale)
-
-    col_x: Dict[int, float] = {}
-    cur_x = pad_left
-    for c in cols:
-        col_x[c] = cur_x
-        cur_x += col_w[c] + gap_mm
-    ortho_right = cur_x - gap_mm if cols else pad_left
-    total_w = ortho_right + pad_right
-
-    row_y: Dict[int, float] = {}
-    cur_y = pad_top
-    for r in rows:
-        row_y[r] = cur_y
-        cur_y += row_h[r] + gap_mm
-    ortho_bottom = cur_y - gap_mm if rows else pad_top
-    total_h = ortho_bottom + pad_bottom
+    ortho_items = [(k, views[k], base[k]) for k in ORTHO_VIEWS if k in views and k in base]
 
     placed: List[PlacedView] = []
-    for k, v, (c, r) in active_items:
-        vw = v.width * scale
-        vh = v.height * scale
-        if k in SECONDARY_VIEWS:
+    col_w: Dict[int, float] = {}
+    row_h: Dict[int, float] = {}
+    col_x: Dict[int, float] = {}
+    row_y: Dict[int, float] = {}
+
+    if ortho_items:
+        ortho_cols = sorted({c for _, _, (c, _) in ortho_items})
+        ortho_rows = sorted({r for _, _, (_, r) in ortho_items})
+        col_w = {c: 0.0 for c in ortho_cols}
+        row_h = {r: 0.0 for r in ortho_rows}
+        for _, v, (c, r) in ortho_items:
+            col_w[c] = max(col_w[c], v.width * scale)
+            row_h[r] = max(row_h[r], v.height * scale)
+
+        cur_x = 0.0
+        for c in ortho_cols:
+            col_x[c] = cur_x
+            cur_x += col_w[c] + gap_mm
+
+        cur_y = 0.0
+        for r in ortho_rows:
+            row_y[r] = cur_y
+            cur_y += row_h[r] + gap_mm
+
+        for _, v, (c, r) in ortho_items:
+            vw = v.width * scale
+            vh = v.height * scale
             px = col_x[c] + (col_w[c] - vw) * 0.5
-            py = row_y[r] + (row_h[r] - vh) * 0.5
-        else:
-            px = col_x[c]
             py = row_y[r] + (row_h[r] - vh)
-        placed.append(PlacedView(view=v, x=px, y=py, w=vw, h=vh, scale=scale))
+            placed.append(PlacedView(view=v, x=px, y=py, w=vw, h=vh, scale=scale))
 
-    if prim_side_right and prim_key is not None:
-        v_aux = views[prim_key]
-        vw = v_aux.width * scale
-        vh = v_aux.height * scale
-        px = (ortho_right + gap_mm) if cols else pad_left
-        ortho_h = max(0.0, ortho_bottom - pad_top)
-        py = pad_top + max(0.0, (ortho_h - vh) * 0.5)
-        placed.append(PlacedView(view=v_aux, x=px, y=py, w=vw, h=vh, scale=scale))
-        total_w = px + vw + pad_right
-        total_h = max(total_h, py + vh + pad_bottom)
+        ortho_min_x = min(pv.x for pv in placed)
+        ortho_min_y = min(pv.y for pv in placed)
+        ortho_max_x = max(pv.x + pv.w for pv in placed)
+        ortho_max_y = max(pv.y + pv.h for pv in placed)
+    else:
+        ortho_min_x = ortho_min_y = ortho_max_x = ortho_max_y = 0.0
 
+    # --- Phase 2: True 2D Non-Overlapping Placement for Secondary Views (ISO / Cavalier / Section) ---
+    sec_keys = [k for k in SECONDARY_VIEWS if k in views]
+    if sec_keys:
+        if not ortho_items:
+            max_h = max(views[k].height * scale for k in sec_keys)
+            cur_x = 0.0
+            for skey in sec_keys:
+                v = views[skey]
+                vw, vh = v.width * scale, v.height * scale
+                py = (max_h - vh) * 0.5
+                placed.append(PlacedView(view=v, x=cur_x, y=py, w=vw, h=vh, scale=scale))
+                cur_x += vw + gap_mm
+        else:
+            mode = iso_slot if isinstance(iso_slot, str) else "pocket_strict"
+            if mode == "bottom_row":
+                row_w = sum(views[k].width * scale for k in sec_keys) + gap_mm * max(0, len(sec_keys) - 1)
+                max_h = max(views[k].height * scale for k in sec_keys)
+                cur_x = 0.5 * (ortho_min_x + ortho_max_x - row_w)
+                y0 = ortho_max_y + gap_mm
+                for skey in sec_keys:
+                    v = views[skey]
+                    vw, vh = v.width * scale, v.height * scale
+                    placed.append(PlacedView(view=v, x=cur_x, y=y0 + (max_h - vh) * 0.5, w=vw, h=vh, scale=scale))
+                    cur_x += vw + gap_mm
+            elif mode == "side_right":
+                col_tot_h = sum(views[k].height * scale for k in sec_keys) + gap_mm * max(0, len(sec_keys) - 1)
+                max_w = max(views[k].width * scale for k in sec_keys)
+                x0 = ortho_max_x + gap_mm
+                cur_y = 0.5 * (ortho_min_y + ortho_max_y - col_tot_h)
+                for skey in sec_keys:
+                    v = views[skey]
+                    vw, vh = v.width * scale, v.height * scale
+                    placed.append(PlacedView(view=v, x=x0 + (max_w - vw) * 0.5, y=cur_y, w=vw, h=vh, scale=scale))
+                    cur_y += vh + gap_mm
+            elif mode == "side_right_row":
+                max_h = max(views[k].height * scale for k in sec_keys)
+                cur_x = ortho_max_x + gap_mm
+                y0 = 0.5 * (ortho_min_y + ortho_max_y - max_h)
+                for skey in sec_keys:
+                    v = views[skey]
+                    vw, vh = v.width * scale, v.height * scale
+                    placed.append(PlacedView(view=v, x=cur_x, y=y0 + (max_h - vh) * 0.5, w=vw, h=vh, scale=scale))
+                    cur_x += vw + gap_mm
+            else:
+                allow_expand = (mode == "pocket_expand")
+                pocket_order = ("TR", "TL", "BR", "BL") if standard.upper() == "ANSI" else ("BL", "BR", "TL", "TR")
+                sec_placed: List[PlacedView] = []
+                deferred: List[str] = []
+
+                for skey in sec_keys:
+                    v = views[skey]
+                    vw, vh = v.width * scale, v.height * scale
+                    chosen_xy: Optional[Tuple[float, float]] = None
+
+                    # 1) Try open L-quadrant pockets around center column 1 / row 1 without ever shifting ortho
+                    if 1 in col_x and 1 in row_y:
+                        for qname in pocket_order:
+                            px: Optional[float] = None
+                            py: Optional[float] = None
+                            if qname == "BL" and 2 in row_y:
+                                y_min = row_y[1] + row_h[1] + gap_mm
+                                x_max = col_x[1] - gap_mm
+                                avail_w = max(0.0, x_max - ortho_min_x)
+                                avail_h = max(0.0, ortho_max_y - y_min)
+                                if vw <= avail_w + 1e-4:
+                                    px = ortho_min_x + (avail_w - vw) * 0.5
+                                elif allow_expand:
+                                    px = x_max - vw
+                                py = y_min + (avail_h - vh) * 0.5 if vh <= avail_h + 1e-4 else y_min
+                            elif qname == "BR" and 2 in row_y:
+                                y_min = row_y[1] + row_h[1] + gap_mm
+                                x_min = col_x[1] + col_w[1] + gap_mm
+                                avail_w = max(0.0, ortho_max_x - x_min)
+                                avail_h = max(0.0, ortho_max_y - y_min)
+                                if vw <= avail_w + 1e-4:
+                                    px = x_min + (avail_w - vw) * 0.5
+                                elif allow_expand:
+                                    px = x_min
+                                py = y_min + (avail_h - vh) * 0.5 if vh <= avail_h + 1e-4 else y_min
+                            elif qname == "TR" and 0 in row_y:
+                                y_max = row_y[1] - gap_mm
+                                x_min = col_x[1] + col_w[1] + gap_mm
+                                avail_w = max(0.0, ortho_max_x - x_min)
+                                avail_h = max(0.0, y_max - ortho_min_y)
+                                if vw <= avail_w + 1e-4:
+                                    px = x_min + (avail_w - vw) * 0.5
+                                elif allow_expand:
+                                    px = x_min
+                                py = ortho_min_y + (avail_h - vh) * 0.5 if vh <= avail_h + 1e-4 else (y_max - vh)
+                            elif qname == "TL" and 0 in row_y:
+                                y_max = row_y[1] - gap_mm
+                                x_max = col_x[1] - gap_mm
+                                avail_w = max(0.0, x_max - ortho_min_x)
+                                avail_h = max(0.0, y_max - ortho_min_y)
+                                if vw <= avail_w + 1e-4:
+                                    px = ortho_min_x + (avail_w - vw) * 0.5
+                                elif allow_expand:
+                                    px = x_max - vw
+                                py = ortho_min_y + (avail_h - vh) * 0.5 if vh <= avail_h + 1e-4 else (y_max - vh)
+
+                            if px is not None and py is not None and _rects_clear(px, py, vw, vh, placed, gap_mm):
+                                chosen_xy = (px, py)
+                                break
+
+                    # 2) If a secondary view already took a lower pocket, try pairing cleanly below ortho beside it
+                    if chosen_xy is None and sec_placed:
+                        y_base = ortho_max_y + gap_mm
+                        left_sec = min(sec_placed, key=lambda sp: sp.x)
+                        right_sec = max(sec_placed, key=lambda sp: sp.x + sp.w)
+                        cand_spans = [
+                            (ortho_min_x, left_sec.x - gap_mm, left_sec),
+                            (right_sec.x + right_sec.w + gap_mm, ortho_max_x, right_sec),
+                        ]
+                        for sx0, sx1, ref_pv in cand_spans:
+                            span_w = sx1 - sx0
+                            if vw <= span_w + 1e-4:
+                                px = sx0 + (span_w - vw) * 0.5
+                                py = max(y_base, ref_pv.y + (ref_pv.h - vh) * 0.5)
+                                if _rects_clear(px, py, vw, vh, placed, gap_mm):
+                                    chosen_xy = (px, py)
+                                    break
+
+                    if chosen_xy is not None:
+                        pv_sec = PlacedView(view=v, x=chosen_xy[0], y=chosen_xy[1], w=vw, h=vh, scale=scale)
+                        placed.append(pv_sec)
+                        sec_placed.append(pv_sec)
+                    else:
+                        deferred.append(skey)
+
+                # 3) Any remaining secondary views share one centered horizontal band beneath everything
+                if deferred:
+                    cur_min_x = min(pv.x for pv in placed)
+                    cur_max_x = max(pv.x + pv.w for pv in placed)
+                    cur_max_y = max(pv.y + pv.h for pv in placed)
+                    row_w = sum(views[k].width * scale for k in deferred) + gap_mm * max(0, len(deferred) - 1)
+                    max_h = max(views[k].height * scale for k in deferred)
+                    cur_x = 0.5 * (cur_min_x + cur_max_x - row_w)
+                    y0 = cur_max_y + gap_mm
+                    for skey in deferred:
+                        v = views[skey]
+                        vw, vh = v.width * scale, v.height * scale
+                        placed.append(PlacedView(view=v, x=cur_x, y=y0 + (max_h - vh) * 0.5, w=vw, h=vh, scale=scale))
+                        cur_x += vw + gap_mm
+
+    if not placed:
+        return [], 0.0, 0.0
+
+    # --- Final Normalization to (pad_left, pad_top) ---
+    min_x = min(pv.x for pv in placed)
+    min_y = min(pv.y for pv in placed)
+    max_x = max(pv.x + pv.w for pv in placed)
+    max_y = max(pv.y + pv.h for pv in placed)
+    shift_x = pad_left - min_x
+    shift_y = pad_top - min_y
+    for pv in placed:
+        pv.x += shift_x
+        pv.y += shift_y
+
+    total_w = (max_x - min_x) + pad_left + pad_right
+    total_h = (max_y - min_y) + pad_top + pad_bottom
     return placed, total_w, total_h
 
 
@@ -424,8 +486,8 @@ def _pick_best_placement(
     Evaluate orientation(s) and candidate Isometric slot positions to minimize sheet count
     and maximize fit (e.g., placing Iso on the right side in Landscape so 4 views fit on 1 A4!).
     """
-    iso_cands: List[Tuple[int, int] | None] = (
-        _candidate_iso_slots(views, config.standard) if _primary_aux_key(views) is not None else [None]
+    iso_cands: List[object] = (
+        _candidate_iso_slots(views, config.standard) if _has_secondary(views) else [None]
     )
 
     best_choice = (orientations[0], iso_cands[0], 1, 1)
@@ -464,11 +526,12 @@ def compute_layout(
     if config.scale <= 0.0 and views:
         # Exact binary-search Auto-Fit to 1 sheet (accounts for non-scaling gaps & pads!)
         iso_cands: List[object] = (
-            _candidate_iso_slots(views, config.standard) if _primary_aux_key(views) is not None else [None]
+            _candidate_iso_slots(views, config.standard) if _has_secondary(views) else [None]
         )
         best_ori = orientations[0]
         best_iso = iso_cands[0]
         best_scale = 0.001
+        best_area = 1e18
         for ori in orientations:
             _, _, dw, dh = _sheet_metrics(config.paper_size, ori, margin, title_h)
             for iso_slot in iso_cands:
@@ -483,15 +546,26 @@ def compute_layout(
                         lo = mid
                     else:
                         hi = mid
-                if lo > best_scale:
+                _, fit_w, fit_h = _place_views_at_scale(
+                    views, lo, config.standard, config.view_gap_mm, iso_slot=iso_slot
+                )
+                area = fit_w * fit_h
+                if lo > best_scale + 1e-4 or (abs(lo - best_scale) <= 1e-4 and area < best_area):
                     best_scale = lo
+                    best_area = area
                     best_ori = ori
                     best_iso = iso_slot
-        # Round slightly down to 3 decimals (or 2 if >= 0.2) so it NEVER overflows
-        if best_scale >= 0.2:
-            eff_scale = max(0.01, math.floor(best_scale * 100.0) / 100.0)
-        else:
-            eff_scale = max(0.001, math.floor(best_scale * 1000.0) / 1000.0)
+        # Round slightly down to 2 decimals (or 3 if < 0.2) and verify non-overflow
+        step_round = 0.01 if best_scale >= 0.2 else 0.001
+        eff_scale = max(0.001, math.floor(best_scale / step_round) * step_round)
+        _, _, best_dw, best_dh = _sheet_metrics(config.paper_size, best_ori, margin, title_h)
+        for _ in range(5):
+            _, tw_chk, th_chk = _place_views_at_scale(
+                views, eff_scale, config.standard, config.view_gap_mm, iso_slot=best_iso
+            )
+            if tw_chk <= best_dw and th_chk <= best_dh:
+                break
+            eff_scale = max(0.001, round(eff_scale - step_round, 3))
         orient_used = best_ori
         chosen_iso = best_iso
         cols, rows = 1, 1
