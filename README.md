@@ -64,10 +64,9 @@ Ideal para:
   - **Rótulo técnico editable** (Compacto `14 mm` o IRAM 4508 `22 mm`) con memoria automática entre sesiones, grosores IRAM 4502 configurables y calibración fina de impresora (`X%` / `Y%`).
   - **Exportación e Impresión directa (`Ctrl+P`):** **PDF Vectorial 1:1** (600 DPI), **PNG 300 / 150 DPI** y **SVG Vectorial**.
   - Interfaz moderna con **Modo Oscuro / Modo Claro**, panel lateral colapsable (`Ctrl+B`), HUD flotante (`Info / Coords`), recuadro inicial clickeable y guía rápida integrada (`?`).
-- **Perfiles de configuración e indicadores (estilo Orca Slicer):**
-  - Barra de **Perfiles guardables** en el panel lateral (`Guardar`, `+ Nuevo`, `↺ Perfil`, `🗑`).
-  - Indicador visual automático en cada parámetro: **naranja + botón `↺` clickeable** al modificarse respecto al perfil activo, y **negrita** al quedar guardado en un perfil personalizado distinto de fábrica.
-  - Protección de rueda del mouse en el panel lateral y **clic medio** para restaurar un control puntual a fábrica.
+- **Indicadores de parámetros modificados y protección UX:**
+  - Cada parámetro cambiado respecto al valor de fábrica se marca en **naranja** junto a un botón **`↺` clickeable** para restaurarlo (y botón **`↺`** arriba de *Propiedades* para restaurar todo a fábrica de una vez).
+  - Protección de rueda del mouse en el panel lateral y **clic medio** sobre cualquier control para restaurarlo a fábrica.
 - **Espacio de trabajo Multitab y Modo Comparar:**
   - Múltiples pestañas dentro del mismo proyecto (`+` `Ctrl+T`, `⧉ Duplicar` compartiendo el modelo 3D sin duplicar RAM, doble clic para renombrar).
   - **Comparar lado a lado** entre cualquier par de pestañas con **zoom y paneo sincronizados** más tabla en vivo con diferencias (`Δ mm` y `%`) de dimensiones y cotas manuales.

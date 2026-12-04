@@ -7,12 +7,9 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 ## [v1.0.1] — 2026-12-04
 
 ### Novedades principales
-- **Indicadores de parámetros y Perfiles guardables (estilo Orca Slicer):**
-  - Barra de **Perfiles** en el panel lateral izquierdo (`Guardar`, `+ Nuevo`, `↺ Perfil`, `🗑`) persistida en `config.json`.
-  - Resaltado automático en cada parámetro del panel lateral:
-    - **Naranja (`modified`)** + botón **`↺` clickeable** al modificarse respecto al perfil activo.
-    - **Negrita (`saved`)** + botón **`↺` discreto** cuando el valor distinto de fábrica ya quedó guardado en el perfil activo (volver a fábrica con otro clic en `↺` o clic medio en el control).
-  - Indicadores por sección colapsable (`●` con cambios pendientes / `•` con overrides guardados).
+- **Indicadores de parámetros modificados (referencia visual a fábrica):**
+  - Cada parámetro cambiado respecto del valor de fábrica en el panel lateral izquierdo se marca en **naranja** junto con un botón **`↺` clickeable** para restaurarlo individualmente (además de botón **`↺`** superior en *PROPIEDADES* para restaurar todo a fábrica al instante).
+  - Indicador **`●`** en el título de secciones colapsables con parámetros modificados.
 - **Espacio de trabajo Multitab y Modo Comparar:**
   - Barra de pestañas arriba del lienzo (`+` / `Ctrl+T` nueva pestaña, `⧉ Duplicar` compartiendo el mismo `LoadedModel` en memoria sin consumir RAM extra, doble clic para renombrar, reordenamiento y cierre).
   - Botón **Comparar** para abrir vista dividida lado a lado entre la pestaña activa (**A**) y otra pestaña (**B**), con **zoom y paneo sincronizados** más tabla comparativa en vivo con dimensiones globales (`X`, `Y`, `Z`), escala/papel y cotas manuales con diferencia exacta (**`Δ`** y **`%`**).

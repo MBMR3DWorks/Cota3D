@@ -131,7 +131,6 @@ else:
     ASSETS_DIR = os.path.join(APP_DIR, "assets")
     LOGO_PNG_PATH = os.path.join(ASSETS_DIR, "logo_256.png")
 APP_VERSION = "1.0.1"
-DEFAULT_PROFILE_NAME = "Por defecto (Fábrica)"
 FACTORY_PREFS: Dict[str, Any] = {
     "views": {"top": True, "front": True, "right": True, "left": False, "bottom": False, "back": False, "iso": True},
     "standard": 0,
@@ -650,12 +649,13 @@ QSplitter::handle {
 QScrollArea {
     border: none;
 }
+QLabel[paramState="default"], QCheckBox[paramState="default"] {
+    color: #dcdfe4;
+    font-weight: 400;
+}
 QLabel[paramState="modified"], QCheckBox[paramState="modified"] {
     color: #f97316;
     font-weight: 600;
-}
-QLabel[paramState="saved"], QCheckBox[paramState="saved"] {
-    font-weight: 700;
 }
 QPushButton#paramResetBtn {
     background-color: transparent;
@@ -664,33 +664,24 @@ QPushButton#paramResetBtn {
     padding: 0px;
     font-size: 13px;
     font-weight: 700;
-    color: #8b949e;
-}
-QPushButton#paramResetBtn[paramState="modified"] {
     color: #f97316;
-}
-QPushButton#paramResetBtn[paramState="saved"] {
-    color: #9ca3af;
 }
 QPushButton#paramResetBtn:hover {
     background-color: #2f333a;
     color: #ffffff;
 }
-QPushButton#sectionHeader[paramState="modified"] {
-    color: #f97316;
+QPushButton#sectionHeader[paramState="default"] {
+    color: #9ca3af;
+    font-weight: 600;
 }
-QPushButton#sectionHeader[paramState="saved"] {
+QPushButton#sectionHeader[paramState="default"]:checked {
+    color: #f8fafc;
     font-weight: 700;
 }
-QFrame#profileBar {
-    background-color: #1c1e22;
-    border: none;
-    border-bottom: 1px solid #2b2e33;
-}
-QPushButton#profileSaveBtn[hasChanges="true"] {
-    border-color: #f97316;
-    color: #fb923c;
-    font-weight: 600;
+QPushButton#sectionHeader[paramState="modified"],
+QPushButton#sectionHeader[paramState="modified"]:checked {
+    color: #f97316;
+    font-weight: 700;
 }
 QFrame#tabStripBar {
     background-color: #181a1d;
@@ -1045,12 +1036,13 @@ QSplitter::handle {
 QScrollArea {
     border: none;
 }
+QLabel[paramState="default"], QCheckBox[paramState="default"] {
+    color: #1f2328;
+    font-weight: 400;
+}
 QLabel[paramState="modified"], QCheckBox[paramState="modified"] {
     color: #ea580c;
     font-weight: 600;
-}
-QLabel[paramState="saved"], QCheckBox[paramState="saved"] {
-    font-weight: 700;
 }
 QPushButton#paramResetBtn {
     background-color: transparent;
@@ -1059,33 +1051,24 @@ QPushButton#paramResetBtn {
     padding: 0px;
     font-size: 13px;
     font-weight: 700;
-    color: #64748b;
-}
-QPushButton#paramResetBtn[paramState="modified"] {
     color: #ea580c;
-}
-QPushButton#paramResetBtn[paramState="saved"] {
-    color: #64748b;
 }
 QPushButton#paramResetBtn:hover {
     background-color: #e2e8f0;
     color: #0f172a;
 }
-QPushButton#sectionHeader[paramState="modified"] {
-    color: #ea580c;
+QPushButton#sectionHeader[paramState="default"] {
+    color: #57606a;
+    font-weight: 600;
 }
-QPushButton#sectionHeader[paramState="saved"] {
+QPushButton#sectionHeader[paramState="default"]:checked {
+    color: #1e3a8a;
     font-weight: 700;
 }
-QFrame#profileBar {
-    background-color: #f1f3f6;
-    border: none;
-    border-bottom: 1px solid #dfe3e8;
-}
-QPushButton#profileSaveBtn[hasChanges="true"] {
-    border-color: #ea580c;
-    color: #c2410c;
-    font-weight: 600;
+QPushButton#sectionHeader[paramState="modified"],
+QPushButton#sectionHeader[paramState="modified"]:checked {
+    color: #ea580c;
+    font-weight: 700;
 }
 QFrame#tabStripBar {
     background-color: #eef1f5;
@@ -1285,11 +1268,12 @@ class CollapsibleSection(QFrame):
         self.btn_header.setProperty("paramState", state)
         self.btn_header.style().unpolish(self.btn_header)
         self.btn_header.style().polish(self.btn_header)
+        self.btn_header.update()
         self._apply_state(self.btn_header.isChecked())
 
     def _apply_state(self, expanded: bool):
         bullet = "▾" if expanded else "▸"
-        suffix = "  ●" if self._mod_state == "modified" else ("  •" if self._mod_state == "saved" else "")
+        suffix = "  ●" if self._mod_state == "modified" else ""
         self.btn_header.setText(f"{bullet}   {self._title}{suffix}")
         self.content.setVisible(expanded)
 
@@ -1610,7 +1594,7 @@ class AboutDialog(QDialog):
         _add_section_header("2. Panel Izquierdo de Propiedades (en orden de aparición)")
         _add_body(
             "Podés ocultar o mostrar este panel en cualquier momento con <b>Ctrl+B</b> o la flecha superior:<br>"
-            "• <b>Panel Izquierdo de Propiedades y Perfiles (estilo Orca Slicer):</b> Cada parámetro cambiado respecto del perfil se marca en <b>naranja</b> con un botón <b>↺</b> clickeable para restaurarlo. Al guardar un perfil, los valores propios del perfil quedan en <b>negrita</b>.<br>"
+            "• <b>Panel Izquierdo de Propiedades (indicadores de fábrica):</b> Cada parámetro cambiado respecto del valor de fábrica se marca en <b>naranja</b> con un botón <b>↺</b> clickeable para restaurarlo (o <b>↺</b> arriba en PROPIEDADES para restaurar todos a la vez).<br>"
             "• <b>Piezas / Cuerpos del Modelo:</b> Muestra las dimensiones totales del modelo (<code>X × Y × Z mm</code>) y te deja tildar o destildar sólidos o sub-mallas individuales (<code>Todas</code> / <code>Ninguna</code>).<br>"
             "• <b>Vistas Ortográficas:</b> Elegí la norma de proyección — <b>ISO (IRAM 4501 — 1er Diedro)</b> o <b>ANSI (3er Diedro)</b> — y activá/desactivá las vistas <i>Frente</i>, <i>Planta</i>, <i>Perfil Der.</i>, <i>Perfil Izq.</i>, <i>Inferior</i>, <i>Posterior</i> e <i>Isométrica</i>.<br>"
             "• <b>Rotación del Modelo (±90°):</b> Girá la orientación inicial en pasos exactos de -90° / +90° sobre los ejes <b>X</b>, <b>Y</b> o <b>Z</b>, o volvé a <b>Reset 0°</b>.<br>"
@@ -3280,14 +3264,6 @@ class MainWindow(QMainWindow):
         self.last_dir: str = str(self.app_cfg.get("last_dir", ""))
         self.sections: Dict[str, CollapsibleSection] = {}
 
-        raw_profiles = self.app_cfg.get("profiles", {})
-        self.profiles: Dict[str, Dict[str, Any]] = (
-            {str(k): copy.deepcopy(v) for k, v in raw_profiles.items() if isinstance(v, dict) and str(k) != DEFAULT_PROFILE_NAME}
-            if isinstance(raw_profiles, dict) else {}
-        )
-        saved_prof = str(self.app_cfg.get("active_profile", DEFAULT_PROFILE_NAME))
-        self.active_profile: str = saved_prof if (saved_prof == DEFAULT_PROFILE_NAME or saved_prof in self.profiles) else DEFAULT_PROFILE_NAME
-
         self._param_bindings: List[_ParamBinding] = []
         self._param_map: Dict[str, _ParamBinding] = {}
         self._rot_reset_btns: List[QPushButton] = []
@@ -3452,18 +3428,6 @@ class MainWindow(QMainWindow):
             "dim_txt": float(self.spn_dim_txt.value()),
         }
 
-    def _profile_base_prefs(self, profile_name: Optional[str] = None) -> Dict[str, Any]:
-        name = self.active_profile if profile_name is None else profile_name
-        base = copy.deepcopy(FACTORY_PREFS)
-        if name != DEFAULT_PROFILE_NAME and name in self.profiles:
-            custom = self.profiles[name]
-            for k, v in custom.items():
-                if k == "views" and isinstance(v, dict):
-                    base["views"].update({vk: bool(vv) for vk, vv in v.items()})
-                elif k in base:
-                    base[k] = copy.deepcopy(v)
-        return base
-
     def _apply_prefs_dict(self, prefs: Dict[str, Any], include_ui_flags: bool = False):
         if not prefs:
             prefs = copy.deepcopy(FACTORY_PREFS)
@@ -3543,8 +3507,8 @@ class MainWindow(QMainWindow):
         self.app_cfg["ui_light_mode"] = self.ui_light_mode
         self.app_cfg["sidebar_visible"] = self.sidebar_visible
         self.app_cfg["last_dir"] = self.last_dir
-        self.app_cfg["profiles"] = self.profiles
-        self.app_cfg["active_profile"] = self.active_profile
+        self.app_cfg.pop("profiles", None)
+        self.app_cfg.pop("active_profile", None)
         self.app_cfg["window_maximized"] = self.isMaximized()
         if not self.isMaximized():
             self.app_cfg["window_size"] = [self.width(), self.height()]
@@ -3563,9 +3527,8 @@ class MainWindow(QMainWindow):
         if self.app_cfg.get("window_maximized", False):
             self.showMaximized()
 
-        # Sidebar visibility & profile selector
+        # Sidebar visibility
         self._apply_sidebar_visibility()
-        self._rebuild_profile_combo()
 
         prefs = self.app_cfg.get("prefs", {})
         if not prefs:
@@ -3731,6 +3694,15 @@ class MainWindow(QMainWindow):
         lbl_sb.setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.8px; color: #7c8594;")
         sb_hdr_lay.addWidget(lbl_sb, 1)
 
+        self.btn_reset_all_params = QPushButton("↺")
+        self.btn_reset_all_params.setObjectName("flatBtn")
+        self.btn_reset_all_params.setFixedSize(24, 24)
+        self.btn_reset_all_params.setToolTip("Restaurar todos los parámetros a valores de fábrica")
+        self.btn_reset_all_params.setCursor(Qt.PointingHandCursor)
+        self.btn_reset_all_params.setEnabled(False)
+        self.btn_reset_all_params.clicked.connect(self._on_reset_all_to_factory)
+        sb_hdr_lay.addWidget(self.btn_reset_all_params)
+
         self.btn_collapse_sb = QPushButton("‹")
         self.btn_collapse_sb.setObjectName("flatBtn")
         self.btn_collapse_sb.setFixedSize(26, 24)
@@ -3740,53 +3712,6 @@ class MainWindow(QMainWindow):
         self.btn_collapse_sb.clicked.connect(self._toggle_sidebar)
         sb_hdr_lay.addWidget(self.btn_collapse_sb)
         sb_outer.addWidget(sb_hdr)
-
-        # Compact Orca-style Profiles bar
-        prof_frame = QFrame()
-        prof_frame.setObjectName("profileBar")
-        prof_lay = QVBoxLayout(prof_frame)
-        prof_lay.setContentsMargins(10, 6, 10, 6)
-        prof_lay.setSpacing(5)
-
-        prof_row1 = QHBoxLayout()
-        prof_row1.setSpacing(6)
-        lbl_prof = QLabel("Perfil:")
-        lbl_prof.setStyleSheet("font-weight: 600; font-size: 11px;")
-        prof_row1.addWidget(lbl_prof)
-        self.cmb_profile = QComboBox()
-        self.cmb_profile.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.cmb_profile.setMinimumContentsLength(10)
-        self.cmb_profile.setToolTip("Perfil de configuración guardado (estilo Orca Slicer)")
-        self.cmb_profile.currentIndexChanged.connect(self._on_profile_selected)
-        prof_row1.addWidget(self.cmb_profile, 1)
-        prof_lay.addLayout(prof_row1)
-
-        prof_row2 = QHBoxLayout()
-        prof_row2.setSpacing(4)
-        self.btn_prof_save = QPushButton("Guardar")
-        self.btn_prof_save.setObjectName("profileSaveBtn")
-        self.btn_prof_save.setProperty("hasChanges", "false")
-        self.btn_prof_save.setToolTip("Guardar cambios en el perfil actual (los parámetros distintos de fábrica quedan en negrita)")
-        self.btn_prof_save.clicked.connect(self._on_save_profile)
-        prof_row2.addWidget(self.btn_prof_save, 1)
-
-        self.btn_prof_new = QPushButton("+ Nuevo")
-        self.btn_prof_new.setToolTip("Guardar configuración actual como un nuevo perfil")
-        self.btn_prof_new.clicked.connect(self._on_new_profile)
-        prof_row2.addWidget(self.btn_prof_new, 1)
-
-        self.btn_prof_reset = QPushButton("↺ Perfil")
-        self.btn_prof_reset.setToolTip("Restaurar todos los parámetros al valor guardado en el perfil activo")
-        self.btn_prof_reset.clicked.connect(self._on_reset_to_profile)
-        prof_row2.addWidget(self.btn_prof_reset, 1)
-
-        self.btn_prof_del = QPushButton("🗑")
-        self.btn_prof_del.setFixedWidth(28)
-        self.btn_prof_del.setToolTip("Eliminar el perfil personalizado activo")
-        self.btn_prof_del.clicked.connect(self._on_delete_profile)
-        prof_row2.addWidget(self.btn_prof_del)
-        prof_lay.addLayout(prof_row2)
-        sb_outer.addWidget(prof_frame)
 
         self.sidebar_scroll = QScrollArea()
         self.sidebar_scroll.setObjectName("sidebarScroll")
@@ -4305,7 +4230,7 @@ class MainWindow(QMainWindow):
             + ctrl_container.findChildren(QSlider)
         ):
             self._reset_filter.block_wheel(w_blk)
-        self._reset_filter.block_wheel(self.cmb_profile)
+        self._reset_filter.block_wheel(self.cmb_compare_tab) if hasattr(self, "cmb_compare_tab") else None
         self._register_default_resets()
         scroll.setWidget(ctrl_container)
         splitter.addWidget(self.sidebar_panel)
@@ -4637,6 +4562,7 @@ class MainWindow(QMainWindow):
         try:
             widget.style().unpolish(widget)
             widget.style().polish(widget)
+            widget.update()
         except Exception:
             pass
 
@@ -4756,44 +4682,27 @@ class MainWindow(QMainWindow):
         b = self._param_map.get(key)
         if b is None:
             return
-        prof_base = self._profile_base_prefs(self.active_profile)
-        cur_val = b.getter()
-        prof_val = prof_base.get("views", {}).get(b.is_view_key, b.factory_val) if b.is_view_key else prof_base.get(b.key, b.factory_val)
-        # Orca behavior: revert modified (orange) -> active profile; revert saved (bold) -> factory default
-        target_val = b.factory_val if _values_equal(cur_val, prof_val) else prof_val
-        b.setter(target_val)
+        b.setter(b.factory_val)
         self._refresh_param_indicators()
-        self._set_status(f"{b.display_name}: restaurado (↺).")
+        self._set_status(f"{b.display_name}: restaurado a valor de fábrica (↺).")
 
     def _refresh_param_indicators(self):
         if not self._param_bindings:
             return
-        prof_base = self._profile_base_prefs(self.active_profile)
         label_agg: Dict[QWidget, str] = {}
         sec_agg: Dict[str, str] = {k: "default" for k in self.sections}
-        has_unsaved_profile_changes = False
-
-        def _rank(st: str) -> int:
-            return 2 if st == "modified" else (1 if st == "saved" else 0)
+        has_any_modified = False
 
         for b in self._param_bindings:
             cur_val = b.getter()
-            prof_val = prof_base.get("views", {}).get(b.is_view_key, b.factory_val) if b.is_view_key else prof_base.get(b.key, b.factory_val)
-            diff_prof = not _values_equal(cur_val, prof_val)
             diff_fact = not _values_equal(cur_val, b.factory_val)
 
-            if diff_prof:
+            if diff_fact:
                 st = "modified"
-                has_unsaved_profile_changes = True
+                has_any_modified = True
                 tip_action = (
-                    f"Modificado respecto de «{self.active_profile}» (naranja).\n"
-                    f"Clic en ↺ para volver al perfil; clic medio en el control para fábrica."
-                )
-            elif diff_fact:
-                st = "saved"
-                tip_action = (
-                    f"Valor guardado en el perfil «{self.active_profile}» (distinto de fábrica).\n"
-                    f"Clic en ↺ para restaurar valor de fábrica."
+                    f"Modificado respecto al valor de fábrica (naranja).\n"
+                    f"Clic en ↺ (o clic medio en el control) para restaurar valor de fábrica."
                 )
             else:
                 st = "default"
@@ -4802,15 +4711,13 @@ class MainWindow(QMainWindow):
             if b.reset_btn.property("paramState") != st:
                 b.reset_btn.setProperty("paramState", st)
                 self._repolish(b.reset_btn)
-            b.reset_btn.setVisible(st != "default")
+            b.reset_btn.setVisible(st == "modified")
             b.reset_btn.setToolTip(tip_action)
 
-            prev_lbl = label_agg.get(b.label_widget, "default")
-            if _rank(st) > _rank(prev_lbl):
-                label_agg[b.label_widget] = st
-            prev_sec = sec_agg.get(b.section_key, "default")
-            if _rank(st) > _rank(prev_sec):
-                sec_agg[b.section_key] = st
+            if st == "modified" or b.label_widget not in label_agg:
+                label_agg[b.label_widget] = "modified" if (label_agg.get(b.label_widget) == "modified" or st == "modified") else "default"
+            if st == "modified":
+                sec_agg[b.section_key] = "modified"
 
         for lbl, st in label_agg.items():
             if lbl.property("paramState") != st:
@@ -4821,6 +4728,8 @@ class MainWindow(QMainWindow):
         for axis_i in range(3):
             is_rot = (self.rot_deg[axis_i] != 0)
             st_r = "modified" if is_rot else "default"
+            if is_rot:
+                has_any_modified = True
             if axis_i < len(self._rot_name_labels):
                 lbl_ax = self._rot_name_labels[axis_i]
                 if lbl_ax.property("paramState") != st_r:
@@ -4832,103 +4741,28 @@ class MainWindow(QMainWindow):
                     rb.setProperty("paramState", st_r)
                     self._repolish(rb)
                 rb.setVisible(is_rot)
-            if is_rot and _rank("modified") > _rank(sec_agg.get("rotation", "default")):
+            if is_rot:
                 sec_agg["rotation"] = "modified"
 
         for skey, sec in self.sections.items():
             sec.set_modified_state(sec_agg.get(skey, "default"))
 
-        if hasattr(self, "btn_prof_save"):
-            hc = "true" if has_unsaved_profile_changes else "false"
-            if self.btn_prof_save.property("hasChanges") != hc:
-                self.btn_prof_save.setProperty("hasChanges", hc)
-                self._repolish(self.btn_prof_save)
-        if hasattr(self, "btn_prof_del"):
-            self.btn_prof_del.setEnabled(self.active_profile != DEFAULT_PROFILE_NAME)
+        if hasattr(self, "btn_reset_all_params"):
+            self.btn_reset_all_params.setEnabled(has_any_modified)
 
-    def _rebuild_profile_combo(self):
-        if not hasattr(self, "cmb_profile"):
-            return
-        self.cmb_profile.blockSignals(True)
-        self.cmb_profile.clear()
-        self.cmb_profile.addItem(DEFAULT_PROFILE_NAME)
-        for name in sorted(self.profiles.keys(), key=lambda s: s.lower()):
-            self.cmb_profile.addItem(name)
-        idx = self.cmb_profile.findText(self.active_profile)
-        if idx < 0:
-            self.active_profile = DEFAULT_PROFILE_NAME
-            idx = 0
-        self.cmb_profile.setCurrentIndex(idx)
-        self.cmb_profile.blockSignals(False)
-
-    def _on_profile_selected(self):
-        pname = self.cmb_profile.currentText()
-        if not pname:
-            return
-        self.active_profile = pname
-        base = self._profile_base_prefs(pname)
-        self._apply_prefs_dict(base, include_ui_flags=False)
+    def _on_reset_all_to_factory(self):
+        self.rot_deg = [0, 0, 0]
+        for lbl in self.lbl_rot_vals:
+            lbl.setText("0°")
+        self._apply_prefs_dict(copy.deepcopy(FACTORY_PREFS), include_ui_flags=False)
         self._refresh_param_indicators()
         self._save_all_prefs()
         if self.model is not None:
             self._schedule_projection()
-        self._set_status(f"Perfil cargado: {pname}")
-
-    def _on_save_profile(self):
-        if self.active_profile == DEFAULT_PROFILE_NAME:
-            self._on_new_profile()
-            return
-        self.profiles[self.active_profile] = self._collect_profile_prefs()
-        self._refresh_param_indicators()
-        self._save_all_prefs()
-        self._set_status(f"Perfil «{self.active_profile}» guardado (valores propios en negrita).")
-
-    def _on_new_profile(self):
-        name, ok = QInputDialog.getText(
-            self, "Nuevo perfil de configuración",
-            "Nombre para el nuevo perfil (guarda escala, hoja, grosores, vistas, estilo, etc.):",
-        )
-        if not ok:
-            return
-        clean = name.strip()
-        if not clean or clean == DEFAULT_PROFILE_NAME:
-            QMessageBox.warning(self, "Nombre inválido", f"Elegí un nombre distinto de «{DEFAULT_PROFILE_NAME}».")
-            return
-        self.profiles[clean] = self._collect_profile_prefs()
-        self.active_profile = clean
-        self._rebuild_profile_combo()
-        self._refresh_param_indicators()
-        self._save_all_prefs()
-        self._set_status(f"Perfil nuevo guardado: «{clean}».")
-
-    def _on_reset_to_profile(self):
-        base = self._profile_base_prefs(self.active_profile)
-        self._apply_prefs_dict(base, include_ui_flags=False)
-        self._refresh_param_indicators()
-        if self.model is not None:
-            self._schedule_projection()
-        self._set_status(f"Parámetros restaurados al perfil «{self.active_profile}».")
-
-    def _on_delete_profile(self):
-        if self.active_profile == DEFAULT_PROFILE_NAME:
-            return
-        target = self.active_profile
-        ans = QMessageBox.question(
-            self, "Eliminar perfil",
-            f"¿Eliminar el perfil personalizado «{target}»?",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
-        if ans != QMessageBox.Yes:
-            return
-        self.profiles.pop(target, None)
-        self.active_profile = DEFAULT_PROFILE_NAME
-        self._rebuild_profile_combo()
-        self._apply_prefs_dict(self._profile_base_prefs(DEFAULT_PROFILE_NAME), include_ui_flags=False)
-        self._refresh_param_indicators()
-        self._save_all_prefs()
-        if self.model is not None:
-            self._schedule_projection()
-        self._set_status(f"Perfil «{target}» eliminado.")
+            self._rebuild_layout_only(reset_view=False)
+        else:
+            self._save_active_tab_state()
+        self._set_status("Todos los parámetros restaurados a valores de fábrica.")
 
     # ------------------------------------------------------------------
     # Multitab Workspace & Side-by-Side Comparison
@@ -5163,7 +4997,7 @@ class MainWindow(QMainWindow):
         t = TabState(
             tab_id=tid,
             title=f"Plano {tid}",
-            prefs=self._profile_base_prefs(self.active_profile),
+            prefs=copy.deepcopy(FACTORY_PREFS),
             title_block=dataclasses.replace(self.title_block),
             sec_ratio=0.5,
             mosaic_mode=self.btn_mode_mosaic.isChecked(),
