@@ -99,6 +99,7 @@ from layout import (
     TitleBlockData,
     compute_layout,
     format_dim_value,
+    solve_view_move,
     validate_view_placement,
     view_clearance_rect,
 )
@@ -3432,8 +3433,8 @@ class BlueprintCanvas(QWidget):
     measurements_changed = Signal()      # Emits when an existing dimension handle was dragged
     open_file_requested = Signal()       # Emits when user clicks empty drop-zone box
     viewport_changed = Signal(float, float, float)  # zoom, pan_x, pan_y
-    view_offset_committed = Signal(str, float, float)  # target_key, total_dx, total_dy
-    view_offset_reset_requested = Signal(str)          # target_key
+    views_offsets_committed = Signal(object)           # Dict[unit_key, Tuple[total_dx, total_dy]]
+    view_offsets_reset_requested = Signal(object)      # List[unit_key] (empty list = reset all)
     move_rejected = Signal(str)                        # reason when dropped in red zone
 
     def __init__(self, parent=None):
@@ -3457,13 +3458,17 @@ class BlueprintCanvas(QWidget):
         self.radial_mode: bool = False
         self.move_views_mode: bool = False
 
-        # Sims-style interactive view repositioning state
+        # Sims-style interactive view repositioning + multi-select + auto-reflow state
         self._hover_move_key: str = ""
-        self._drag_move_key: str = ""
+        self._selected_move_keys: List[str] = []
+        self._drag_move_keys: List[str] = []
         self._drag_move_start_canvas: Optional[Tuple[float, float]] = None
         self._drag_move_delta: Tuple[float, float] = (0.0, 0.0)
         self._drag_move_valid: bool = True
         self._drag_move_reason: str = ""
+        self._drag_move_solution: Dict[str, Tuple[float, float]] = {}
+        self._marquee_start: Optional[QPointF] = None
+        self._marquee_cur: Optional[QPointF] = None
 
         # Configurable canvas UX & performance settings
         self.zoom_sensitivity: float = 1.15
@@ -3543,7 +3548,11 @@ class BlueprintCanvas(QWidget):
         if enabled:
             self.radial_mode = False
             self.move_views_mode = False
-            self._drag_move_key = ""
+            self._selected_move_keys = []
+            self._drag_move_keys = []
+            self._drag_move_solution = {}
+            self._marquee_start = None
+            self._marquee_cur = None
             self._hover_move_key = ""
             self._radial_active = None
             self._hover_circle = None
@@ -3559,7 +3568,11 @@ class BlueprintCanvas(QWidget):
         if enabled:
             self.measure_mode = False
             self.move_views_mode = False
-            self._drag_move_key = ""
+            self._selected_move_keys = []
+            self._drag_move_keys = []
+            self._drag_move_solution = {}
+            self._marquee_start = None
+            self._marquee_cur = None
             self._hover_move_key = ""
             self._reset_measure_clicks()
             self._ensure_snap_cache()
@@ -3581,22 +3594,33 @@ class BlueprintCanvas(QWidget):
             self._hover_circle = None
             self._active_snap_screen = None
             self._active_snap_kind = ""
-        self._drag_move_key = ""
+        self._selected_move_keys = []
+        self._drag_move_keys = []
         self._drag_move_start_canvas = None
         self._drag_move_delta = (0.0, 0.0)
+        self._drag_move_solution = {}
+        self._marquee_start = None
+        self._marquee_cur = None
         self._hover_move_key = ""
         self.setCursor(Qt.ArrowCursor)
         self.update()
 
     def cancel_active_move_drag(self) -> bool:
-        if not self._drag_move_key:
-            return False
-        self._drag_move_key = ""
-        self._drag_move_start_canvas = None
-        self._drag_move_delta = (0.0, 0.0)
-        self.setCursor(Qt.OpenHandCursor if self._hover_move_key else Qt.ArrowCursor)
-        self.update()
-        return True
+        if self._drag_move_keys or self._marquee_start is not None:
+            self._drag_move_keys = []
+            self._drag_move_start_canvas = None
+            self._drag_move_delta = (0.0, 0.0)
+            self._drag_move_solution = {}
+            self._marquee_start = None
+            self._marquee_cur = None
+            self.setCursor(Qt.OpenHandCursor if self._hover_move_key else Qt.ArrowCursor)
+            self.update()
+            return True
+        if self._selected_move_keys:
+            self._selected_move_keys = []
+            self.update()
+            return True
+        return False
 
     def _hit_test_view_key(self, cx: float, cy: float) -> str:
         """Return secondary view name or '__ortho__' if cursor is over a placed view."""
@@ -4064,21 +4088,72 @@ class BlueprintCanvas(QWidget):
 
         if self.move_views_mode and self.layout_data is not None:
             pt = self._screen_to_canvas_mm(event.position())
-            if pt is not None:
-                key = self._hit_test_view_key(pt[0], pt[1])
-                if event.button() == Qt.MiddleButton:
-                    if key:
-                        self.view_offset_reset_requested.emit(key)
-                    return
-                if event.button() == Qt.LeftButton and key:
-                    self._drag_move_key = key
+            key = self._hit_test_view_key(pt[0], pt[1]) if pt is not None else ""
+            if event.button() == Qt.RightButton:
+                menu = QMenu(self)
+                sec_keys = []
+                for pv in self.layout_data.placed_views:
+                    if pv.view.name in SECONDARY_VIEWS and pv.view.name not in sec_keys:
+                        sec_keys.append(pv.view.name)
+                if sec_keys:
+                    act_sel_sec = menu.addAction("Seleccionar vistas secundarias juntas (Iso / Caballera / Corte)")
+                else:
+                    act_sel_sec = None
+                act_sel_all = menu.addAction("Seleccionar todas las vistas")
+                menu.addSeparator()
+                target_reset = list(self._selected_move_keys) if (key and key in self._selected_move_keys) else ([key] if key else [])
+                act_rst_sel = menu.addAction("Restaurar vista(s) seleccionada(s) a automático") if target_reset else None
+                act_rst_all = menu.addAction("Restaurar TODAS las vistas a automático") if (self.config.view_offsets) else None
+                chosen = menu.exec(event.globalPosition().toPoint())
+                if chosen is not None:
+                    if chosen == act_sel_sec:
+                        self._selected_move_keys = list(sec_keys)
+                        self.update()
+                    elif chosen == act_sel_all:
+                        all_k = []
+                        for pv in self.layout_data.placed_views:
+                            uk = "__ortho__" if pv.view.name in ORTHO_VIEWS else pv.view.name
+                            if uk not in all_k:
+                                all_k.append(uk)
+                        self._selected_move_keys = all_k
+                        self.update()
+                    elif chosen == act_rst_sel and target_reset:
+                        self.view_offsets_reset_requested.emit(target_reset)
+                    elif chosen == act_rst_all:
+                        self.view_offsets_reset_requested.emit([])
+                return
+            if event.button() == Qt.MiddleButton:
+                if key:
+                    keys_r = list(self._selected_move_keys) if key in self._selected_move_keys else [key]
+                    self.view_offsets_reset_requested.emit(keys_r)
+                return
+            if event.button() == Qt.LeftButton:
+                if key and pt is not None:
+                    if event.modifiers() & Qt.ControlModifier:
+                        if key in self._selected_move_keys:
+                            self._selected_move_keys.remove(key)
+                        else:
+                            self._selected_move_keys.append(key)
+                        self.update()
+                        return
+                    if key not in self._selected_move_keys:
+                        self._selected_move_keys = [key]
+                    self._drag_move_keys = list(self._selected_move_keys)
                     self._drag_move_start_canvas = pt
                     self._drag_move_delta = (0.0, 0.0)
                     self._drag_move_valid = True
                     self._drag_move_reason = "Posición válida"
+                    self._drag_move_solution = {k: (0.0, 0.0) for k in self._drag_move_keys}
                     self.setCursor(Qt.ClosedHandCursor)
                     self.update()
                     return
+                # Start marquee box-selection on empty area
+                self._marquee_start = event.position()
+                self._marquee_cur = event.position()
+                if not (event.modifiers() & Qt.ControlModifier):
+                    self._selected_move_keys = []
+                self.update()
+                return
 
         # Allow dragging existing dimension grips directly when not mid-creation!
         if (
@@ -4246,7 +4321,11 @@ class BlueprintCanvas(QWidget):
                 self.setCursor(Qt.PointingHandCursor if in_drop else Qt.ArrowCursor)
                 self.update()
             return
-        if self._drag_move_key and self.layout_data is not None and self._drag_move_start_canvas is not None:
+        if self._marquee_start is not None and self.layout_data is not None:
+            self._marquee_cur = pos
+            self.update()
+            return
+        if self._drag_move_keys and self.layout_data is not None and self._drag_move_start_canvas is not None:
             pt = self._screen_to_canvas_mm(pos)
             if pt is None:
                 z = max(self.zoom, 1e-6)
@@ -4274,12 +4353,13 @@ class BlueprintCanvas(QWidget):
                         ddx = 0.0
                 ddx = round(ddx * 2.0) * 0.5
                 ddy = round(ddy * 2.0) * 0.5
-                ok, reason = validate_view_placement(
-                    self.layout_data, self.config, self._drag_move_key, ddx, ddy, self.config.custom_dims
+                ok, reason, sol = solve_view_move(
+                    self.layout_data, self.config, self._drag_move_keys, ddx, ddy, self.config.custom_dims
                 )
                 self._drag_move_delta = (ddx, ddy)
                 self._drag_move_valid = ok
                 self._drag_move_reason = reason
+                self._drag_move_solution = sol
                 self.update()
             return
         if self._drag_dim_handle is not None and self.layout_data is not None:
@@ -4375,21 +4455,44 @@ class BlueprintCanvas(QWidget):
             self.update()
 
     def mouseReleaseEvent(self, event):
-        if self._drag_move_key:
-            key = self._drag_move_key
-            ddx, ddy = self._drag_move_delta
+        if self._marquee_start is not None and self.layout_data is not None:
+            p0 = self._marquee_start
+            p1 = self._marquee_cur or event.position()
+            self._marquee_start = None
+            self._marquee_cur = None
+            if abs(p1.x() - p0.x()) >= 6.0 or abs(p1.y() - p0.y()) >= 6.0:
+                sel_rect = QRectF(p0, p1).normalized()
+                for pv in self.layout_data.placed_views:
+                    tl = self._canvas_mm_to_screen(pv.x, pv.y)
+                    br = self._canvas_mm_to_screen(pv.x + pv.w, pv.y + pv.h)
+                    if tl is not None and br is not None:
+                        v_rect = QRectF(tl, br).normalized()
+                        if sel_rect.intersects(v_rect):
+                            uk = "__ortho__" if pv.view.name in ORTHO_VIEWS else pv.view.name
+                            if uk not in self._selected_move_keys:
+                                self._selected_move_keys.append(uk)
+            self.update()
+            return
+        if self._drag_move_keys:
+            sol = dict(self._drag_move_solution)
             valid = self._drag_move_valid
             reason = self._drag_move_reason
-            self._drag_move_key = ""
+            self._drag_move_keys = []
             self._drag_move_start_canvas = None
             self._drag_move_delta = (0.0, 0.0)
+            self._drag_move_solution = {}
             self.setCursor(Qt.OpenHandCursor if self._hover_move_key else Qt.ArrowCursor)
             self.update()
-            if valid:
-                if math.hypot(ddx, ddy) >= 0.3:
-                    prev = self.config.view_offsets.get(key, (0.0, 0.0)) if self.config.view_offsets else (0.0, 0.0)
-                    self.view_offset_committed.emit(key, float(prev[0]) + ddx, float(prev[1]) + ddy)
-            else:
+            if valid and sol:
+                prev_vo = self.config.view_offsets or {}
+                updates: Dict[str, Tuple[float, float]] = {}
+                for uk, (ddx, ddy) in sol.items():
+                    if math.hypot(ddx, ddy) >= 0.25:
+                        px, py = prev_vo.get(uk, (0.0, 0.0))
+                        updates[uk] = (round(float(px) + float(ddx), 2), round(float(py) + float(ddy), 2))
+                if updates:
+                    self.views_offsets_committed.emit(updates)
+            elif not valid:
                 self.move_rejected.emit(reason)
             return
         if self._drag_dim_handle is not None:
@@ -4411,7 +4514,8 @@ class BlueprintCanvas(QWidget):
             if pt is not None:
                 key = self._hit_test_view_key(pt[0], pt[1])
                 if key:
-                    self.view_offset_reset_requested.emit(key)
+                    keys_r = list(self._selected_move_keys) if key in self._selected_move_keys else [key]
+                    self.view_offsets_reset_requested.emit(keys_r)
                     return
             event.ignore()
             return
@@ -4694,90 +4798,135 @@ class BlueprintCanvas(QWidget):
                     p.drawEllipse(sp, r, r)
             p.restore()
 
-        # Sims-style interactive "Mover vistas" overlay (green = valid, red = blocked)
+        # Sims-style interactive "Mover vistas" overlay (multi-select + live auto-reflow ghosts + green/red)
         if self.move_views_mode and self.layout_data is not None:
             p.save()
             p.setRenderHint(QPainter.Antialiasing, True)
-            active_k = self._drag_move_key or self._hover_move_key
-            ddx, ddy = self._drag_move_delta if self._drag_move_key else (0.0, 0.0)
 
-            def _canvas_rect_to_screen(rx0: float, ry0: float, rx1: float, ry1: float) -> Optional[QRectF]:
+            def _canvas_rect_to_screen(rx0: float, ry0: float, rx1: float, ry1: float) -> QRectF:
                 tl = self._canvas_mm_to_screen(rx0, ry0)
                 br = self._canvas_mm_to_screen(rx1, ry1)
                 if tl is None or br is None:
-                    # Fallback projection onto tile A1 transform when dragged partially off-tile
                     z = max(self.zoom, 1e-6)
-                    ox = self.layout_data.draw_x if not self.mosaic_mode else self.layout_data.draw_x
+                    ox = self.layout_data.draw_x
                     oy = self.layout_data.draw_y
                     tl = QPointF((rx0 + ox) * z + self.pan_x, (ry0 + oy) * z + self.pan_y)
                     br = QPointF((rx1 + ox) * z + self.pan_x, (ry1 + oy) * z + self.pan_y)
                 return QRectF(tl, br)
 
-            # Subtle outlines around individually movable secondary views
+            def _unit_views(uk: str) -> List[PlacedView]:
+                if uk == "__ortho__":
+                    return [pv for pv in self.layout_data.placed_views if pv.view.name in ORTHO_VIEWS]
+                return [pv for pv in self.layout_data.placed_views if pv.view.name == uk]
+
+            # Subtle dashed frames around secondary views (and cyan solid for multi-selected keys)
             for pv in self.layout_data.placed_views:
-                if pv.view.name not in SECONDARY_VIEWS:
+                uk = "__ortho__" if pv.view.name in ORTHO_VIEWS else pv.view.name
+                if uk in self._drag_move_keys:
                     continue
-                if self._drag_move_key == pv.view.name:
+                is_sel = (uk in self._selected_move_keys)
+                if pv.view.name not in SECONDARY_VIEWS and not is_sel:
                     continue
                 x0, y0, x1, y1 = view_clearance_rect(pv, self.config, self.config.custom_dims)
                 sr = _canvas_rect_to_screen(x0, y0, x1, y1)
-                if sr is not None:
-                    is_hot = (active_k == pv.view.name)
+                if is_sel:
+                    p.setPen(QPen(QColor(6, 182, 212), 2.0, Qt.SolidLine))
+                    p.setBrush(QColor(6, 182, 212, 24))
+                else:
+                    is_hot = (self._hover_move_key == uk)
                     p.setPen(QPen(QColor(56, 189, 248, 220 if is_hot else 120), 1.8 if is_hot else 1.2, Qt.DashLine))
                     p.setBrush(QColor(56, 189, 248, 26 if is_hot else 10))
-                    p.drawRoundedRect(sr, 4, 4)
+                p.drawRoundedRect(sr, 4, 4)
 
-            # Hover or drag feedback box
-            if active_k:
-                targets = (
-                    [pv for pv in self.layout_data.placed_views if pv.view.name in ORTHO_VIEWS]
-                    if active_k == "__ortho__"
-                    else [pv for pv in self.layout_data.placed_views if pv.view.name == active_k]
+            if self._drag_move_keys:
+                sol = self._drag_move_solution if self._drag_move_valid else {}
+                # Draw auto-pushed units first (teal dashed "Auto-acomodo" ghost)
+                for push_k, (pdx, pdy) in sol.items():
+                    if push_k in self._drag_move_keys or math.hypot(pdx, pdy) < 0.25:
+                        continue
+                    tgs = _unit_views(push_k)
+                    if not tgs:
+                        continue
+                    px0 = min(view_clearance_rect(pv, self.config, self.config.custom_dims)[0] for pv in tgs) + pdx
+                    py0 = min(view_clearance_rect(pv, self.config, self.config.custom_dims)[1] for pv in tgs) + pdy
+                    px1 = max(view_clearance_rect(pv, self.config, self.config.custom_dims)[2] for pv in tgs) + pdx
+                    py1 = max(view_clearance_rect(pv, self.config, self.config.custom_dims)[3] for pv in tgs) + pdy
+                    sr_push = _canvas_rect_to_screen(px0, py0, px1, py1)
+                    p.setPen(QPen(QColor(14, 165, 233), 2.0, Qt.DashLine))
+                    p.setBrush(QColor(14, 165, 233, 30))
+                    p.drawRoundedRect(sr_push, 5, 5)
+                    p_lbl = "⇄ Auto-acomodo (Bloque)" if push_k == "__ortho__" else f"⇄ Auto-acomodo ({push_k.upper()})"
+                    bw_p = max(130, p.fontMetrics().horizontalAdvance(p_lbl) + 16)
+                    b_p = QRectF(sr_push.center().x() - bw_p * 0.5, max(8.0, sr_push.top() - 22.0), bw_p, 19.0)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(2, 132, 199, 230))
+                    p.drawRoundedRect(b_p, 4, 4)
+                    p.setPen(QColor(255, 255, 255))
+                    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                    p.drawText(b_p, Qt.AlignCenter, p_lbl)
+
+                # Draw dragged unit(s) union box at solved delta (green) or raw delta (red)
+                ddx, ddy = (
+                    sol.get(self._drag_move_keys[0], self._drag_move_delta)
+                    if self._drag_move_valid
+                    else self._drag_move_delta
                 )
-                if targets:
-                    gx0, gy0, gx1, gy1 = 1e9, 1e9, -1e9, -1e9
-                    for pv in targets:
-                        x0, y0, x1, y1 = view_clearance_rect(pv, self.config, self.config.custom_dims)
-                        gx0 = min(gx0, x0 + ddx)
-                        gy0 = min(gy0, y0 + ddy)
-                        gx1 = max(gx1, x1 + ddx)
-                        gy1 = max(gy1, y1 + ddy)
+                drag_views = [pv for uk in self._drag_move_keys for pv in _unit_views(uk)]
+                if drag_views:
+                    gx0 = min(view_clearance_rect(pv, self.config, self.config.custom_dims)[0] for pv in drag_views) + ddx
+                    gy0 = min(view_clearance_rect(pv, self.config, self.config.custom_dims)[1] for pv in drag_views) + ddy
+                    gx1 = max(view_clearance_rect(pv, self.config, self.config.custom_dims)[2] for pv in drag_views) + ddx
+                    gy1 = max(view_clearance_rect(pv, self.config, self.config.custom_dims)[3] for pv in drag_views) + ddy
                     sr_grp = _canvas_rect_to_screen(gx0, gy0, gx1, gy1)
-                    if sr_grp is not None:
-                        if self._drag_move_key:
-                            if self._drag_move_valid:
-                                col_line = QColor(16, 185, 129)
-                                p.setPen(QPen(col_line, 2.2, Qt.SolidLine))
-                                p.setBrush(QColor(16, 185, 129, 44))
-                                badge_col = QColor(5, 150, 105, 235)
-                                tag_txt = "✓ Soltar aquí (válido)"
-                            else:
-                                col_line = QColor(239, 68, 68)
-                                p.setPen(QPen(col_line, 2.2, Qt.SolidLine))
-                                p.setBrush(QBrush(QColor(239, 68, 68, 65), Qt.BDiagPattern))
-                                badge_col = QColor(220, 38, 38, 240)
-                                tag_txt = f"✕ {self._drag_move_reason}"
-                            p.drawRoundedRect(sr_grp, 5, 5)
-                        else:
-                            col_line = QColor(59, 130, 246)
-                            p.setPen(QPen(col_line, 1.8, Qt.DashLine))
-                            p.setBrush(QColor(59, 130, 246, 20))
-                            p.drawRoundedRect(sr_grp, 5, 5)
-                            badge_col = QColor(37, 99, 235, 225)
-                            tag_txt = (
-                                "Bloque Ortográfico en grupo (arrastrar / 2× clic=reset)"
-                                if active_k == "__ortho__"
-                                else f"{targets[0].view.label} (arrastrar / 2× clic=reset)"
-                            )
-                        fm = p.fontMetrics()
-                        bw = max(140, fm.horizontalAdvance(tag_txt) + 20)
-                        badge = QRectF(sr_grp.center().x() - bw * 0.5, max(8.0, sr_grp.top() - 26.0), bw, 22.0)
-                        p.setPen(Qt.NoPen)
-                        p.setBrush(badge_col)
-                        p.drawRoundedRect(badge, 4, 4)
-                        p.setPen(QColor(255, 255, 255))
-                        p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-                        p.drawText(badge, Qt.AlignCenter, tag_txt)
+                    if self._drag_move_valid:
+                        p.setPen(QPen(QColor(16, 185, 129), 2.2, Qt.SolidLine))
+                        p.setBrush(QColor(16, 185, 129, 44))
+                        badge_col = QColor(5, 150, 105, 235)
+                        tag_txt = f"✓ {self._drag_move_reason}" if self._drag_move_reason != "Posición válida" else "✓ Soltar aquí (válido)"
+                    else:
+                        p.setPen(QPen(QColor(239, 68, 68), 2.2, Qt.SolidLine))
+                        p.setBrush(QBrush(QColor(239, 68, 68, 65), Qt.BDiagPattern))
+                        badge_col = QColor(220, 38, 38, 240)
+                        tag_txt = f"✕ {self._drag_move_reason}"
+                    p.drawRoundedRect(sr_grp, 5, 5)
+                    bw = max(145, p.fontMetrics().horizontalAdvance(tag_txt) + 20)
+                    badge = QRectF(sr_grp.center().x() - bw * 0.5, max(8.0, sr_grp.top() - 26.0), bw, 22.0)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(badge_col)
+                    p.drawRoundedRect(badge, 4, 4)
+                    p.setPen(QColor(255, 255, 255))
+                    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                    p.drawText(badge, Qt.AlignCenter, tag_txt)
+            elif self._marquee_start is not None and self._marquee_cur is not None:
+                mr = QRectF(self._marquee_start, self._marquee_cur).normalized()
+                p.setPen(QPen(QColor(56, 189, 248), 1.8, Qt.DashLine))
+                p.setBrush(QColor(56, 189, 248, 35))
+                p.drawRect(mr)
+            elif self._hover_move_key:
+                tgs = _unit_views(self._hover_move_key)
+                if tgs:
+                    gx0 = min(view_clearance_rect(pv, self.config, self.config.custom_dims)[0] for pv in tgs)
+                    gy0 = min(view_clearance_rect(pv, self.config, self.config.custom_dims)[1] for pv in tgs)
+                    gx1 = max(view_clearance_rect(pv, self.config, self.config.custom_dims)[2] for pv in tgs)
+                    gy1 = max(view_clearance_rect(pv, self.config, self.config.custom_dims)[3] for pv in tgs)
+                    sr_grp = _canvas_rect_to_screen(gx0, gy0, gx1, gy1)
+                    p.setPen(QPen(QColor(59, 130, 246), 1.8, Qt.DashLine))
+                    p.setBrush(QColor(59, 130, 246, 20))
+                    p.drawRoundedRect(sr_grp, 5, 5)
+                    if len(self._selected_move_keys) > 1 and self._hover_move_key in self._selected_move_keys:
+                        tag_txt = f"Mover {len(self._selected_move_keys)} seleccionadas juntas (Ctrl+clic=sumar, 2× clic=reset)"
+                    elif self._hover_move_key == "__ortho__":
+                        tag_txt = "Bloque Ortográfico en grupo (arrastrar / Ctrl+clic / 2× clic=reset)"
+                    else:
+                        tag_txt = f"{tgs[0].view.label} (arrastrar / Ctrl+clic / 2× clic=reset)"
+                    bw = max(160, p.fontMetrics().horizontalAdvance(tag_txt) + 20)
+                    badge = QRectF(sr_grp.center().x() - bw * 0.5, max(8.0, sr_grp.top() - 26.0), bw, 22.0)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(37, 99, 235, 225))
+                    p.drawRoundedRect(badge, 4, 4)
+                    p.setPen(QColor(255, 255, 255))
+                    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                    p.drawText(badge, Qt.AlignCenter, tag_txt)
             p.restore()
 
         self._draw_hud_overlay(p)
@@ -6135,8 +6284,8 @@ class MainWindow(QMainWindow):
         self.canvas.measurements_changed.connect(self._on_measurements_changed)
         self.canvas.open_file_requested.connect(self._on_open_dialog)
         self.canvas.viewport_changed.connect(lambda z, px, py: self._on_viewport_sync(self.canvas, z, px, py))
-        self.canvas.view_offset_committed.connect(self._on_view_offset_committed)
-        self.canvas.view_offset_reset_requested.connect(self._on_view_offset_reset)
+        self.canvas.views_offsets_committed.connect(self._on_views_offsets_committed)
+        self.canvas.view_offsets_reset_requested.connect(self._on_view_offsets_reset)
         self.canvas.move_rejected.connect(lambda r: self._set_status(f"No se puede ubicar ahí: {r}"))
         self.compare_hsplit.addWidget(self.canvas)
 
@@ -8004,24 +8153,33 @@ class MainWindow(QMainWindow):
         self.canvas.set_move_views_mode(checked)
         if checked:
             self._set_status(
-                "Mover vistas (estilo Sims): arrastrá Isométrica/Caballera/Corte o el Bloque Ortográfico (verde=válido, rojo=pisa, 2× clic/rueda=auto)."
+                "Mover vistas: arrastrá para mover (auto-acomodo inteligente), Ctrl+clic o caja para mover varias juntas, clic der. = menú, 2× clic = auto."
             )
         else:
             self._set_status("Modo Mover vistas desactivado.")
 
-    def _on_view_offset_committed(self, key: str, total_dx: float, total_dy: float):
-        self.view_offsets[key] = (round(float(total_dx), 2), round(float(total_dy), 2))
-        lbl = "Bloque Ortográfico" if key == "__ortho__" else key.upper()
-        self._rebuild_layout_only(reset_view=False, undo_label=f"Mover vista ({lbl})", undo_coalesce="")
-        self._set_status(f"{lbl} reubicada ({total_dx:+.1f}, {total_dy:+.1f} mm). Doble clic para posición automática.")
-
-    def _on_view_offset_reset(self, key: str):
-        if key not in self.view_offsets:
+    def _on_views_offsets_committed(self, updates: Dict[str, Tuple[float, float]]):
+        if not updates:
             return
-        self.view_offsets.pop(key, None)
-        lbl = "Bloque Ortográfico" if key == "__ortho__" else key.upper()
+        for k, val in updates.items():
+            self.view_offsets[str(k)] = (round(float(val[0]), 2), round(float(val[1]), 2))
+        lbl = ", ".join("Bloque" if k == "__ortho__" else k.upper() for k in updates)
+        self._rebuild_layout_only(reset_view=False, undo_label=f"Mover ({lbl})", undo_coalesce="")
+        self._set_status(f"Reubicado: {lbl} (Ctrl+Z para deshacer, 2× clic para volver a automático).")
+
+    def _on_view_offsets_reset(self, keys: List[str]):
+        if not self.view_offsets:
+            return
+        if not keys:
+            self.view_offsets.clear()
+            lbl = "Todas las vistas"
+        else:
+            removed = [k for k in keys if self.view_offsets.pop(k, None) is not None]
+            if not removed:
+                return
+            lbl = ", ".join("Bloque" if k == "__ortho__" else k.upper() for k in removed)
         self._rebuild_layout_only(reset_view=False, undo_label=f"Auto-ubicar ({lbl})", undo_coalesce="")
-        self._set_status(f"{lbl}: devuelta a posición automática según norma.")
+        self._set_status(f"{lbl}: devuelta(s) a posición automática según norma.")
 
     def _on_measurement_drag_started(self):
         self._pending_drag_snapshot = self._snapshot_dims()

@@ -567,18 +567,12 @@ def compute_layout(
     )
 
     if config.view_offsets:
-        ordered_keys = ["__ortho__"] + [k for k in config.view_offsets if k != "__ortho__"]
-        for ok_key in ordered_keys:
-            off = config.view_offsets.get(ok_key)
-            if not off or len(off) < 2:
-                continue
-            dx, dy = float(off[0]), float(off[1])
-            if abs(dx) < 1e-4 and abs(dy) < 1e-4:
-                continue
-            valid, _reason = validate_view_placement(
-                layout_obj, config, ok_key, dx, dy, config.custom_dims
-            )
-            if valid:
+        ok_all, _ = validate_combined_offsets(layout_obj, config, config.view_offsets, config.custom_dims)
+        if ok_all:
+            for ok_key, off in config.view_offsets.items():
+                if not off or len(off) < 2:
+                    continue
+                dx, dy = float(off[0]), float(off[1])
                 targets = (
                     [pv for pv in layout_obj.placed_views if pv.view.name in ORTHO_VIEWS]
                     if ok_key == "__ortho__"
@@ -587,8 +581,29 @@ def compute_layout(
                 for pv in targets:
                     pv.x += dx
                     pv.y += dy
-            else:
-                layout_obj.invalidated_offsets.append(ok_key)
+        else:
+            ordered_keys = ["__ortho__"] + [k for k in config.view_offsets if k != "__ortho__"]
+            for ok_key in ordered_keys:
+                off = config.view_offsets.get(ok_key)
+                if not off or len(off) < 2:
+                    continue
+                dx, dy = float(off[0]), float(off[1])
+                if abs(dx) < 1e-4 and abs(dy) < 1e-4:
+                    continue
+                valid, _reason = validate_view_placement(
+                    layout_obj, config, ok_key, dx, dy, config.custom_dims
+                )
+                if valid:
+                    targets = (
+                        [pv for pv in layout_obj.placed_views if pv.view.name in ORTHO_VIEWS]
+                        if ok_key == "__ortho__"
+                        else [pv for pv in layout_obj.placed_views if pv.view.name == ok_key]
+                    )
+                    for pv in targets:
+                        pv.x += dx
+                        pv.y += dy
+                else:
+                    layout_obj.invalidated_offsets.append(ok_key)
 
     return layout_obj
 
@@ -700,3 +715,367 @@ def validate_view_placement(
                 return False, f"Se superpone con {opv.view.label}"
 
     return True, "Posición válida"
+
+
+def _unit_key_for_view(view_name: str) -> str:
+    return "__ortho__" if view_name in ORTHO_VIEWS else view_name
+
+
+def _union_rect(rects: List[Tuple[float, float, float, float]]) -> Tuple[float, float, float, float]:
+    return (
+        min(r[0] for r in rects),
+        min(r[1] for r in rects),
+        max(r[2] for r in rects),
+        max(r[3] for r in rects),
+    )
+
+
+def _check_single_rect_bounds(
+    layout: BlueprintLayout,
+    cfg: BlueprintConfig,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+) -> Tuple[bool, str]:
+    if y1 > layout.canvas_h - 1.0:
+        return False, "Invade el rótulo técnico (IRAM 4508)" if not layout.is_mosaic else "Fuera del margen inferior"
+    if x0 < 1.0 or y0 < 1.0 or x1 > layout.canvas_w - 1.0:
+        return False, "Fuera de los márgenes de la hoja"
+    if layout.is_mosaic:
+        tb_w = min(185.0, layout.draw_w)
+        tb_x0 = layout.canvas_w - tb_w - 1.0
+        tb_y0 = layout.canvas_h - layout.title_h - 1.0
+        if x1 > tb_x0 and y1 > tb_y0:
+            return False, "Invade el rótulo técnico (IRAM 4508)"
+    if cfg.show_calibration:
+        cx0, cy0, cx1, cy1 = 2.5, 2.0, 125.0, 7.6
+        if min(x1, cx1) - max(x0, cx0) > 0.0 and min(y1, cy1) - max(y0, cy0) > 0.0:
+            return False, "Pisa la barra de calibración (50 mm)"
+    return True, "Posición válida"
+
+
+def validate_combined_offsets(
+    layout: BlueprintLayout,
+    cfg: BlueprintConfig,
+    delta_map: Dict[str, Tuple[float, float]],
+    custom_dims: Optional[List[CustomDimension]] = None,
+) -> Tuple[bool, str]:
+    """Validate simultaneous relative deltas across multiple units ('__ortho__' and secondary views)."""
+    if not layout or not layout.placed_views:
+        return False, "Sin vistas activas"
+
+    unit_entries: Dict[str, List[Tuple[PlacedView, Tuple[float, float, float, float]]]] = {}
+    for pv in layout.placed_views:
+        uk = _unit_key_for_view(pv.view.name)
+        dx, dy = delta_map.get(uk, (0.0, 0.0))
+        rx0, ry0, rx1, ry1 = view_clearance_rect(pv, cfg, custom_dims)
+        shifted = (rx0 + dx, ry0 + dy, rx1 + dx, ry1 + dy)
+        ok_b, reason_b = _check_single_rect_bounds(layout, cfg, *shifted)
+        if not ok_b:
+            return False, reason_b
+        unit_entries.setdefault(uk, []).append((pv, shifted))
+
+    gap_guard = 1.6
+    keys = list(unit_entries.keys())
+    for i in range(len(keys)):
+        for j in range(i + 1, len(keys)):
+            for _pv_a, ra in unit_entries[keys[i]]:
+                for pv_b, rb in unit_entries[keys[j]]:
+                    ov_x = min(ra[2], rb[2]) - max(ra[0], rb[0])
+                    ov_y = min(ra[3], rb[3]) - max(ra[1], rb[1])
+                    if ov_x > -gap_guard and ov_y > -gap_guard:
+                        return False, f"Se superpone con {pv_b.view.label}"
+    return True, "Posición válida"
+
+
+def _clamp_box_delta(
+    box: Tuple[float, float, float, float],
+    dx: float,
+    dy: float,
+    canvas_w: float,
+    canvas_h: float,
+    cfg: BlueprintConfig,
+    margin: float = 1.4,
+) -> Tuple[float, float]:
+    """Softly clamp (dx, dy) so box stays inside printable sheet bounds and below 50mm bar if touching top."""
+    x0, y0, x1, y1 = box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy
+    if x0 < margin:
+        dx += (margin - x0)
+    elif x1 > canvas_w - margin:
+        dx -= (x1 - (canvas_w - margin))
+    min_y = 8.0 if (cfg.show_calibration and (box[0] + dx) < 125.5) else margin
+    if y0 < min_y:
+        dy += (min_y - y0)
+    elif y1 > canvas_h - margin:
+        dy -= (y1 - (canvas_h - margin))
+    return round(dx, 2), round(dy, 2)
+
+
+def solve_view_move(
+    layout: BlueprintLayout,
+    cfg: BlueprintConfig,
+    moved_keys: List[str] | Tuple[str, ...] | set,
+    raw_dx: float,
+    raw_dy: float,
+    custom_dims: Optional[List[CustomDimension]] = None,
+) -> Tuple[bool, str, Dict[str, Tuple[float, float]]]:
+    """
+    Sims-style Smart Auto-Reflow solver.
+    Supports moving a single unit, multi-selected units together, soft magnetic margin clamping,
+    and automatic push/swap of colliding views when free room exists on the sheet.
+    Returns (ok, status_reason, relative_delta_map).
+    """
+    if not layout or not layout.placed_views or not moved_keys:
+        return False, "Sin vistas seleccionadas", {}
+
+    moved_set = {k for k in moved_keys}
+    base_unit_rects: Dict[str, List[Tuple[float, float, float, float]]] = {}
+    for pv in layout.placed_views:
+        uk = _unit_key_for_view(pv.view.name)
+        base_unit_rects.setdefault(uk, []).append(view_clearance_rect(pv, cfg, custom_dims))
+
+    active_moved = [k for k in moved_set if k in base_unit_rects]
+    if not active_moved:
+        return False, "Vista no disponible", {}
+
+    moved_union = _union_rect([r for k in active_moved for r in base_unit_rects[k]])
+    # Soft magnetic clamp within 34 mm of paper border; farther away intentionally turns Red
+    x0_r, y0_r, x1_r, y1_r = (
+        moved_union[0] + raw_dx,
+        moved_union[1] + raw_dy,
+        moved_union[2] + raw_dx,
+        moved_union[3] + raw_dy,
+    )
+    over_out = max(
+        1.0 - x0_r,
+        x1_r - (layout.canvas_w - 1.0),
+        1.0 - y0_r,
+        y1_r - (layout.canvas_h - 1.0),
+    )
+    if over_out > 34.0:
+        reason = "Invade el rótulo técnico (IRAM 4508)" if (y1_r > layout.canvas_h - 1.0 and not layout.is_mosaic) else "Fuera de los márgenes de la hoja"
+        return False, reason, {}
+
+    mdx, mdy = _clamp_box_delta(moved_union, raw_dx, raw_dy, layout.canvas_w, layout.canvas_h, cfg)
+    base_map: Dict[str, Tuple[float, float]] = {k: (mdx, mdy) for k in active_moved}
+    ok_direct, reason_direct = validate_combined_offsets(layout, cfg, base_map, custom_dims)
+    if ok_direct:
+        return True, "Posición válida", base_map
+
+    # Also verify moved_union itself fits on canvas at (mdx, mdy)
+    moved_shifted = (
+        moved_union[0] + mdx,
+        moved_union[1] + mdy,
+        moved_union[2] + mdx,
+        moved_union[3] + mdy,
+    )
+    ok_b, reason_b = _check_single_rect_bounds(layout, cfg, *moved_shifted)
+    if not ok_b:
+        return False, reason_b, {}
+
+    other_keys = [k for k in base_unit_rects if k not in moved_set]
+    if not other_keys:
+        return False, reason_direct, {}
+
+    best_sol: Optional[Dict[str, Tuple[float, float]]] = None
+    best_cost = 1e18
+
+    def _consider(cand_map: Dict[str, Tuple[float, float]]) -> None:
+        nonlocal best_sol, best_cost
+        ok_c, _ = validate_combined_offsets(layout, cfg, cand_map, custom_dims)
+        if not ok_c:
+            return
+        cost = sum(
+            math.hypot(dx, dy)
+            for k, (dx, dy) in cand_map.items()
+            if k not in moved_set
+        )
+        if cost < best_cost:
+            best_cost = cost
+            best_sol = dict(cand_map)
+
+    gap_p = 2.4
+    cw, ch = layout.canvas_w, layout.canvas_h
+
+    # Strategy 1: Push ALL non-dragged views together as a coherent block (clean top<->bottom or left<->right swap!)
+    other_union = _union_rect([r for k in other_keys for r in base_unit_rects[k]])
+    ou_cands = [
+        (moved_shifted[0] - gap_p - other_union[2], 0.0),
+        (moved_shifted[2] + gap_p - other_union[0], 0.0),
+        (0.0, moved_shifted[1] - gap_p - other_union[3]),
+        (0.0, moved_shifted[3] + gap_p - other_union[1]),
+        # Top/bottom swap preserving center or aligning flush to opposite edge
+        (0.0, 8.2 - other_union[1]),
+        (0.0, (ch - 1.5) - other_union[3]),
+        (1.5 - other_union[0], 0.0),
+        ((cw - 1.5) - other_union[2], 0.0),
+    ]
+    for odx, ody in ou_cands:
+        cdx, cdy = _clamp_box_delta(other_union, odx, ody, cw, ch, cfg)
+        cmap = dict(base_map)
+        for ok_k in other_keys:
+            cmap[ok_k] = (cdx, cdy)
+        _consider(cmap)
+
+    # Strategy 2: Per-unit cascade reflow + opposite-pocket swap (2 passes, trying secondary-first AND ortho-first)
+    sec_first = [k for k in other_keys if k != "__ortho__"] + ([ "__ortho__" ] if "__ortho__" in other_keys else [])
+    ort_first = ([ "__ortho__" ] if "__ortho__" in other_keys else []) + [k for k in other_keys if k != "__ortho__"]
+
+    def _unit_candidates_against(
+        uk: str,
+        obstacles: List[Tuple[float, float, float, float]],
+    ) -> List[Tuple[float, float]]:
+        ub = _union_rect(base_unit_rects[uk])
+        cands: List[Tuple[float, float]] = [(0.0, 0.0)]
+        obs_u = _union_rect(obstacles) if obstacles else ub
+        sub_rects = list(base_unit_rects[uk])
+        # Push each colliding sub-rect (crucial for L-shaped __ortho__!) away from each obstacle
+        for r in sub_rects:
+            for ob in obstacles:
+                for raw_x, raw_y in (
+                    (ob[0] - gap_p - r[2], 0.0),
+                    (ob[2] + gap_p - r[0], 0.0),
+                    (0.0, ob[1] - gap_p - r[3]),
+                    (0.0, ob[3] + gap_p - r[1]),
+                    (ob[0] - gap_p - r[2], ob[1] - gap_p - r[3]),
+                    (ob[2] + gap_p - r[0], ob[1] - gap_p - r[3]),
+                    (ob[0] - gap_p - r[2], ob[3] + gap_p - r[1]),
+                    (ob[2] + gap_p - r[0], ob[3] + gap_p - r[1]),
+                ):
+                    cx, cy = _clamp_box_delta(ub, raw_x, raw_y, cw, ch, cfg)
+                    cands.append((cx, cy))
+        # Union-level & sheet-edge pockets
+        for raw_x, raw_y in (
+            (obs_u[0] - gap_p - ub[2], 0.0),
+            (obs_u[2] + gap_p - ub[0], 0.0),
+            (0.0, obs_u[1] - gap_p - ub[3]),
+            (0.0, obs_u[3] + gap_p - ub[1]),
+            (1.6 - ub[0], 0.0),
+            ((cw - 1.6) - ub[2], 0.0),
+            (0.0, 8.2 - ub[1]),
+            (0.0, (ch - 1.6) - ub[3]),
+            (1.6 - ub[0], (ch - 1.6) - ub[3]),
+            ((cw - 1.6) - ub[2], (ch - 1.6) - ub[3]),
+            (1.6 - ub[0], 8.2 - ub[1]),
+            ((cw - 1.6) - ub[2], 12.0 - ub[1]),
+        ):
+            cx, cy = _clamp_box_delta(ub, raw_x, raw_y, cw, ch, cfg)
+            cands.append((cx, cy))
+        uniq: List[Tuple[float, float]] = []
+        for cx, cy in cands:
+            if not any(abs(cx - ux) < 0.4 and abs(cy - uy) < 0.4 for ux, uy in uniq):
+                uniq.append((cx, cy))
+        uniq.sort(key=lambda t: math.hypot(t[0], t[1]))
+        return uniq[:24]
+
+    def _search_reflow(order: List[str], depth: int, cur_map: Dict[str, Tuple[float, float]]) -> None:
+        if best_sol is not None and sum(math.hypot(dx, dy) for k, (dx, dy) in cur_map.items() if k not in moved_set) >= best_cost:
+            return
+        if depth >= len(order):
+            _consider(cur_map)
+            return
+        uk = order[depth]
+        # Obstacles are all already-placed units before uk in current tree + base_map
+        placed_keys = list(moved_set) + order[:depth]
+        obstacles: List[Tuple[float, float, float, float]] = []
+        for pk in placed_keys:
+            pdx, pdy = cur_map.get(pk, (0.0, 0.0))
+            for r in base_unit_rects[pk]:
+                obstacles.append((r[0] + pdx, r[1] + pdy, r[2] + pdx, r[3] + pdy))
+
+        for cx, cy in _unit_candidates_against(uk, obstacles):
+            ok_u = True
+            for r in base_unit_rects[uk]:
+                sr = (r[0] + cx, r[1] + cy, r[2] + cx, r[3] + cy)
+                ok_b, _ = _check_single_rect_bounds(layout, cfg, *sr)
+                if not ok_b:
+                    ok_u = False
+                    break
+                for ob in obstacles:
+                    if min(sr[2], ob[2]) - max(sr[0], ob[0]) > -1.6 and min(sr[3], ob[3]) - max(sr[1], ob[1]) > -1.6:
+                        ok_u = False
+                        break
+                if not ok_u:
+                    break
+            if ok_u:
+                nxt = dict(cur_map)
+                nxt[uk] = (cx, cy)
+                _search_reflow(order, depth + 1, nxt)
+
+    for ord_list in (sec_first, ort_first):
+        _search_reflow(ord_list, 0, dict(base_map))
+
+    # Strategy 3: Soft magnetic squeeze (nudge dragged unit slightly toward open margin when pocket is tight)
+    if best_sol is None:
+        squeeze_offsets = [
+            ((cw - 1.5) - moved_shifted[2], 0.0),
+            (1.5 - moved_shifted[0], 0.0),
+            (0.0, 8.2 - moved_shifted[1]),
+            (0.0, (ch - 1.5) - moved_shifted[3]),
+            (22.0, 0.0),
+            (-22.0, 0.0),
+            (0.0, -16.0),
+            (0.0, 16.0),
+        ]
+        for sx, sy in squeeze_offsets:
+            if abs(sx) < 0.5 and abs(sy) < 0.5:
+                continue
+            n_mdx, n_mdy = _clamp_box_delta(moved_union, mdx + sx, mdy + sy, cw, ch, cfg)
+            if abs(n_mdx - mdx) < 0.5 and abs(n_mdy - mdy) < 0.5:
+                continue
+            cand_base = {k: (n_mdx, n_mdy) for k in active_moved}
+            if validate_combined_offsets(layout, cfg, cand_base, custom_dims)[0]:
+                _consider(cand_base)
+                continue
+            # Also try pushing other_keys against this nudged moved position
+            n_moved_rects = [
+                (r[0] + n_mdx, r[1] + n_mdy, r[2] + n_mdx, r[3] + n_mdy)
+                for k in active_moved for r in base_unit_rects[k]
+            ]
+            for uk in sec_first:
+                for ux, uy in _unit_candidates_against(uk, n_moved_rects):
+                    cmap = dict(cand_base)
+                    cmap[uk] = (ux, uy)
+                    if len(other_keys) == 1:
+                        _consider(cmap)
+                    else:
+                        # Place remaining secondary units if any
+                        ok_partial = True
+                        cur_obs = list(n_moved_rects) + [
+                            (r[0] + ux, r[1] + uy, r[2] + ux, r[3] + uy)
+                            for r in base_unit_rects[uk]
+                        ]
+                        for rk in [x for x in sec_first if x != uk]:
+                            placed_rk = False
+                            for rx, ry in _unit_candidates_against(rk, cur_obs):
+                                test_m = dict(cmap)
+                                test_m[rk] = (rx, ry)
+                                if all(
+                                    _check_single_rect_bounds(layout, cfg, r[0] + rx, r[1] + ry, r[2] + rx, r[3] + ry)[0]
+                                    for r in base_unit_rects[rk]
+                                ):
+                                    cmap[rk] = (rx, ry)
+                                    placed_rk = True
+                                    break
+                            if not placed_rk:
+                                ok_partial = False
+                                break
+                        if ok_partial:
+                            _consider(cmap)
+                    if best_sol is not None:
+                        break
+                if best_sol is not None:
+                    break
+            if best_sol is not None:
+                break
+
+    if best_sol is not None:
+        has_push = any(
+            k not in moved_set and (abs(dx) > 0.2 or abs(dy) > 0.2)
+            for k, (dx, dy) in best_sol.items()
+        )
+        msg = "Auto-acomodo válido" if has_push else "Posición válida"
+        return True, msg, best_sol
+
+    return False, reason_direct, {}
