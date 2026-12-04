@@ -790,16 +790,18 @@ QPushButton#iconFlatBtn:pressed {
     background-color: #373c44;
 }
 QPushButton#tabAddBtn {
-    background-color: transparent;
-    border: none;
-    border-top-left-radius: 6px;
-    border-top-right-radius: 6px;
-    border-bottom-left-radius: 4px;
-    border-bottom-right-radius: 4px;
+    background-color: #22252a;
+    border: 1px solid #2e3136;
+    border-bottom: none;
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
+    border-bottom-left-radius: 0px;
+    border-bottom-right-radius: 0px;
     padding: 0px;
 }
 QPushButton#tabAddBtn:hover {
-    background-color: #2a2d33;
+    background-color: #2b2f36;
+    border-color: #3a3f48;
 }
 QPushButton#edgeExpandBtn {
     background-color: #222427;
@@ -1208,16 +1210,18 @@ QPushButton#iconFlatBtn:pressed {
     background-color: #cbd5e1;
 }
 QPushButton#tabAddBtn {
-    background-color: transparent;
-    border: none;
-    border-top-left-radius: 6px;
-    border-top-right-radius: 6px;
-    border-bottom-left-radius: 4px;
-    border-bottom-right-radius: 4px;
+    background-color: #e2e6ec;
+    border: 1px solid #d0d7de;
+    border-bottom: none;
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
+    border-bottom-left-radius: 0px;
+    border-bottom-right-radius: 0px;
     padding: 0px;
 }
 QPushButton#tabAddBtn:hover {
-    background-color: #e5e7eb;
+    background-color: #f8fafc;
+    border-color: #afb8c1;
 }
 QPushButton#edgeExpandBtn {
     background-color: #fafafa;
@@ -5637,7 +5641,7 @@ class MainWindow(QMainWindow):
         tab_strip.setObjectName("tabStripBar")
         tab_strip_lay = QHBoxLayout(tab_strip)
         tab_strip_lay.setContentsMargins(8, 4, 8, 0)
-        tab_strip_lay.setSpacing(4)
+        tab_strip_lay.setSpacing(0)
 
         self.tab_bar = QTabBar()
         self.tab_bar.setObjectName("workspaceTabBar")
@@ -5652,16 +5656,16 @@ class MainWindow(QMainWindow):
         self.tab_bar.tabCloseRequested.connect(self._on_close_tab)
         self.tab_bar.tabBarDoubleClicked.connect(self._on_rename_tab)
         self.tab_bar.tabMoved.connect(self._on_tab_moved)
-        tab_strip_lay.addWidget(self.tab_bar, 0)
+        tab_strip_lay.addWidget(self.tab_bar, 0, Qt.AlignBottom)
 
         self.btn_new_tab = QPushButton("")
         self.btn_new_tab.setObjectName("tabAddBtn")
-        self.btn_new_tab.setFixedSize(28, 25)
+        self.btn_new_tab.setFixedSize(30, 26)
         self.btn_new_tab.setIconSize(QSize(13, 13))
         self.btn_new_tab.setCursor(Qt.PointingHandCursor)
         self.btn_new_tab.setToolTip("Nueva pestaña vacía (Ctrl+T)")
         self.btn_new_tab.clicked.connect(self._on_new_tab)
-        tab_strip_lay.addWidget(self.btn_new_tab, 0)
+        tab_strip_lay.addWidget(self.btn_new_tab, 0, Qt.AlignBottom)
 
         tab_strip_lay.addStretch(1)
 
@@ -5669,7 +5673,7 @@ class MainWindow(QMainWindow):
         self.btn_dup_tab.setObjectName("flatBtn")
         self.btn_dup_tab.setToolTip("Duplicar la pestaña actual para probar otra variante (comparte el modelo 3D sin consumir más RAM)")
         self.btn_dup_tab.clicked.connect(lambda: self._on_duplicate_tab(switch_to_new=True))
-        tab_strip_lay.addWidget(self.btn_dup_tab, 0)
+        tab_strip_lay.addWidget(self.btn_dup_tab, 0, Qt.AlignVCenter)
         right_lay.addWidget(tab_strip)
 
         nav_frame = QFrame()
@@ -6258,6 +6262,8 @@ class MainWindow(QMainWindow):
         self.tab_bar.addTab(t.title)
         self.tab_bar.setCurrentIndex(0)
         self.tab_bar.blockSignals(False)
+        self._sync_tab_bar_geometry()
+        QTimer.singleShot(0, self._sync_tab_bar_geometry)
 
     def _save_active_tab_state(self):
         t = self._active_tab()
@@ -6423,6 +6429,8 @@ class MainWindow(QMainWindow):
         self.tab_bar.setCurrentIndex(new_idx)
         self._switching_tab = False
         self._load_tab_state(new_idx)
+        self._sync_tab_bar_geometry()
+        QTimer.singleShot(0, self._sync_tab_bar_geometry)
         self._set_status(f"Nueva pestaña creada: {t.title}.")
 
     def _on_duplicate_tab(self, switch_to_new: bool = True) -> TabState:
@@ -6471,6 +6479,8 @@ class MainWindow(QMainWindow):
             self._load_tab_state(new_idx)
         elif self.btn_compare.isChecked():
             self._populate_compare_selector()
+        self._sync_tab_bar_geometry()
+        QTimer.singleShot(0, self._sync_tab_bar_geometry)
         self._set_status(f"Pestaña duplicada: {dup.title}.")
         return dup
 
@@ -6497,6 +6507,8 @@ class MainWindow(QMainWindow):
             t.need_fit = True
             self.tab_bar.setTabText(0, t.title)
             self._load_tab_state(0)
+            self._sync_tab_bar_geometry()
+            QTimer.singleShot(0, self._sync_tab_bar_geometry)
             self._set_status("Pestaña reiniciada.")
             return
 
@@ -6508,6 +6520,8 @@ class MainWindow(QMainWindow):
         new_idx = self.tab_bar.currentIndex()
         self._switching_tab = False
         self._load_tab_state(max(0, min(new_idx, len(self._tabs) - 1)))
+        self._sync_tab_bar_geometry()
+        QTimer.singleShot(0, self._sync_tab_bar_geometry)
         if self.btn_compare.isChecked():
             if len(self._tabs) < 2:
                 self.btn_compare.setChecked(False)
@@ -6524,6 +6538,8 @@ class MainWindow(QMainWindow):
             t.title = name.strip()
             t.custom_title = True
             self.tab_bar.setTabText(idx, t.title)
+            self._sync_tab_bar_geometry()
+            QTimer.singleShot(0, self._sync_tab_bar_geometry)
             if self.btn_compare.isChecked():
                 self._populate_compare_selector()
                 self._refresh_compare_view()
@@ -6908,6 +6924,8 @@ class MainWindow(QMainWindow):
                 qss = qss + "\n" + COMPACT_QSS_OVERRIDE
             app.setStyleSheet(qss)
         self._refresh_vector_icons()
+        self._sync_tab_bar_geometry()
+        QTimer.singleShot(0, self._sync_tab_bar_geometry)
         lang = self.app_settings.get("language", "es")
         self.btn_ui_theme.setText("☾" if self.ui_light_mode else "☀")
         self.btn_ui_theme.setToolTip(_tr(lang, "theme_to_dark" if self.ui_light_mode else "theme_to_light"))
@@ -7083,12 +7101,34 @@ class MainWindow(QMainWindow):
             self._set_status(f"Autoguardado completado ({len(written)} plano/s).")
         return written
 
+    def _sync_tab_bar_geometry(self):
+        """Clamp QTabBar width to its actual tabs so '+' hugs the last tab with zero phantom gap."""
+        if not hasattr(self, "tab_bar") or not hasattr(self, "btn_new_tab"):
+            return
+        self.tab_bar.setMaximumWidth(16777215)
+        self.tab_bar.updateGeometry()
+        n = self.tab_bar.count()
+        if n <= 0:
+            self.btn_new_tab.setFixedSize(30, 26)
+            return
+        r_last = self.tab_bar.tabRect(n - 1)
+        if r_last.width() > 0:
+            exact_w = max(40, r_last.right() + 4)
+            tab_h = max(25, r_last.height())
+        else:
+            exact_w = max(40, sum(self.tab_bar.tabSizeHint(i).width() for i in range(n)) + 4)
+            tab_h = max(25, self.tab_bar.tabSizeHint(0).height())
+        self.tab_bar.setMaximumWidth(exact_w)
+        self.btn_new_tab.setFixedSize(30, tab_h)
+
     def _update_tab_title_display(self, idx: int):
         if not (0 <= idx < len(self._tabs)):
             return
         t = self._tabs[idx]
         suffix = " *" if (t.project_path and t.project_dirty) else ""
         self.tab_bar.setTabText(idx, f"{t.title}{suffix}")
+        self._sync_tab_bar_geometry()
+        QTimer.singleShot(0, self._sync_tab_bar_geometry)
 
     def _mark_active_tab_dirty(self):
         if self._switching_tab or self._restoring_project_clean:
@@ -7804,6 +7844,7 @@ class MainWindow(QMainWindow):
                     bg_tab.title = model.filename
                     tidx = self._tabs.index(bg_tab)
                     self.tab_bar.setTabText(tidx, bg_tab.title)
+                self._sync_tab_bar_geometry()
                 self._hide_progress_ui()
                 self._set_status(f"Modelo cargado en pestaña «{bg_tab.title}».")
             return
@@ -7879,6 +7920,7 @@ class MainWindow(QMainWindow):
                 if not cur_tab.custom_title:
                     cur_tab.title = model.filename
                     self.tab_bar.setTabText(self._active_tab_idx, cur_tab.title)
+                self._sync_tab_bar_geometry()
             self._just_loaded_model = True
             self.custom_dims.clear()
             self.rot_deg = [0, 0, 0]
