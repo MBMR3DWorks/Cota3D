@@ -4,6 +4,29 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [v1.1.0] — 2026-12-04
+
+### Novedades principales
+- **Ventana dedicada de Ajustes y Configuración (`⚙` / `Ctrl+,`):**
+  - **Separación clara respecto de Ayuda (`?`):** *Ajustes* concentra toda la configuración de la aplicación dividida en **6 secciones** (*General e Interfaz*, *Usabilidad y Lienzo*, *Atajos de teclado*, *Predeterminados*, *Rendimiento y 3D*, *Diagnóstico y Respaldo*), mientras que *Ayuda* queda enfocada en guía visual, referencia rápida y créditos (con accesos directos a Ajustes).
+  - **General, Idioma y Apariencia:** Selector en vivo entre **Español / English**, tema **Oscuro / Claro / Seguir sistema operativo**, **modo compacto de interfaz**, recordar ventana/última carpeta, y confirmaciones opcionales al cerrar con cotas o restaurar parámetros.
+  - **Usabilidad y Lienzo:** Sensibilidad de rueda para zoom (`1.05×–1.40×`), invertir dirección de zoom, botón de paneo (`Izquierdo o medio` / `Solo medio` / `Derecho o medio`), toggles para protección de rueda en panel lateral y restauración por clic medio, radio OSNAP configurable (`6–30 px`), modo **OSNAP siempre activo**, y precisión de cotas de **`0` a `3` decimales**.
+  - **Atajos de teclado (`27` acciones):** Tabla editable trasladada a *Ajustes* con nueva acción `Abrir Ajustes (Ctrl+,)` y buscador instantáneo sin tildes.
+  - **Predeterminados de trabajo:** Norma (`ISO`/`ANSI`), hoja habitual, unidad de cotas, formato de rótulo, calibración fija de impresora (`X%`/`Y%`), autor y encabezado por defecto aplicables a pestañas nuevas o al plano actual.
+  - **Rendimiento y Motor 3D:** Calidad de vista previa en lienzo (*Alta*, *Balanceada*, *Rápida*), límite de caché LRU en RAM (`16–160` hojas), suavizado rápido durante paneo, y umbrales configurables para modelos gigantes y aviso de mallas pesadas.
+  - **Diagnóstico, Logs y Respaldo:** Control de nivel de log, tamaño máximo por archivo (`128–4096 KB`), retención (`2–50` sesiones), limpieza de logs antiguos, **Exportar / Importar `config.json`** y restablecimiento total a fábrica.
+
+### Artefactos incluidos (`release/v1.1.0/`)
+- `Instalar_Cota3D_v1.1.0.exe` *(Instalador Windows x64)*
+- `Cota3D_v1.1.0_Portable_Win64.zip` *(Portable Windows x64)*
+- `Cota3D_v1.1.0_Linux_x64.tar.gz` *(Portable Linux x64)*
+- `Cota3D_v1.1.0_Linux_Kit.zip` *(Código fuente + instalador para Linux)*
+- `Cota3D_v1.1.0_macOS_AppleSilicon.dmg` *(macOS M1/M2/M3/M4)*
+- `Cota3D_v1.1.0_macOS_Intel.dmg` *(macOS x86_64)*
+- `RELEASE_NOTES.md` y `SHA256SUMS.txt`
+
+---
+
 ## [v1.0.1] — 2026-12-04
 
 ### Novedades principales

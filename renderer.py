@@ -347,7 +347,7 @@ def _draw_placed_view(
                 pv.y + pv.h + 5.5,
                 pv.x + pv.w,
                 pv.y + pv.h + 5.5,
-                format_dim_value(v.width, cfg.dim_unit),
+                format_dim_value(v.width, cfg.dim_unit, decimals=getattr(cfg, "dim_decimals", 2)),
                 theme["dim"],
                 line_w=cfg.dim_width_mm,
                 text_mm=cfg.dim_text_mm,
@@ -360,7 +360,7 @@ def _draw_placed_view(
                 pv.y,
                 pv.x - 5.5,
                 pv.y + pv.h,
-                format_dim_value(v.height, cfg.dim_unit),
+                format_dim_value(v.height, cfg.dim_unit, decimals=getattr(cfg, "dim_decimals", 2)),
                 theme["dim"],
                 line_w=cfg.dim_width_mm,
                 text_mm=cfg.dim_text_mm,
@@ -527,7 +527,7 @@ def _draw_radial_dim(
     ah = aw * 0.22  # IRAM 4513 ~4:1 sleek filled arrow
     prefix = "Ø " if is_diam else "R "
     u = getattr(cd, "unit", "") or cfg.dim_unit
-    txt = cd.label.strip() if cd.label.strip() else format_dim_value(cd.dist_mm, u, prefix)
+    txt = cd.label.strip() if cd.label.strip() else format_dim_value(cd.dist_mm, u, prefix, decimals=getattr(cfg, "dim_decimals", 2))
 
     p.save()
     # 1) Small center crosshair (+) per IRAM 4513 Fig. IV-25 / IV-26 / IV-28
@@ -677,7 +677,7 @@ def _draw_custom_dim(
     p.translate(lx, ly)
     p.rotate(angle_deg)
     u = getattr(cd, "unit", "") or cfg.dim_unit
-    txt = cd.label.strip() if cd.label.strip() else format_dim_value(cd.dist_mm, u)
+    txt = cd.label.strip() if cd.label.strip() else format_dim_value(cd.dist_mm, u, decimals=getattr(cfg, "dim_decimals", 2))
     _draw_text_mm(
         p,
         0.0,

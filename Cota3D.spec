@@ -105,8 +105,8 @@ if is_mac:
         info_plist={
             "CFBundleName": "Cota3D",
             "CFBundleDisplayName": "Cota3D",
-            "CFBundleShortVersionString": "1.0.1",
-            "CFBundleVersion": "1.0.1",
+            "CFBundleShortVersionString": "1.1.0",
+            "CFBundleVersion": "1.1.0",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
             "CFBundleDocumentTypes": [

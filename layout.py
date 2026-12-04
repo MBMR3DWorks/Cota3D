@@ -28,16 +28,17 @@ PAPER_SIZES_MM: Dict[str, Tuple[float, float]] = {
 }
 
 
-def format_dim_value(val_mm: float, unit: str = "mm", prefix: str = "") -> str:
+def format_dim_value(val_mm: float, unit: str = "mm", prefix: str = "", decimals: int = 2) -> str:
     """Format a length/radius/diameter (stored in mm) into the chosen display unit."""
+    prec = max(0, min(3, int(decimals)))
     u = (unit or "mm").lower()
     if u == "cm":
-        return f"{prefix}{val_mm / 10.0:.2f} cm"
+        return f"{prefix}{val_mm / 10.0:.{prec}f} cm"
     if u == "m":
-        return f"{prefix}{val_mm / 1000.0:.3f} m"
+        return f"{prefix}{val_mm / 1000.0:.{min(4, prec + 1)}f} m"
     if u == "in":
-        return f"{prefix}{val_mm / 25.4:.2f} in"
-    return f"{prefix}{val_mm:.2f} mm"
+        return f"{prefix}{val_mm / 25.4:.{prec}f} in"
+    return f"{prefix}{val_mm:.{prec}f} mm"
 
 
 @dataclass
@@ -105,6 +106,7 @@ class BlueprintConfig:
     # Interactive user-stamped measurements
     custom_dims: List[CustomDimension] = field(default_factory=list)
     dim_unit: str = "mm"           # Display unit for all dimensions: "mm", "cm", "m", "in"
+    dim_decimals: int = 2          # Precision decimals for displayed dimensions (0..3)
 
 
 @dataclass

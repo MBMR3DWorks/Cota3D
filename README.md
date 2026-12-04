@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versi%C3%B3n-1.0.1-2f6feb?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Versi%C3%B3n-1.1.0-2f6feb?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux%20%7C%20macOS-2b7a5b?style=flat-square" alt="Platforms" />
   <img src="https://img.shields.io/badge/CAD%20%26%20Mallas-STEP%20%7C%20STL%20%7C%20OBJ%20%7C%203MF%20%7C%20GLB%20%7C%20KN5-4b5563?style=flat-square" alt="Formats" />
   <img src="https://img.shields.io/badge/Licencia-MIT-64748b?style=flat-square" alt="License" />
@@ -36,9 +36,13 @@ Ideal para:
 | :---: | :---: |
 | ![Blueprint y Corte A-A](docs/screenshot_02_blueprint_section_light.jpg) | ![Toyota Cressida KN5 en CAD Oscuro](docs/screenshot_03_kn5_cressida_cad_dark.jpg) |
 
-| Pantalla inicial (arrastrar o hacer clic) | Guía rápida y Acerca de (`?`) |
+| Pantalla inicial (arrastrar o hacer clic) | Ventana de Ajustes y Configuración (`⚙`) |
 | :---: | :---: |
-| ![Pantalla inicial](docs/screenshot_04_welcome_screen.png) | ![Ayuda y Acerca de Cota3D](docs/screenshot_05_about_guide.png) |
+| ![Pantalla inicial](docs/screenshot_04_welcome_screen.png) | ![Ajustes y Configuración Cota3D](docs/screenshot_06_settings.png) |
+
+| Guía rápida y Acerca de (`?`) | Modo Comparar alineado lado a lado |
+| :---: | :---: |
+| ![Ayuda y Acerca de Cota3D](docs/screenshot_05_about_guide.png) | ![Modo Comparar](assets/help_comparar.png) |
 
 ---
 
@@ -64,12 +68,14 @@ Ideal para:
   - **Rótulo técnico editable** (Compacto `14 mm` o IRAM 4508 `22 mm`) con memoria automática entre sesiones, grosores IRAM 4502 configurables y calibración fina de impresora (`X%` / `Y%`).
   - **Exportación e Impresión directa (`Ctrl+P`):** **PDF Vectorial 1:1** (600 DPI), **PNG 300 / 150 DPI** y **SVG Vectorial**.
   - Interfaz moderna con **Modo Oscuro / Modo Claro**, panel lateral colapsable (`Ctrl+B`), HUD flotante (`Info / Coords`), recuadro inicial clickeable y guía rápida integrada (`?`).
+- **Ventana dedicada de Ajustes y Configuración (`⚙` / `Ctrl+,`):**
+  - **6 secciones especializadas:** *General e Interfaz* (idioma **Español / English**, tema Oscuro / Claro / **Seguir al sistema**, **modo compacto**, confirmaciones y memoria de sesión), *Usabilidad y Lienzo* (sensibilidad de zoom, invertir rueda, botón de paneo, toggles de rueda lateral/clic medio, radio e imán OSNAP siempre activo, precisión de `0` a `3` decimales en cotas), *Atajos de teclado*, *Predeterminados de trabajo* (norma, papel, unidad, calibración fija, autor y encabezado), *Rendimiento y 3D* (calidad de vista previa, caché LRU de hojas, suavizado rápido y umbrales de modelos grandes/mallas) y *Diagnóstico y Respaldo* (nivel/tamaño/retención de logs y exportar/importar `config.json`).
 - **Indicadores de parámetros modificados, buscador y protección UX:**
   - **Buscador de propiedades tipo Orca Slicer (`🔍` / `Ctrl+F`):** filtrá cualquier parámetro por nombre o palabra clave sin importar tildes; al elegirlo, expande su bloque, hace scroll automático y parpadea para ubicarlo al instante.
   - Cada parámetro cambiado respecto al valor de fábrica se marca en **naranja** junto a un botón **`↺` clickeable** para restaurarlo (y botón **`↺`** arriba de *Propiedades* para restaurar todo a fábrica de una vez).
   - Protección de rueda del mouse en el panel lateral y **clic medio** sobre cualquier control para restaurarlo a fábrica.
 - **Atajos de teclado de fábrica y personalizables:**
-  - **26 acciones mapeables** (abrir, imprimir, exportar PDF/PNG/SVG, zoom `Ctrl++` / `Ctrl+-` / `Ctrl+0`, ajustar vista, nueva/duplicar/cerrar pestaña, comparar, acotar, buscar, tema y más) editables en vivo desde **Ayuda (`?`) → Atajos y Controles** con detección de conflictos y guardado automático.
+  - **27 acciones mapeables** (abrir, imprimir, exportar PDF/PNG/SVG, zoom `Ctrl++` / `Ctrl+-` / `Ctrl+0`, ajustar vista, nueva/duplicar/cerrar pestaña, comparar, acotar, buscar, Ajustes `Ctrl+,`, tema y más) editables en vivo desde **Ajustes (`⚙`) → Atajos de teclado** con buscador en vivo, detección de conflictos y guardado automático.
 - **Espacio de trabajo Multitab y Modo Comparar alineado:**
   - Múltiples pestañas dentro del mismo proyecto (`+` `Ctrl+T`, `⧉ Duplicar` compartiendo el modelo 3D sin duplicar RAM, doble clic para renombrar).
   - **Comparar lado a lado** con barra superior única (`A vs B`), **planos A y B perfectamente alineados horizontal y verticalmente** (`Alinear ambos`), **zoom y paneo sincronizados** más tabla en vivo con diferencias (`Δ mm` y `%`) de dimensiones y cotas manuales.
@@ -79,11 +85,11 @@ Ideal para:
 ## Descarga rápida (sin instalar Python)
 
 Andá a la sección **[Releases](../../releases)** y bajá la versión para tu sistema:
-- **Windows (Instalador):** `Instalar_Cota3D_v1.0.1.exe`
-- **Windows (Portable):** `Cota3D_v1.0.1_Portable_Win64.zip` *(descomprimir y ejecutar `Cota3D.exe`)*
-- **Linux x86_64 (Portable — Debian, Ubuntu, Bazzite, Fedora, Arch):** `Cota3D_v1.0.1_Linux_x64.tar.gz` *(descomprimir y correr `./instalar_icono.sh` para agregar el ícono al menú)*
-- **macOS Apple Silicon (M1 / M2 / M3 / M4):** `Cota3D_v1.0.1_macOS_AppleSilicon.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
-- **macOS Intel (x86_64):** `Cota3D_v1.0.1_macOS_Intel.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
+- **Windows (Instalador):** `Instalar_Cota3D_v1.1.0.exe`
+- **Windows (Portable):** `Cota3D_v1.1.0_Portable_Win64.zip` *(descomprimir y ejecutar `Cota3D.exe`)*
+- **Linux x86_64 (Portable — Debian, Ubuntu, Bazzite, Fedora, Arch):** `Cota3D_v1.1.0_Linux_x64.tar.gz` *(descomprimir y correr `./instalar_icono.sh` para agregar el ícono al menú)*
+- **macOS Apple Silicon (M1 / M2 / M3 / M4):** `Cota3D_v1.1.0_macOS_AppleSilicon.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
+- **macOS Intel (x86_64):** `Cota3D_v1.1.0_macOS_Intel.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
 
 > **Nota para macOS:** Al no contar con firma paga/notarización de Apple Developer, la primera vez podés abrirla con **Clic derecho → Abrir → Abrir**, o ejecutando en Terminal: `xattr -cr /Applications/Cota3D.app`.
 

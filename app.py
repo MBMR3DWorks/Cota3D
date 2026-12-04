@@ -32,6 +32,7 @@ from PySide6.QtGui import (
     QDragEnterEvent,
     QDropEvent,
     QFont,
+    QGuiApplication,
     QIcon,
     QKeySequence,
     QLinearGradient,
@@ -54,6 +55,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QInputDialog,
     QKeySequenceEdit,
@@ -71,6 +73,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
     QStatusBar,
     QHeaderView,
     QTabBar,
@@ -132,7 +135,7 @@ else:
     CONFIG_PATH = os.path.join(APP_DIR, "config.json")
     ASSETS_DIR = os.path.join(APP_DIR, "assets")
     LOGO_PNG_PATH = os.path.join(ASSETS_DIR, "logo_256.png")
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.1.0"
 HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
     ("open_file", "Archivo", "Abrir modelo 3D", "Ctrl+O"),
     ("print_plan", "Archivo", "Imprimir plano 1:1", "Ctrl+P"),
@@ -159,6 +162,7 @@ HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
     ("toggle_sidebar", "Interfaz", "Mostrar/ocultar panel lateral", "Ctrl+B"),
     ("reset_all_params", "Interfaz", "Restaurar todos los parámetros a fábrica", ""),
     ("toggle_theme", "Interfaz", "Alternar tema claro / oscuro", "Ctrl+Shift+L"),
+    ("open_settings", "Interfaz", "Abrir Ajustes / Configuración", "Ctrl+,"),
     ("open_help", "Interfaz", "Abrir Ayuda y Acerca de Cota3D", "F1"),
 ]
 
@@ -199,6 +203,201 @@ FACTORY_PREFS: Dict[str, Any] = {
     "dim_w": 0.22,
     "dim_txt": 2.6,
 }
+
+APP_SETTINGS_DEFAULTS: Dict[str, Any] = {
+    # General / UI
+    "language": "es",
+    "ui_theme_mode": "dark",          # "dark", "light", "system"
+    "ui_compact": False,
+    "remember_window": True,
+    "remember_last_dir": True,
+    "confirm_close_with_dims": False,
+    "confirm_reset_all": False,
+    # Usability / Canvas
+    "zoom_sensitivity": 1.15,
+    "invert_zoom": False,
+    "pan_button": "left_or_middle",   # "left_or_middle", "middle_only", "right_or_middle"
+    "middle_click_reset": True,
+    "sidebar_wheel_protect": True,
+    "osnap_radius_px": 14,
+    "osnap_always_on": False,
+    "dim_decimals": 2,
+    # Work Defaults
+    "default_standard": 0,
+    "default_paper": "A4",
+    "default_dim_unit": 0,
+    "default_tb_style": 0,
+    "default_cal_x": 100.0,
+    "default_cal_y": 100.0,
+    "default_author": "",
+    "default_header": "COTA3D — PLANO TÉCNICO",
+    # Performance / 3D
+    "preview_quality": "high",        # "fast", "balanced", "high"
+    "tile_cache_limit": 48,
+    "fast_pan_aa": False,
+    "large_model_guard": "auto",      # "auto", "ask", "off"
+    "large_model_tile_threshold": 20,
+    "mesh_warn_triangles": 250000,
+    # Diagnostics
+    "log_max_kb": 512,
+    "log_retention_files": 10,
+}
+
+
+def normalize_app_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Merge raw config app_settings dict onto defaults with type & range clamping."""
+    s = dict(APP_SETTINGS_DEFAULTS)
+    if isinstance(raw, dict):
+        for k in s:
+            if k in raw:
+                s[k] = raw[k]
+    s["language"] = "en" if str(s["language"]).lower() == "en" else "es"
+    if s["ui_theme_mode"] not in ("dark", "light", "system"):
+        s["ui_theme_mode"] = "dark"
+    s["ui_compact"] = bool(s["ui_compact"])
+    s["remember_window"] = bool(s["remember_window"])
+    s["remember_last_dir"] = bool(s["remember_last_dir"])
+    s["confirm_close_with_dims"] = bool(s["confirm_close_with_dims"])
+    s["confirm_reset_all"] = bool(s["confirm_reset_all"])
+    try:
+        s["zoom_sensitivity"] = max(1.05, min(1.40, float(s["zoom_sensitivity"])))
+    except Exception:
+        s["zoom_sensitivity"] = 1.15
+    s["invert_zoom"] = bool(s["invert_zoom"])
+    if s["pan_button"] not in ("left_or_middle", "middle_only", "right_or_middle"):
+        s["pan_button"] = "left_or_middle"
+    s["middle_click_reset"] = bool(s["middle_click_reset"])
+    s["sidebar_wheel_protect"] = bool(s["sidebar_wheel_protect"])
+    try:
+        s["osnap_radius_px"] = max(6, min(30, int(s["osnap_radius_px"])))
+    except Exception:
+        s["osnap_radius_px"] = 14
+    s["osnap_always_on"] = bool(s["osnap_always_on"])
+    try:
+        s["dim_decimals"] = max(0, min(3, int(s["dim_decimals"])))
+    except Exception:
+        s["dim_decimals"] = 2
+    s["default_standard"] = 1 if int(s.get("default_standard", 0)) == 1 else 0
+    if s["default_paper"] not in PAPER_SIZES_MM:
+        s["default_paper"] = "A4"
+    try:
+        s["default_dim_unit"] = max(0, min(3, int(s["default_dim_unit"])))
+    except Exception:
+        s["default_dim_unit"] = 0
+    s["default_tb_style"] = 1 if int(s.get("default_tb_style", 0)) == 1 else 0
+    try:
+        s["default_cal_x"] = max(80.0, min(120.0, float(s["default_cal_x"])))
+    except Exception:
+        s["default_cal_x"] = 100.0
+    try:
+        s["default_cal_y"] = max(80.0, min(120.0, float(s["default_cal_y"])))
+    except Exception:
+        s["default_cal_y"] = 100.0
+    s["default_author"] = str(s.get("default_author", "") or "")
+    s["default_header"] = str(s.get("default_header", "COTA3D — PLANO TÉCNICO") or "COTA3D — PLANO TÉCNICO")
+    if s["preview_quality"] not in ("fast", "balanced", "high"):
+        s["preview_quality"] = "high"
+    try:
+        s["tile_cache_limit"] = max(16, min(160, int(s["tile_cache_limit"])))
+    except Exception:
+        s["tile_cache_limit"] = 48
+    s["fast_pan_aa"] = bool(s["fast_pan_aa"])
+    if s["large_model_guard"] not in ("auto", "ask", "off"):
+        s["large_model_guard"] = "auto"
+    try:
+        s["large_model_tile_threshold"] = max(10, min(100, int(s["large_model_tile_threshold"])))
+    except Exception:
+        s["large_model_tile_threshold"] = 20
+    try:
+        s["mesh_warn_triangles"] = max(0, min(5000000, int(s["mesh_warn_triangles"])))
+    except Exception:
+        s["mesh_warn_triangles"] = 250000
+    try:
+        s["log_max_kb"] = max(128, min(4096, int(s["log_max_kb"])))
+    except Exception:
+        s["log_max_kb"] = 512
+    try:
+        s["log_retention_files"] = max(2, min(50, int(s["log_retention_files"])))
+    except Exception:
+        s["log_retention_files"] = 10
+    return s
+
+
+I18N_UI: Dict[str, Dict[str, str]] = {
+    "es": {
+        "open": "Abrir",
+        "no_model": "Ningún modelo cargado",
+        "print": "Imprimir",
+        "export": "Exportar  ▾",
+        "settings": "Ajustes y Configuración",
+        "help": "Guía de ayuda y Acerca de Cota3D",
+        "theme_to_light": "Cambiar a modo claro",
+        "theme_to_dark": "Cambiar a modo oscuro",
+        "sidebar_hdr": "PROPIEDADES",
+        "sec_parts": "Piezas / Cuerpos del Modelo",
+        "sec_views": "Vistas Ortográficas",
+        "sec_rotation": "Rotación del Modelo (±90°)",
+        "sec_section": "Corte / Sección (A-A)",
+        "sec_page": "Escala, Hoja y Auto-Tiling",
+        "sec_title_block": "Rótulo Técnico (IRAM 4508)",
+        "sec_lines": "Grosores de Línea (IRAM 4502)",
+        "sec_style": "Estilo, Unidades y Malla 3D",
+        "fit_view": "Ajustar vista",
+        "mosaic": "Vista: Mosaico",
+        "single_page": "Vista: Hoja individual",
+        "hud": "Info / Coords",
+        "measure": "Acotar (3 clics)",
+        "radial": "Ø / R",
+        "cotas": "Cotas",
+        "compare": "Comparar",
+        "prev": "‹ Anterior",
+        "next": "Siguiente ›",
+        "duplicate": "⧉ Duplicar",
+        "cotas_hdr": "COTAS MANUALES",
+        "compare_hdr": "COMPARATIVA DE DIMENSIONES Y COTAS",
+        "fit_both": "Alinear ambos",
+        "sync_view": "Sincronizar zoom/paneo",
+    },
+    "en": {
+        "open": "Open",
+        "no_model": "No model loaded",
+        "print": "Print",
+        "export": "Export  ▾",
+        "settings": "Settings & Preferences",
+        "help": "Help Guide & About Cota3D",
+        "theme_to_light": "Switch to light mode",
+        "theme_to_dark": "Switch to dark mode",
+        "sidebar_hdr": "PROPERTIES",
+        "sec_parts": "Model Parts / Bodies",
+        "sec_views": "Orthographic Views",
+        "sec_rotation": "Model Rotation (±90°)",
+        "sec_section": "Section Cut (A-A)",
+        "sec_page": "Scale, Sheet & Auto-Tiling",
+        "sec_title_block": "Title Block (IRAM 4508)",
+        "sec_lines": "Line Weights (IRAM 4502)",
+        "sec_style": "Style, Units & 3D Mesh",
+        "fit_view": "Fit View",
+        "mosaic": "View: Mosaic",
+        "single_page": "View: Single Sheet",
+        "hud": "Info / Coords",
+        "measure": "Dimension (3-click)",
+        "radial": "Ø / R",
+        "cotas": "Dimensions",
+        "compare": "Compare",
+        "prev": "‹ Prev",
+        "next": "Next ›",
+        "duplicate": "⧉ Duplicate",
+        "cotas_hdr": "MANUAL DIMENSIONS",
+        "compare_hdr": "DIMENSIONS & MEASUREMENTS COMPARISON",
+        "fit_both": "Align both",
+        "sync_view": "Sync zoom/pan",
+    },
+}
+
+
+def _tr(lang: str, key: str) -> str:
+    l = "en" if lang == "en" else "es"
+    return I18N_UI.get(l, I18N_UI["es"]).get(key, I18N_UI["es"].get(key, key))
 
 SUPPORTED_EXTS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".stl", ".obj", ".3mf", ".glb", ".gltf", ".kn5", ".ply")
 LOG_DIR = os.path.join(os.path.dirname(CONFIG_PATH), "logs")
@@ -334,17 +533,54 @@ def log_event(level: str, msg: str) -> None:
         pass
 
 
+def configure_logging(max_kb: int = 512, retention_files: int = 10) -> None:
+    """Update log rotation threshold (KB) and maximum retained session log files."""
+    global LOG_MAX_FILE_BYTES, LOG_RETENTION_MAX_FILES
+    with _LOG_LOCK:
+        LOG_MAX_FILE_BYTES = max(128, min(4096, int(max_kb))) * 1024
+        LOG_RETENTION_MAX_FILES = max(2, min(50, int(retention_files)))
+        _prune_old_logs_locked(LOG_RETENTION_MAX_FILES)
+
+
+def clear_old_logs() -> int:
+    """Delete previous session logs in LOG_DIR while keeping the active session log intact."""
+    removed = 0
+    with _LOG_LOCK:
+        try:
+            if not os.path.isdir(LOG_DIR):
+                return 0
+            cur_abs = os.path.abspath(LOG_PATH) if LOG_PATH else ""
+            for name in os.listdir(LOG_DIR):
+                if name.startswith("cota3d_") and name.endswith(".log"):
+                    full = os.path.abspath(os.path.join(LOG_DIR, name))
+                    if full == cur_abs and _FAULT_LOG_FH is not None and not _FAULT_LOG_FH.closed:
+                        continue
+                    try:
+                        os.remove(full)
+                        removed += 1
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+    return removed
+
+
 def setup_error_logging(level: Optional[str] = None) -> str:
     """Enable Python/Qt/native crash logging into per-session files inside logs/."""
-    global _LOG_LEVEL, _LOGGING_READY
+    global _LOG_LEVEL, _LOGGING_READY, LOG_MAX_FILE_BYTES, LOG_RETENTION_MAX_FILES
     resolved = level
-    if resolved is None:
-        try:
-            if os.path.isfile(CONFIG_PATH):
-                with open(CONFIG_PATH, "r", encoding="utf-8") as cf:
-                    cfg_data = json.load(cf)
+    try:
+        if os.path.isfile(CONFIG_PATH):
+            with open(CONFIG_PATH, "r", encoding="utf-8") as cf:
+                cfg_data = json.load(cf)
+            if resolved is None:
                 resolved = cfg_data.get("log_level", _LOG_LEVEL)
-        except Exception:
+            app_st = cfg_data.get("app_settings", {})
+            if isinstance(app_st, dict):
+                LOG_MAX_FILE_BYTES = max(128, min(4096, int(app_st.get("log_max_kb", 512)))) * 1024
+                LOG_RETENTION_MAX_FILES = max(2, min(50, int(app_st.get("log_retention_files", 10))))
+    except Exception:
+        if resolved is None:
             resolved = _LOG_LEVEL
 
     with _LOG_LOCK:
@@ -1179,6 +1415,33 @@ QHeaderView::section {
 }
 """
 
+COMPACT_QSS_OVERRIDE = """
+QWidget {
+    font-size: 11px;
+}
+QPushButton {
+    padding: 4px 9px;
+}
+QPushButton#sectionHeaderBtn {
+    padding: 4px 10px;
+}
+QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit, QDateEdit {
+    padding: 2px 6px;
+}
+"""
+
+
+def _detect_system_light_mode() -> bool:
+    try:
+        app = QGuiApplication.instance()
+        if app is not None and hasattr(app, "styleHints"):
+            scheme = app.styleHints().colorScheme()
+            if hasattr(Qt, "ColorScheme") and scheme == Qt.ColorScheme.Light:
+                return True
+    except Exception:
+        pass
+    return False
+
 
 # ---------------------------------------------------------------------------
 # Settings Persistence (config.json)
@@ -1220,6 +1483,8 @@ class _MiddleClickResetFilter(QObject):
         self._wheel_blocked: set = set()
         self._on_reset = on_reset
         self._scroll_area = scroll_area
+        self.wheel_protect_enabled: bool = True
+        self.middle_reset_enabled: bool = True
 
     def block_wheel(self, widget: QWidget) -> None:
         self._wheel_blocked.add(widget)
@@ -1247,7 +1512,7 @@ class _MiddleClickResetFilter(QObject):
 
     def eventFilter(self, obj: QObject, ev: QEvent) -> bool:
         etype = ev.type()
-        if etype == QEvent.Wheel and obj in self._wheel_blocked:
+        if self.wheel_protect_enabled and etype == QEvent.Wheel and obj in self._wheel_blocked:
             if self._scroll_area is not None:
                 sb = self._scroll_area.verticalScrollBar()
                 if sb is not None and sb.maximum() > sb.minimum():
@@ -1260,7 +1525,7 @@ class _MiddleClickResetFilter(QObject):
                         sb.setValue(sb.value() - int(round((dy / 120.0) * step * 3)))
             ev.accept()
             return True
-        if etype in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease) and obj in self._targets:
+        if self.middle_reset_enabled and etype in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease) and obj in self._targets:
             if getattr(ev, "button", lambda: None)() == Qt.MiddleButton:
                 if etype == QEvent.MouseButtonPress:
                     label, reset_fn = self._targets[obj]
@@ -1698,7 +1963,9 @@ class _EditHotkeyDialog(QDialog):
 # Help Center & About Dialog ("Ayuda y Acerca de Cota3D")
 # ---------------------------------------------------------------------------
 
-class AboutDialog(QDialog):
+class SettingsDialog(QDialog):
+    """Dedicated multi-section Settings & Preferences dialog (⚙ / Ctrl+,)."""
+
     _LOG_LEVEL_ITEMS = [
         ("OFF — Desactivado", "OFF"),
         ("ERROR — Solo errores", "ERROR"),
@@ -1707,6 +1974,665 @@ class AboutDialog(QDialog):
         ("DEBUG — Diagnóstico detallado", "DEBUG"),
     ]
 
+    def __init__(self, main_win: "MainWindow", initial_page: int = 0, parent=None):
+        super().__init__(parent or main_win)
+        self._main = main_win
+        self.setWindowTitle("Ajustes y Configuración — Cota3D")
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowMinimizeButtonHint
+            | Qt.WindowMaximizeButtonHint
+            | Qt.WindowSystemMenuHint
+        )
+        self.setSizeGripEnabled(True)
+        self.resize(880, 620)
+        self.setMinimumSize(740, 520)
+
+        root_lay = QVBoxLayout(self)
+        root_lay.setContentsMargins(14, 14, 14, 12)
+        root_lay.setSpacing(10)
+
+        body = QHBoxLayout()
+        body.setSpacing(12)
+
+        self.nav_list = QListWidget()
+        self.nav_list.setFixedWidth(210)
+        for txt in (
+            "⚙  General e Interfaz",
+            "🖱  Usabilidad y Lienzo",
+            "⌨  Atajos de teclado",
+            "📐  Predeterminados",
+            "⚡  Rendimiento y 3D",
+            "🛠  Diagnóstico y Respaldo",
+        ):
+            it = QListWidgetItem(txt)
+            it.setSizeHint(it.sizeHint().__class__(195, 34))
+            self.nav_list.addItem(it)
+        body.addWidget(self.nav_list)
+
+        self.pages = QStackedWidget()
+        body.addWidget(self.pages, 1)
+        root_lay.addLayout(body, 1)
+
+        def _wrap_page():
+            sc = QScrollArea()
+            sc.setWidgetResizable(True)
+            w = QWidget()
+            v = QVBoxLayout(w)
+            v.setContentsMargins(8, 4, 12, 12)
+            v.setSpacing(10)
+            sc.setWidget(w)
+            return sc, v
+
+        # ---- Page 0: General e Interfaz ----
+        sc0, l0 = _wrap_page()
+        gb_lang = QGroupBox("Apariencia e Idioma")
+        fl0 = QFormLayout(gb_lang)
+        fl0.setSpacing(8)
+        self.cmb_lang = QComboBox()
+        self.cmb_lang.addItem("Español (Argentina / Latinoamérica)", "es")
+        self.cmb_lang.addItem("English", "en")
+        fl0.addRow("Idioma de la interfaz:", self.cmb_lang)
+
+        self.cmb_theme_mode = QComboBox()
+        self.cmb_theme_mode.addItem("Oscuro", "dark")
+        self.cmb_theme_mode.addItem("Claro", "light")
+        self.cmb_theme_mode.addItem("Seguir sistema operativo", "system")
+        fl0.addRow("Tema visual:", self.cmb_theme_mode)
+
+        self.chk_compact = QCheckBox("Modo compacto de interfaz (espaciado reducido para pantallas chicas)")
+        fl0.addRow("", self.chk_compact)
+        l0.addWidget(gb_lang)
+
+        gb_beh = QGroupBox("Inicio, Sesión y Confirmaciones")
+        vb_beh = QVBoxLayout(gb_beh)
+        vb_beh.setSpacing(6)
+        self.chk_remember_win = QCheckBox("Recordar tamaño y posición de la ventana al iniciar")
+        self.chk_remember_dir = QCheckBox("Recordar última carpeta abierta")
+        self.chk_confirm_close = QCheckBox("Pedir confirmación al cerrar si hay cotas manuales cargadas")
+        self.chk_confirm_reset = QCheckBox("Pedir confirmación antes de restaurar todos los parámetros a fábrica")
+        for cb in (self.chk_remember_win, self.chk_remember_dir, self.chk_confirm_close, self.chk_confirm_reset):
+            vb_beh.addWidget(cb)
+        l0.addWidget(gb_beh)
+        l0.addStretch(1)
+        self.pages.addWidget(sc0)
+
+        # ---- Page 1: Usabilidad y Lienzo ----
+        sc1, l1 = _wrap_page()
+        gb_nav = QGroupBox("Navegación y Panel Lateral")
+        fl1 = QFormLayout(gb_nav)
+        fl1.setSpacing(8)
+        self.spn_zoom_sens = QDoubleSpinBox()
+        self.spn_zoom_sens.setRange(1.05, 1.40)
+        self.spn_zoom_sens.setSingleStep(0.05)
+        self.spn_zoom_sens.setDecimals(2)
+        self.spn_zoom_sens.setSuffix(" ×")
+        fl1.addRow("Sensibilidad de rueda (zoom):", self.spn_zoom_sens)
+
+        self.chk_invert_zoom = QCheckBox("Invertir dirección de la rueda para acercar/alejar")
+        fl1.addRow("", self.chk_invert_zoom)
+
+        self.cmb_pan_btn = QComboBox()
+        self.cmb_pan_btn.addItem("Clic izquierdo o medio (predeterminado)", "left_or_middle")
+        self.cmb_pan_btn.addItem("Solo clic medio (rueda)", "middle_only")
+        self.cmb_pan_btn.addItem("Clic derecho o medio", "right_or_middle")
+        fl1.addRow("Botón de paneo en lienzo:", self.cmb_pan_btn)
+
+        self.chk_mid_reset = QCheckBox("Clic medio (rueda) sobre parámetro del panel restaura a fábrica")
+        self.chk_wheel_prot = QCheckBox("Proteger controles del panel lateral contra rueda accidental al scrollear")
+        fl1.addRow("", self.chk_mid_reset)
+        fl1.addRow("", self.chk_wheel_prot)
+        l1.addWidget(gb_nav)
+
+        gb_dim = QGroupBox("Acotación e Imán OSNAP")
+        fl1b = QFormLayout(gb_dim)
+        fl1b.setSpacing(8)
+        self.spn_osnap_rad = QSpinBox()
+        self.spn_osnap_rad.setRange(6, 30)
+        self.spn_osnap_rad.setSuffix(" px")
+        fl1b.addRow("Radio de captura OSNAP:", self.spn_osnap_rad)
+
+        self.chk_osnap_always = QCheckBox("Imán OSNAP siempre activo en Acotar (mantener Ctrl para suspender)")
+        fl1b.addRow("", self.chk_osnap_always)
+
+        self.cmb_dim_decimals = QComboBox()
+        self.cmb_dim_decimals.addItem("0 decimales (ej. 32 mm)", 0)
+        self.cmb_dim_decimals.addItem("1 decimal (ej. 32.0 mm)", 1)
+        self.cmb_dim_decimals.addItem("2 decimales (ej. 32.00 mm — estándar)", 2)
+        self.cmb_dim_decimals.addItem("3 decimales (ej. 32.000 mm)", 3)
+        fl1b.addRow("Precisión de cotas:", self.cmb_dim_decimals)
+        l1.addWidget(gb_dim)
+        l1.addStretch(1)
+        self.pages.addWidget(sc1)
+
+        # ---- Page 2: Atajos de teclado ----
+        w2 = QWidget()
+        l2 = QVBoxLayout(w2)
+        l2.setContentsMargins(8, 4, 12, 8)
+        l2.setSpacing(8)
+        lbl_hk_info = QLabel("Hacé doble clic sobre cualquier acción para editar su combinación de teclas (o usá los botones inferiores):")
+        lbl_hk_info.setWordWrap(True)
+        lbl_hk_info.setStyleSheet("color: #8b949e; font-size: 11.5px;")
+        l2.addWidget(lbl_hk_info)
+
+        self.ed_hk_filter = QLineEdit()
+        self.ed_hk_filter.setPlaceholderText("Filtrar atajo o acción (ej: zoom, comparar, pdf, Ctrl+P, pestaña)...")
+        self.ed_hk_filter.textChanged.connect(self._refresh_hotkeys_table)
+        l2.addWidget(self.ed_hk_filter)
+
+        self.tbl_hotkeys = QTableWidget(0, 4)
+        self.tbl_hotkeys.setHorizontalHeaderLabels(["Categoría", "Acción", "Atajo actual", "Fábrica"])
+        self.tbl_hotkeys.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl_hotkeys.setSelectionBehavior(QTableWidget.SelectRows)
+        self.tbl_hotkeys.setSelectionMode(QTableWidget.SingleSelection)
+        self.tbl_hotkeys.verticalHeader().setVisible(False)
+        self.tbl_hotkeys.verticalHeader().setDefaultSectionSize(24)
+        hk_hdr = self.tbl_hotkeys.horizontalHeader()
+        hk_hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hk_hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        hk_hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hk_hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.tbl_hotkeys.cellDoubleClicked.connect(lambda _r, _c: self._on_edit_selected_hotkey())
+        l2.addWidget(self.tbl_hotkeys, 1)
+
+        row_hk_btns = QHBoxLayout()
+        btn_hk_edit = QPushButton("Editar atajo...")
+        btn_hk_edit.clicked.connect(self._on_edit_selected_hotkey)
+        btn_hk_clear = QPushButton("Quitar atajo")
+        btn_hk_clear.clicked.connect(self._on_clear_selected_hotkey)
+        btn_hk_reset_one = QPushButton("↺ Restaurar seleccionado")
+        btn_hk_reset_one.clicked.connect(self._on_reset_selected_hotkey)
+        btn_hk_reset_all = QPushButton("↺ Restaurar todos a fábrica")
+        btn_hk_reset_all.clicked.connect(self._on_reset_all_hotkeys)
+        row_hk_btns.addWidget(btn_hk_edit)
+        row_hk_btns.addWidget(btn_hk_clear)
+        row_hk_btns.addWidget(btn_hk_reset_one)
+        row_hk_btns.addStretch(1)
+        row_hk_btns.addWidget(btn_hk_reset_all)
+        l2.addLayout(row_hk_btns)
+        self.pages.addWidget(w2)
+
+        # ---- Page 3: Predeterminados de Trabajo ----
+        sc3, l3 = _wrap_page()
+        gb_def = QGroupBox("Valores iniciales para proyectos nuevos y nuevas pestañas")
+        fl3 = QFormLayout(gb_def)
+        fl3.setSpacing(8)
+        self.cmb_def_std = QComboBox()
+        self.cmb_def_std.addItems(["ISO (1er Diedro / IRAM)", "ANSI (3er Diedro)"])
+        fl3.addRow("Norma de proyección:", self.cmb_def_std)
+
+        self.cmb_def_paper = QComboBox()
+        self.cmb_def_paper.addItems(list(PAPER_SIZES_MM.keys()))
+        fl3.addRow("Tamaño de hoja habitual:", self.cmb_def_paper)
+
+        self.cmb_def_unit = QComboBox()
+        self.cmb_def_unit.addItems(["Milímetros (mm)", "Centímetros (cm)", "Metros (m)", "Pulgadas (in)"])
+        fl3.addRow("Unidad de cotas por defecto:", self.cmb_def_unit)
+
+        self.cmb_def_tb_style = QComboBox()
+        self.cmb_def_tb_style.addItems(["Compacto (14 mm)", "Técnico IRAM 4508 (22 mm)"])
+        fl3.addRow("Formato de rótulo:", self.cmb_def_tb_style)
+
+        self.spn_def_cal_x = QDoubleSpinBox()
+        self.spn_def_cal_x.setRange(80.0, 120.0)
+        self.spn_def_cal_x.setDecimals(2)
+        self.spn_def_cal_x.setSingleStep(0.05)
+        self.spn_def_cal_x.setSuffix(" %")
+        fl3.addRow("Calibración fija impresora X:", self.spn_def_cal_x)
+
+        self.spn_def_cal_y = QDoubleSpinBox()
+        self.spn_def_cal_y.setRange(80.0, 120.0)
+        self.spn_def_cal_y.setDecimals(2)
+        self.spn_def_cal_y.setSingleStep(0.05)
+        self.spn_def_cal_y.setSuffix(" %")
+        fl3.addRow("Calibración fija impresora Y:", self.spn_def_cal_y)
+
+        self.ed_def_author = QLineEdit()
+        self.ed_def_author.setPlaceholderText("Ej: MBMR 3D Works (Rodrigo Gelso)")
+        fl3.addRow("Autor por defecto:", self.ed_def_author)
+
+        self.ed_def_header = QLineEdit()
+        self.ed_def_header.setPlaceholderText("COTA3D — PLANO TÉCNICO")
+        fl3.addRow("Encabezado por defecto:", self.ed_def_header)
+        l3.addWidget(gb_def)
+
+        row_apply_now = QHBoxLayout()
+        self.btn_apply_work_defaults_now = QPushButton("Aplicar estos predeterminados al plano actual")
+        self.btn_apply_work_defaults_now.clicked.connect(self._on_apply_work_defaults_now)
+        row_apply_now.addWidget(self.btn_apply_work_defaults_now)
+        row_apply_now.addStretch(1)
+        l3.addLayout(row_apply_now)
+        l3.addStretch(1)
+        self.pages.addWidget(sc3)
+
+        # ---- Page 4: Rendimiento y 3D ----
+        sc4, l4 = _wrap_page()
+        gb_perf = QGroupBox("Caché y Calidad de Vista Previa (Exportar PDF/PNG siempre al máximo)")
+        fl4 = QFormLayout(gb_perf)
+        fl4.setSpacing(8)
+        self.cmb_preview_q = QComboBox()
+        self.cmb_preview_q.addItem("Alta nitidez (recomendado)", "high")
+        self.cmb_preview_q.addItem("Balanceada (85%)", "balanced")
+        self.cmb_preview_q.addItem("Rápida (65% — PCs modestas)", "fast")
+        fl4.addRow("Calidad de lienzo:", self.cmb_preview_q)
+
+        self.spn_tile_cache = QSpinBox()
+        self.spn_tile_cache.setRange(16, 160)
+        self.spn_tile_cache.setSuffix(" hojas")
+        fl4.addRow("Límite de caché en RAM (LRU):", self.spn_tile_cache)
+
+        self.chk_fast_pan_aa = QCheckBox("Reducir suavizado (antialiasing) durante arrastre rápido en el lienzo")
+        fl4.addRow("", self.chk_fast_pan_aa)
+        l4.addWidget(gb_perf)
+
+        gb_3d = QGroupBox("Protección con Modelos Grandes y Mallas 3D")
+        fl4b = QFormLayout(gb_3d)
+        fl4b.setSpacing(8)
+        self.cmb_large_guard = QComboBox()
+        self.cmb_large_guard.addItem("Auto-ajustar a 1 hoja si supera umbral", "auto")
+        self.cmb_large_guard.addItem("Preguntar antes de ajustar a 1 hoja", "ask")
+        self.cmb_large_guard.addItem("Desactivado (mantener escala seleccionada)", "off")
+        fl4b.addRow("Modelos gigantes al abrir:", self.cmb_large_guard)
+
+        self.spn_large_thresh = QSpinBox()
+        self.spn_large_thresh.setRange(10, 100)
+        self.spn_large_thresh.setSuffix(" hojas")
+        fl4b.addRow("Umbral de protección:", self.spn_large_thresh)
+
+        self.spn_mesh_warn = QSpinBox()
+        self.spn_mesh_warn.setRange(0, 5000000)
+        self.spn_mesh_warn.setSingleStep(50000)
+        self.spn_mesh_warn.setSpecialValueText("Desactivado")
+        self.spn_mesh_warn.setSuffix(" triángulos")
+        fl4b.addRow("Aviso de malla pesada:", self.spn_mesh_warn)
+        l4.addWidget(gb_3d)
+        l4.addStretch(1)
+        self.pages.addWidget(sc4)
+
+        # ---- Page 5: Diagnóstico, Logs y Respaldo ----
+        sc5, l5 = _wrap_page()
+        gb_log = QGroupBox("Registros de Diagnóstico (carpeta logs/)")
+        fl5 = QFormLayout(gb_log)
+        fl5.setSpacing(8)
+        self.cmb_log_level = QComboBox()
+        for label_txt, level_val in self._LOG_LEVEL_ITEMS:
+            self.cmb_log_level.addItem(label_txt, level_val)
+        fl5.addRow("Nivel de log:", self.cmb_log_level)
+
+        self.spn_log_kb = QSpinBox()
+        self.spn_log_kb.setRange(128, 4096)
+        self.spn_log_kb.setSingleStep(64)
+        self.spn_log_kb.setSuffix(" KB")
+        fl5.addRow("Tamaño máximo por archivo:", self.spn_log_kb)
+
+        self.spn_log_ret = QSpinBox()
+        self.spn_log_ret.setRange(2, 50)
+        self.spn_log_ret.setSuffix(" archivos")
+        fl5.addRow("Sesiones recientes retenidas:", self.spn_log_ret)
+
+        row_log_btns = QHBoxLayout()
+        self.btn_open_logs_dir = QPushButton("Abrir carpeta logs/")
+        self.btn_open_logs_dir.clicked.connect(self._on_open_logs_dir)
+        self.btn_open_log = QPushButton("Abrir log actual")
+        self.btn_open_log.clicked.connect(self._on_open_log)
+        self.btn_clear_logs = QPushButton("Limpiar logs antiguos")
+        self.btn_clear_logs.clicked.connect(self._on_clear_old_logs)
+        row_log_btns.addWidget(self.btn_open_logs_dir)
+        row_log_btns.addWidget(self.btn_open_log)
+        row_log_btns.addWidget(self.btn_clear_logs)
+        row_log_btns.addStretch(1)
+        fl5.addRow("Archivos:", row_log_btns)
+        l5.addWidget(gb_log)
+
+        gb_bak = QGroupBox("Respaldo y Restablecimiento")
+        vb_bak = QHBoxLayout(gb_bak)
+        vb_bak.setSpacing(8)
+        self.btn_export_cfg = QPushButton("Exportar configuración (.json)...")
+        self.btn_export_cfg.clicked.connect(self._on_export_config)
+        self.btn_import_cfg = QPushButton("Importar configuración (.json)...")
+        self.btn_import_cfg.clicked.connect(self._on_import_config)
+        self.btn_factory_app = QPushButton("Restablecer aplicación a fábrica")
+        self.btn_factory_app.clicked.connect(self._on_factory_reset_app)
+        vb_bak.addWidget(self.btn_export_cfg)
+        vb_bak.addWidget(self.btn_import_cfg)
+        vb_bak.addStretch(1)
+        vb_bak.addWidget(self.btn_factory_app)
+        l5.addWidget(gb_bak)
+        l5.addStretch(1)
+        self.pages.addWidget(sc5)
+
+        self.nav_list.currentRowChanged.connect(self.pages.setCurrentIndex)
+
+        # ---- Bottom Dialog Controls ----
+        row_foot = QHBoxLayout()
+        self.btn_reset_page = QPushButton("Restaurar página a fábrica")
+        self.btn_reset_page.clicked.connect(self._on_restore_page_defaults)
+        row_foot.addWidget(self.btn_reset_page)
+        row_foot.addStretch(1)
+
+        btn_apply = QPushButton("Aplicar")
+        btn_apply.clicked.connect(self.apply_settings)
+        btn_ok = QPushButton("Aceptar")
+        btn_ok.setObjectName("primaryBtn")
+        btn_ok.clicked.connect(self._on_accept)
+        btn_cancel = QPushButton("Cancelar")
+        btn_cancel.clicked.connect(self.reject)
+        row_foot.addWidget(btn_apply)
+        row_foot.addWidget(btn_ok)
+        row_foot.addWidget(btn_cancel)
+        root_lay.addLayout(row_foot)
+
+        self.load_from_main()
+        idx_p = max(0, min(self.pages.count() - 1, int(initial_page)))
+        self.nav_list.setCurrentRow(idx_p)
+        self.pages.setCurrentIndex(idx_p)
+
+    def _set_combo_data(self, cmb: QComboBox, val: Any):
+        i = cmb.findData(val)
+        if i >= 0:
+            cmb.setCurrentIndex(i)
+
+    def load_from_main(self):
+        s = normalize_app_settings(getattr(self._main, "app_settings", {}))
+        self._set_combo_data(self.cmb_lang, s["language"])
+        self._set_combo_data(self.cmb_theme_mode, s["ui_theme_mode"])
+        self.chk_compact.setChecked(s["ui_compact"])
+        self.chk_remember_win.setChecked(s["remember_window"])
+        self.chk_remember_dir.setChecked(s["remember_last_dir"])
+        self.chk_confirm_close.setChecked(s["confirm_close_with_dims"])
+        self.chk_confirm_reset.setChecked(s["confirm_reset_all"])
+
+        self.spn_zoom_sens.setValue(s["zoom_sensitivity"])
+        self.chk_invert_zoom.setChecked(s["invert_zoom"])
+        self._set_combo_data(self.cmb_pan_btn, s["pan_button"])
+        self.chk_mid_reset.setChecked(s["middle_click_reset"])
+        self.chk_wheel_prot.setChecked(s["sidebar_wheel_protect"])
+        self.spn_osnap_rad.setValue(s["osnap_radius_px"])
+        self.chk_osnap_always.setChecked(s["osnap_always_on"])
+        self._set_combo_data(self.cmb_dim_decimals, s["dim_decimals"])
+
+        self.cmb_def_std.setCurrentIndex(s["default_standard"])
+        pi = self.cmb_def_paper.findText(s["default_paper"])
+        self.cmb_def_paper.setCurrentIndex(pi if pi >= 0 else 0)
+        self.cmb_def_unit.setCurrentIndex(s["default_dim_unit"])
+        self.cmb_def_tb_style.setCurrentIndex(s["default_tb_style"])
+        self.spn_def_cal_x.setValue(s["default_cal_x"])
+        self.spn_def_cal_y.setValue(s["default_cal_y"])
+        self.ed_def_author.setText(s["default_author"])
+        self.ed_def_header.setText(s["default_header"])
+
+        self._set_combo_data(self.cmb_preview_q, s["preview_quality"])
+        self.spn_tile_cache.setValue(s["tile_cache_limit"])
+        self.chk_fast_pan_aa.setChecked(s["fast_pan_aa"])
+        self._set_combo_data(self.cmb_large_guard, s["large_model_guard"])
+        self.spn_large_thresh.setValue(s["large_model_tile_threshold"])
+        self.spn_mesh_warn.setValue(s["mesh_warn_triangles"])
+
+        self._set_combo_data(self.cmb_log_level, get_log_level())
+        self.spn_log_kb.setValue(s["log_max_kb"])
+        self.spn_log_ret.setValue(s["log_retention_files"])
+        self._refresh_log_ui_state()
+        self._refresh_hotkeys_table()
+
+    def collect_settings(self) -> Dict[str, Any]:
+        return normalize_app_settings({
+            "language": self.cmb_lang.currentData(),
+            "ui_theme_mode": self.cmb_theme_mode.currentData(),
+            "ui_compact": self.chk_compact.isChecked(),
+            "remember_window": self.chk_remember_win.isChecked(),
+            "remember_last_dir": self.chk_remember_dir.isChecked(),
+            "confirm_close_with_dims": self.chk_confirm_close.isChecked(),
+            "confirm_reset_all": self.chk_confirm_reset.isChecked(),
+            "zoom_sensitivity": self.spn_zoom_sens.value(),
+            "invert_zoom": self.chk_invert_zoom.isChecked(),
+            "pan_button": self.cmb_pan_btn.currentData(),
+            "middle_click_reset": self.chk_mid_reset.isChecked(),
+            "sidebar_wheel_protect": self.chk_wheel_prot.isChecked(),
+            "osnap_radius_px": self.spn_osnap_rad.value(),
+            "osnap_always_on": self.chk_osnap_always.isChecked(),
+            "dim_decimals": self.cmb_dim_decimals.currentData(),
+            "default_standard": self.cmb_def_std.currentIndex(),
+            "default_paper": self.cmb_def_paper.currentText(),
+            "default_dim_unit": self.cmb_def_unit.currentIndex(),
+            "default_tb_style": self.cmb_def_tb_style.currentIndex(),
+            "default_cal_x": self.spn_def_cal_x.value(),
+            "default_cal_y": self.spn_def_cal_y.value(),
+            "default_author": self.ed_def_author.text().strip(),
+            "default_header": self.ed_def_header.text().strip() or "COTA3D — PLANO TÉCNICO",
+            "preview_quality": self.cmb_preview_q.currentData(),
+            "tile_cache_limit": self.spn_tile_cache.value(),
+            "fast_pan_aa": self.chk_fast_pan_aa.isChecked(),
+            "large_model_guard": self.cmb_large_guard.currentData(),
+            "large_model_tile_threshold": self.spn_large_thresh.value(),
+            "mesh_warn_triangles": self.spn_mesh_warn.value(),
+            "log_max_kb": self.spn_log_kb.value(),
+            "log_retention_files": self.spn_log_ret.value(),
+        })
+
+    def apply_settings(self):
+        lvl = str(self.cmb_log_level.currentData() or "INFO")
+        self._main.apply_app_settings(self.collect_settings(), new_log_level=lvl, save=True)
+        self._refresh_log_ui_state()
+
+    def _on_accept(self):
+        self.apply_settings()
+        self.accept()
+
+    def _on_apply_work_defaults_now(self):
+        self.apply_settings()
+        self._main.apply_work_defaults_to_current()
+        self._main._set_status("Predeterminados aplicados al plano actual.")
+
+    def _on_restore_page_defaults(self):
+        idx = self.pages.currentIndex()
+        d = APP_SETTINGS_DEFAULTS
+        if idx == 0:
+            self._set_combo_data(self.cmb_lang, d["language"])
+            self._set_combo_data(self.cmb_theme_mode, d["ui_theme_mode"])
+            self.chk_compact.setChecked(d["ui_compact"])
+            self.chk_remember_win.setChecked(d["remember_window"])
+            self.chk_remember_dir.setChecked(d["remember_last_dir"])
+            self.chk_confirm_close.setChecked(d["confirm_close_with_dims"])
+            self.chk_confirm_reset.setChecked(d["confirm_reset_all"])
+        elif idx == 1:
+            self.spn_zoom_sens.setValue(d["zoom_sensitivity"])
+            self.chk_invert_zoom.setChecked(d["invert_zoom"])
+            self._set_combo_data(self.cmb_pan_btn, d["pan_button"])
+            self.chk_mid_reset.setChecked(d["middle_click_reset"])
+            self.chk_wheel_prot.setChecked(d["sidebar_wheel_protect"])
+            self.spn_osnap_rad.setValue(d["osnap_radius_px"])
+            self.chk_osnap_always.setChecked(d["osnap_always_on"])
+            self._set_combo_data(self.cmb_dim_decimals, d["dim_decimals"])
+        elif idx == 2:
+            self._on_reset_all_hotkeys()
+        elif idx == 3:
+            self.cmb_def_std.setCurrentIndex(d["default_standard"])
+            self.cmb_def_paper.setCurrentText(d["default_paper"])
+            self.cmb_def_unit.setCurrentIndex(d["default_dim_unit"])
+            self.cmb_def_tb_style.setCurrentIndex(d["default_tb_style"])
+            self.spn_def_cal_x.setValue(d["default_cal_x"])
+            self.spn_def_cal_y.setValue(d["default_cal_y"])
+            self.ed_def_author.setText(d["default_author"])
+            self.ed_def_header.setText(d["default_header"])
+        elif idx == 4:
+            self._set_combo_data(self.cmb_preview_q, d["preview_quality"])
+            self.spn_tile_cache.setValue(d["tile_cache_limit"])
+            self.chk_fast_pan_aa.setChecked(d["fast_pan_aa"])
+            self._set_combo_data(self.cmb_large_guard, d["large_model_guard"])
+            self.spn_large_thresh.setValue(d["large_model_tile_threshold"])
+            self.spn_mesh_warn.setValue(d["mesh_warn_triangles"])
+        elif idx == 5:
+            self._set_combo_data(self.cmb_log_level, "INFO")
+            self.spn_log_kb.setValue(d["log_max_kb"])
+            self.spn_log_ret.setValue(d["log_retention_files"])
+
+    # ---- Hotkeys management (Page 2) ----
+
+    def _get_hotkeys_map(self) -> Dict[str, str]:
+        return dict(self._main._hotkeys)
+
+    def _apply_hotkey_update(self, action_id: str, new_seq: str):
+        self._main.set_hotkey(action_id, new_seq)
+        self._refresh_hotkeys_table()
+
+    def _refresh_hotkeys_table(self):
+        cur_map = self._get_hotkeys_map()
+        q = _strip_accents(self.ed_hk_filter.text().strip()) if hasattr(self, "ed_hk_filter") else ""
+        rows = []
+        for aid, cat, label, dseq in HOTKEY_DEFS:
+            cur_s = cur_map.get(aid, dseq)
+            hay = _strip_accents(f"{cat} {label} {cur_s} {dseq}")
+            if not q or all(tok in hay for tok in q.split()):
+                rows.append((aid, cat, label, cur_s, dseq))
+
+        self.tbl_hotkeys.setRowCount(len(rows))
+        for r, (aid, cat, label, cur_s, dseq) in enumerate(rows):
+            it_cat = QTableWidgetItem(cat)
+            it_act = QTableWidgetItem(label)
+            it_act.setData(Qt.UserRole, aid)
+            it_cur = QTableWidgetItem(cur_s or "—")
+            it_def = QTableWidgetItem(dseq or "—")
+            it_cur.setTextAlignment(Qt.AlignCenter)
+            it_def.setTextAlignment(Qt.AlignCenter)
+            if cur_s != dseq:
+                it_cur.setForeground(QColor(249, 115, 22))
+                f = it_cur.font()
+                f.setBold(True)
+                it_cur.setFont(f)
+            self.tbl_hotkeys.setItem(r, 0, it_cat)
+            self.tbl_hotkeys.setItem(r, 1, it_act)
+            self.tbl_hotkeys.setItem(r, 2, it_cur)
+            self.tbl_hotkeys.setItem(r, 3, it_def)
+
+    def _selected_hotkey_row(self) -> Optional[Tuple[str, str, str]]:
+        row = self.tbl_hotkeys.currentRow()
+        if row < 0:
+            return None
+        it = self.tbl_hotkeys.item(row, 1)
+        if it is None:
+            return None
+        aid = it.data(Qt.UserRole)
+        for d_aid, _cat, label, dseq in HOTKEY_DEFS:
+            if d_aid == aid:
+                return d_aid, label, dseq
+        return None
+
+    def _on_edit_selected_hotkey(self):
+        sel = self._selected_hotkey_row()
+        if sel is None:
+            return
+        aid, label, dseq = sel
+        cur_map = self._get_hotkeys_map()
+        dlg = _EditHotkeyDialog(label, cur_map.get(aid, dseq), dseq, self)
+        if dlg.exec() == QDialog.Accepted:
+            new_seq = dlg.result_seq
+            if new_seq:
+                norm_new = QKeySequence(new_seq).toString(QKeySequence.PortableText)
+                conflict = next(
+                    ((o_id, o_lbl) for o_id, _c, o_lbl, o_def in HOTKEY_DEFS if o_id != aid and cur_map.get(o_id, o_def) == norm_new),
+                    None,
+                )
+                if conflict is not None:
+                    ans = QMessageBox.question(
+                        self, "Atajo ya asignado",
+                        f"La combinación «{norm_new}» ya está asignada a «{conflict[1]}».\n¿Reasignarla a «{label}»?",
+                        QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+                    )
+                    if ans != QMessageBox.Yes:
+                        return
+                    self._apply_hotkey_update(conflict[0], "")
+                new_seq = norm_new
+            self._apply_hotkey_update(aid, new_seq)
+
+    def _on_clear_selected_hotkey(self):
+        sel = self._selected_hotkey_row()
+        if sel is not None:
+            self._apply_hotkey_update(sel[0], "")
+
+    def _on_reset_selected_hotkey(self):
+        sel = self._selected_hotkey_row()
+        if sel is not None:
+            self._apply_hotkey_update(sel[0], sel[2])
+
+    def _on_reset_all_hotkeys(self):
+        self._main.reset_all_hotkeys()
+        self._refresh_hotkeys_table()
+
+    # ---- Diagnostics & Backup (Page 5) ----
+
+    def _refresh_log_ui_state(self):
+        has_log = os.path.isfile(LOG_PATH) and get_log_level() != "OFF"
+        self.btn_open_log.setEnabled(has_log or os.path.isfile(LOG_PATH))
+        self.btn_open_log.setToolTip(f"Archivo de sesión actual: {LOG_PATH}")
+        self.btn_open_logs_dir.setToolTip(f"Abrir carpeta de registros: {LOG_DIR}")
+
+    def _on_open_logs_dir(self):
+        os.makedirs(LOG_DIR, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(LOG_DIR))
+
+    def _on_open_log(self):
+        target = LOG_PATH if os.path.isfile(LOG_PATH) else LOG_DIR
+        if not os.path.exists(target):
+            os.makedirs(LOG_DIR, exist_ok=True)
+            target = LOG_DIR
+        QDesktopServices.openUrl(QUrl.fromLocalFile(target))
+
+    def _on_clear_old_logs(self):
+        n = clear_old_logs()
+        self._refresh_log_ui_state()
+        self._main._set_status(f"Limpieza de logs completada ({n} archivo(s) eliminado(s)).")
+
+    def export_config_to(self, path: str) -> None:
+        self.apply_settings()
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(self._main.app_cfg, fh, ensure_ascii=False, indent=2)
+
+    def import_config_from(self, path: str) -> None:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            raise ValueError("El archivo JSON no contiene un objeto de configuración válido.")
+        self._main.import_full_config(data)
+        self.load_from_main()
+
+    def _on_export_config(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar configuración", "cota3d_config.json", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            self.export_config_to(path)
+            self._main._set_status(f"Configuración exportada en {os.path.basename(path)}.")
+        except Exception as exc:
+            QMessageBox.critical(self, "Error al exportar", str(exc))
+
+    def _on_import_config(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Importar configuración", "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            self.import_config_from(path)
+            self._main._set_status(f"Configuración importada desde {os.path.basename(path)}.")
+        except Exception as exc:
+            QMessageBox.critical(self, "Error al importar", str(exc))
+
+    def _on_factory_reset_app(self):
+        ans = QMessageBox.question(
+            self,
+            "Restablecer aplicación a fábrica",
+            "Se restaurarán todos los ajustes, atajos de teclado y parámetros del plano a valores de fábrica.\n¿Continuar?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if ans != QMessageBox.Yes:
+            return
+        self._main.reset_all_hotkeys()
+        self._main.apply_app_settings(dict(APP_SETTINGS_DEFAULTS), new_log_level="INFO", save=True)
+        self._main._apply_prefs_dict(copy.deepcopy(FACTORY_PREFS), include_ui_flags=True)
+        self._main._rebuild_layout_only(reset_view=False)
+        self.load_from_main()
+
+
+class AboutDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Ayuda y Acerca de Cota3D")
@@ -1767,7 +2693,7 @@ class AboutDialog(QDialog):
             "y mallas 3D (<code>.STL</code>, <code>.OBJ</code>, <code>.3MF</code>, <code>.GLB</code>, <code>.GLTF</code>, <code>.KN5</code>).<br>"
             "• <b>Píldora de archivo e insignia:</b> Muestra el nombre del modelo cargado (clic para cambiar de archivo) y si es <code>CAD</code> o <code>Malla • triángulos</code>.<br>"
             "• <b>Imprimir y Exportar ▾:</b> Imprimí en escala real 1:1 (<b>Ctrl+P</b>) o exportá en <b>PDF Vectorial 1:1</b>, <b>PNG 300 DPI</b>, <b>PNG 150 DPI</b> o <b>SVG</b> (hoja actual).<br>"
-            "• <b>Tema de interfaz (☀ / ☾) y Ayuda (?):</b> Cambiá entre modo oscuro y claro para el programa (independiente del color del plano).<br>"
+            "• <b>Tema (☀ / ☾), Ajustes (⚙) y Ayuda (?):</b> Alterná modo oscuro/claro, abrí <b>Ajustes (Ctrl+,)</b> para configurar idioma, usabilidad, atajos, rendimiento y logs, o consultá esta guía.<br>"
             "• <b>Barra de estado inferior y cancelar (Esc / ✕):</b> Los archivos pesados se cargan y proyectan en segundo plano con barra animada sin tildar la ventana. "
             "Si elegiste mal un archivo o querés detener un proceso largo, presioná <b>Esc</b> o hacé clic en el botón <b>✕</b> junto a la barra de carga."
         )
@@ -1793,7 +2719,7 @@ class AboutDialog(QDialog):
         _add_body(
             "• <b>Pestañas de proyecto (Ctrl+T / ⧉ Duplicar):</b> Trabajá en múltiples planos o variantes dentro de la misma ventana. Duplicar una pestaña comparte el modelo 3D en memoria sin volver a cargarlo ni consumir RAM adicional.<br>"
             "• <b>Comparar:</b> Abre la vista dividida lado a lado alineada entre la pestaña activa (A) y otra pestaña (B) con <b>zoom y paneo sincronizados</b> más una tabla comparativa en tiempo real con diferencias (Δ mm y %) de dimensiones y cotas manuales.<br>"
-            "• <b>Lupa 🔍 (Buscar propiedad) y Atajos Editables:</b> Hacé clic en la lupa de <i>PROPIEDADES</i> (o presioná <b>Ctrl+F</b>) para saltar al instante a cualquier parámetro con resaltado intermitente, y personalizá todos los atajos desde la pestaña <i>Atajos y Controles</i>.<br>"
+            "• <b>Lupa 🔍 (Buscar propiedad) y Ajustes (⚙):</b> Hacé clic en la lupa de <i>PROPIEDADES</i> (o presioná <b>Ctrl+F</b>) para saltar al instante a cualquier parámetro con resaltado intermitente, y personalizá tus atajos desde <b>Ajustes (⚙) → Atajos de teclado</b>.<br>"
             "• <b>Navegación y vista:</b> <b>Ajustar vista</b> encuadra el plano completo; <b>Vista: Mosaico / Hoja individual</b> alterna entre ver todas las hojas o recorrer una por una con <b>&lt; Anterior</b> / <b>Siguiente &gt;</b>.<br>"
             "• <b>Info / Coords:</b> Activa el visor flotante con datos del modelo (archivo, formato, piezas activas, triángulos/vértices, BBox, escala) y coordenadas en tiempo real del cursor (<i>Hoja</i>, <i>Global</i> y <i>Relativa</i> desde el último clic).<br>"
             "• <b>Acotar (3 clics):</b> <b>Clic 1 (P1)</b> → <b>Clic 2 (P2)</b> → <b>Clic 3</b> para ubicar la línea de cota afuera. Mantené <b>Ctrl</b> para imán OSNAP (centro, vértice o arista) y <b>Shift</b> para restringir a 0° / 90°. Clic derecho reinicia la cota actual.<br>"
@@ -1822,7 +2748,7 @@ class AboutDialog(QDialog):
         scroll_guide.setWidget(guide_w)
         self.tabs.addTab(scroll_guide, "Guía completa")
 
-        # ---- Tab 2: Atajos y Controles (editor de hotkeys + controles del mouse) ----
+        # ---- Tab 2: Controles y Atajos (resumen rápido + acceso directo a Ajustes) ----
         scroll_keys = QScrollArea()
         scroll_keys.setWidgetResizable(True)
         keys_w = QWidget()
@@ -1830,50 +2756,43 @@ class AboutDialog(QDialog):
         k_lay.setContentsMargins(16, 14, 16, 14)
         k_lay.setSpacing(10)
 
-        lbl_hk_hdr = QLabel("<b>Atajos de teclado personalizables</b> — Hacé doble clic sobre cualquier acción para editar su combinación de teclas (o usá los botones de abajo):")
-        lbl_hk_hdr.setWordWrap(True)
-        lbl_hk_hdr.setStyleSheet("font-size: 11.5px;")
-        k_lay.addWidget(lbl_hk_hdr)
+        row_hk_cta = QHBoxLayout()
+        lbl_hk_ref = QLabel("<b>Atajos activos actualmente:</b> podés personalizar cualquiera desde <b>Ajustes (⚙) → Atajos de teclado</b>.")
+        lbl_hk_ref.setWordWrap(True)
+        lbl_hk_ref.setStyleSheet("font-size: 11.5px;")
+        self.btn_open_hk_settings = QPushButton("⚙ Personalizar atajos en Ajustes...")
+        self.btn_open_hk_settings.clicked.connect(lambda: self._open_settings_page(2))
+        row_hk_cta.addWidget(lbl_hk_ref, 1)
+        row_hk_cta.addWidget(self.btn_open_hk_settings)
+        k_lay.addLayout(row_hk_cta)
 
-        self.tbl_hotkeys = QTableWidget(0, 4)
-        self.tbl_hotkeys.setHorizontalHeaderLabels(["Categoría", "Acción", "Atajo actual", "Fábrica"])
-        self.tbl_hotkeys.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.tbl_hotkeys.setSelectionBehavior(QTableWidget.SelectRows)
-        self.tbl_hotkeys.setSelectionMode(QTableWidget.SingleSelection)
-        self.tbl_hotkeys.verticalHeader().setVisible(False)
-        self.tbl_hotkeys.verticalHeader().setDefaultSectionSize(23)
-        self.tbl_hotkeys.setMinimumHeight(250)
-        hk_hdr = self.tbl_hotkeys.horizontalHeader()
-        hk_hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        hk_hdr.setSectionResizeMode(1, QHeaderView.Stretch)
-        hk_hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        hk_hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.tbl_hotkeys.cellDoubleClicked.connect(lambda _r, _c: self._on_edit_selected_hotkey())
-        k_lay.addWidget(self.tbl_hotkeys, 1)
-
-        row_hk_btns = QHBoxLayout()
-        btn_hk_edit = QPushButton("Editar atajo...")
-        btn_hk_edit.clicked.connect(self._on_edit_selected_hotkey)
-        btn_hk_clear = QPushButton("Quitar atajo")
-        btn_hk_clear.clicked.connect(self._on_clear_selected_hotkey)
-        btn_hk_reset_one = QPushButton("↺ Restaurar seleccionado")
-        btn_hk_reset_one.clicked.connect(self._on_reset_selected_hotkey)
-        btn_hk_reset_all = QPushButton("↺ Restaurar todos a fábrica")
-        btn_hk_reset_all.clicked.connect(self._on_reset_all_hotkeys)
-        row_hk_btns.addWidget(btn_hk_edit)
-        row_hk_btns.addWidget(btn_hk_clear)
-        row_hk_btns.addWidget(btn_hk_reset_one)
-        row_hk_btns.addStretch(1)
-        row_hk_btns.addWidget(btn_hk_reset_all)
-        k_lay.addLayout(row_hk_btns)
-        self._refresh_hotkeys_table()
+        self.tbl_shortcuts_ref = QTableWidget(0, 3)
+        self.tbl_shortcuts_ref.setHorizontalHeaderLabels(["Categoría", "Acción", "Atajo"])
+        self.tbl_shortcuts_ref.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl_shortcuts_ref.setSelectionBehavior(QTableWidget.SelectRows)
+        self.tbl_shortcuts_ref.verticalHeader().setVisible(False)
+        self.tbl_shortcuts_ref.verticalHeader().setDefaultSectionSize(22)
+        self.tbl_shortcuts_ref.setMinimumHeight(230)
+        hk_rh = self.tbl_shortcuts_ref.horizontalHeader()
+        hk_rh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hk_rh.setSectionResizeMode(1, QHeaderView.Stretch)
+        hk_rh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        cur_map = self._get_hotkeys_map()
+        self.tbl_shortcuts_ref.setRowCount(len(HOTKEY_DEFS))
+        for r, (aid, cat, label, dseq) in enumerate(HOTKEY_DEFS):
+            self.tbl_shortcuts_ref.setItem(r, 0, QTableWidgetItem(cat))
+            self.tbl_shortcuts_ref.setItem(r, 1, QTableWidgetItem(label))
+            it_s = QTableWidgetItem(cur_map.get(aid, dseq) or "—")
+            it_s.setTextAlignment(Qt.AlignCenter)
+            self.tbl_shortcuts_ref.setItem(r, 2, it_s)
+        k_lay.addWidget(self.tbl_shortcuts_ref, 1)
 
         lbl_keys = QLabel(
             "<h3>Controles fijos del mouse y modificadores</h3>"
             "<table cellspacing='6' cellpadding='5' width='100%'>"
             "<tr><td><b>Esc</b></td><td>Cancela carga/proyección en curso o medición activa (2do Esc sale de Acotar / Ø-R).</td></tr>"
             "<tr><td><b>Supr (Delete)</b></td><td>Borra la cota seleccionada en la lista <i>Cotas Manuales</i>.</td></tr>"
-            "<tr><td><b>Rueda del mouse</b></td><td>Zoom centrado en la posición del cursor.</td></tr>"
+            "<tr><td><b>Rueda del mouse</b></td><td>Zoom centrado en la posición del cursor (configurable en Ajustes).</td></tr>"
             "<tr><td><b>Clic izquierdo + arrastrar</b></td><td>Desplazar el lienzo (paneo) o mover grips azules/verdes de una cota.</td></tr>"
             "<tr><td><b>Doble clic en el lienzo</b></td><td>Ajustar plano completo en pantalla (desactivado mientras acotás para no perder foco).</td></tr>"
             "<tr><td><b>Mantener Ctrl (en Acotar)</b></td><td>Activa imán OSNAP preciso hacia centros de círculo, vértices y aristas.</td></tr>"
@@ -1882,7 +2801,7 @@ class AboutDialog(QDialog):
             "<tr><td><b>Clic derecho (en Acotar 3 clics)</b></td><td>Reinicia los clics de la medición lineal actual.</td></tr>"
             "<tr><td><b>Clic medio (rueda) sobre un parámetro</b></td><td>Restaura ese control del panel lateral a su valor de fábrica (o clic en <b>↺</b> junto al parámetro).</td></tr>"
             "<tr><td><b>Doble clic en pestaña del proyecto</b></td><td>Renombrar la pestaña actual (ideal para comparar variantes con <b>Comparar</b>).</td></tr>"
-            "<tr><td><b>Rueda sobre panel lateral</b></td><td>Desplaza únicamente la barra lateral (evita modificar desplegables o valores numéricos por accidente).</td></tr>"
+            "<tr><td><b>Rueda sobre panel lateral</b></td><td>Desplaza únicamente la barra lateral (configurable en Ajustes).</td></tr>"
             "<tr><td><b>Doble clic en cota de la lista</b></td><td>Abre el editor para cambiar unidad (<code>mm/cm/m/in</code>) o texto personalizado.</td></tr>"
             "</table>"
         )
@@ -1891,9 +2810,9 @@ class AboutDialog(QDialog):
         lbl_keys.setStyleSheet("font-size: 11.5px; line-height: 1.45;")
         k_lay.addWidget(lbl_keys)
         scroll_keys.setWidget(keys_w)
-        self.tabs.addTab(scroll_keys, "Atajos y Controles")
+        self.tabs.addTab(scroll_keys, "Controles y Atajos")
 
-        # ---- Tab 3: Acerca de (con guía rápida restaurada + créditos + acceso al log) ----
+        # ---- Tab 3: Acerca de (créditos limpios + acceso directo a Diagnóstico) ----
         scroll_about = QScrollArea()
         scroll_about.setWidgetResizable(True)
         about_w = QWidget()
@@ -1930,7 +2849,7 @@ class AboutDialog(QDialog):
             "• <b>Acotar lineal (3 clics):</b> Clic 1 (P1) → Clic 2 (P2) → Clic 3 (ubicar cota afuera). Mantené <b>Ctrl</b> para imán (centro/vértice/arista), <b>Shift</b> para 0°/90° y <b>Esc</b> para cancelar.<br>"
             "• <b>Acotar Ø / R (IRAM 4513):</b> Clic 1 sobre un círculo o arco → Clic 2 para ubicar el brazo (Clic derecho alterna Ø ↔ R; <b>Esc</b> cancela).<br>"
             "• <b>Mover y deshacer cotas:</b> Arrastrá los puntos azules/verdes de cualquier cota. <b>Ctrl+Z</b> deshace, <b>Ctrl+Y</b> rehace y <b>Supr</b> borra.<br>"
-            "• <b>Atajos:</b> <b>Ctrl+P</b> Imprimir 1:1 · <b>Ctrl+B</b> Panel lateral · Doble clic en el lienzo = Ajustar vista (bloqueado al medir)."
+            "• <b>Atajos:</b> <b>Ctrl+P</b> Imprimir 1:1 · <b>Ctrl+,</b> Ajustes · <b>Ctrl+B</b> Panel lateral · Doble clic en el lienzo = Ajustar vista."
         )
         lbl_quick.setWordWrap(True)
         lbl_quick.setTextFormat(Qt.RichText)
@@ -1980,34 +2899,13 @@ class AboutDialog(QDialog):
         lbl_cred.setStyleSheet("font-size: 11.5px; padding-top: 2px;")
         a_lay.addWidget(lbl_cred)
 
-        row_log = QHBoxLayout()
-        row_log.setSpacing(8)
-        row_log.addStretch(1)
-        row_log.addWidget(QLabel("Nivel de log:"))
-        self.cmb_log_level = QComboBox()
-        for label_txt, level_val in self._LOG_LEVEL_ITEMS:
-            self.cmb_log_level.addItem(label_txt, level_val)
-        cur_lvl = get_log_level()
-        idx_lvl = self.cmb_log_level.findData(cur_lvl)
-        self.cmb_log_level.setCurrentIndex(idx_lvl if idx_lvl >= 0 else 3)
-        self.cmb_log_level.setToolTip(
-            "Define cuánto detalle registra Cota3D en la carpeta logs/ "
-            "(máximo 10 sesiones recientes y rotación automática por tamaño)."
-        )
-        self.cmb_log_level.currentIndexChanged.connect(self._on_log_level_changed)
-        row_log.addWidget(self.cmb_log_level)
-
-        self.btn_open_logs_dir = QPushButton("Abrir carpeta logs/")
-        self.btn_open_logs_dir.setToolTip(f"Abrir carpeta de registros: {LOG_DIR}")
-        self.btn_open_logs_dir.clicked.connect(self._on_open_logs_dir)
-        row_log.addWidget(self.btn_open_logs_dir)
-
-        self.btn_open_log = QPushButton("Abrir log actual")
-        self.btn_open_log.clicked.connect(self._on_open_log)
-        row_log.addWidget(self.btn_open_log)
-        row_log.addStretch(1)
-        a_lay.addLayout(row_log)
-        self._refresh_log_ui_state()
+        row_diag = QHBoxLayout()
+        row_diag.addStretch(1)
+        self.btn_open_diag = QPushButton("⚙ Diagnóstico, Logs y Respaldo en Ajustes...")
+        self.btn_open_diag.clicked.connect(lambda: self._open_settings_page(5))
+        row_diag.addWidget(self.btn_open_diag)
+        row_diag.addStretch(1)
+        a_lay.addLayout(row_diag)
 
         scroll_about.setWidget(about_w)
         self.tabs.addTab(scroll_about, "Acerca de")
@@ -2022,26 +2920,6 @@ class AboutDialog(QDialog):
         row_btn.addStretch(1)
         lay.addLayout(row_btn)
 
-    def _refresh_log_ui_state(self):
-        has_log = os.path.isfile(LOG_PATH) and get_log_level() != "OFF"
-        self.btn_open_log.setEnabled(has_log or os.path.isfile(LOG_PATH))
-        self.btn_open_log.setToolTip(f"Archivo de sesión actual: {LOG_PATH}")
-
-    def _on_log_level_changed(self):
-        new_lvl = str(self.cmb_log_level.currentData() or "INFO")
-        set_log_level(new_lvl)
-        if new_lvl != "OFF":
-            log_event("INFO", f"Nivel de log actualizado a {new_lvl}.")
-        p = self.parent()
-        if p is not None and hasattr(p, "app_cfg") and hasattr(p, "_save_all_prefs"):
-            p.app_cfg["log_level"] = new_lvl
-            p._save_all_prefs()
-        else:
-            cfg = load_app_config()
-            cfg["log_level"] = new_lvl
-            save_app_config(cfg)
-        self._refresh_log_ui_state()
-
     def _get_hotkeys_map(self) -> Dict[str, str]:
         p = self.parent()
         if p is not None and hasattr(p, "_hotkeys"):
@@ -2050,106 +2928,11 @@ class AboutDialog(QDialog):
         raw = cfg.get("hotkeys", {}) if isinstance(cfg.get("hotkeys"), dict) else {}
         return {aid: str(raw.get(aid, dseq)) for aid, _c, _l, dseq in HOTKEY_DEFS}
 
-    def _apply_hotkey_update(self, action_id: str, new_seq: str):
+    def _open_settings_page(self, page_idx: int):
         p = self.parent()
-        if p is not None and hasattr(p, "set_hotkey"):
-            p.set_hotkey(action_id, new_seq)
-        else:
-            cfg = load_app_config()
-            hk = cfg.get("hotkeys", {}) if isinstance(cfg.get("hotkeys"), dict) else {}
-            hk[action_id] = new_seq
-            cfg["hotkeys"] = hk
-            save_app_config(cfg)
-        self._refresh_hotkeys_table()
-
-    def _refresh_hotkeys_table(self):
-        if not hasattr(self, "tbl_hotkeys"):
-            return
-        cur_map = self._get_hotkeys_map()
-        self.tbl_hotkeys.setRowCount(len(HOTKEY_DEFS))
-        for r, (aid, cat, label, dseq) in enumerate(HOTKEY_DEFS):
-            cur_s = cur_map.get(aid, dseq)
-            it_cat = QTableWidgetItem(cat)
-            it_act = QTableWidgetItem(label)
-            it_act.setData(Qt.UserRole, aid)
-            it_cur = QTableWidgetItem(cur_s or "—")
-            it_def = QTableWidgetItem(dseq or "—")
-            it_cur.setTextAlignment(Qt.AlignCenter)
-            it_def.setTextAlignment(Qt.AlignCenter)
-            if cur_s != dseq:
-                it_cur.setForeground(QColor(249, 115, 22))
-                f = it_cur.font()
-                f.setBold(True)
-                it_cur.setFont(f)
-            self.tbl_hotkeys.setItem(r, 0, it_cat)
-            self.tbl_hotkeys.setItem(r, 1, it_act)
-            self.tbl_hotkeys.setItem(r, 2, it_cur)
-            self.tbl_hotkeys.setItem(r, 3, it_def)
-
-    def _selected_hotkey_row(self) -> Optional[Tuple[str, str, str]]:
-        row = self.tbl_hotkeys.currentRow()
-        if not (0 <= row < len(HOTKEY_DEFS)):
-            return None
-        aid, _cat, label, dseq = HOTKEY_DEFS[row]
-        return aid, label, dseq
-
-    def _on_edit_selected_hotkey(self):
-        sel = self._selected_hotkey_row()
-        if sel is None:
-            return
-        aid, label, dseq = sel
-        cur_map = self._get_hotkeys_map()
-        dlg = _EditHotkeyDialog(label, cur_map.get(aid, dseq), dseq, self)
-        if dlg.exec() == QDialog.Accepted:
-            new_seq = dlg.result_seq
-            if new_seq:
-                norm_new = QKeySequence(new_seq).toString(QKeySequence.PortableText)
-                conflict = next(
-                    ((o_id, o_lbl) for o_id, _c, o_lbl, o_def in HOTKEY_DEFS if o_id != aid and cur_map.get(o_id, o_def) == norm_new),
-                    None,
-                )
-                if conflict is not None:
-                    ans = QMessageBox.question(
-                        self, "Atajo ya asignado",
-                        f"La combinación «{norm_new}» ya está asignada a «{conflict[1]}».\n¿Reasignarla a «{label}»?",
-                        QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
-                    )
-                    if ans != QMessageBox.Yes:
-                        return
-                    self._apply_hotkey_update(conflict[0], "")
-                new_seq = norm_new
-            self._apply_hotkey_update(aid, new_seq)
-
-    def _on_clear_selected_hotkey(self):
-        sel = self._selected_hotkey_row()
-        if sel is not None:
-            self._apply_hotkey_update(sel[0], "")
-
-    def _on_reset_selected_hotkey(self):
-        sel = self._selected_hotkey_row()
-        if sel is not None:
-            self._apply_hotkey_update(sel[0], sel[2])
-
-    def _on_reset_all_hotkeys(self):
-        p = self.parent()
-        if p is not None and hasattr(p, "reset_all_hotkeys"):
-            p.reset_all_hotkeys()
-        else:
-            cfg = load_app_config()
-            cfg["hotkeys"] = {aid: dseq for aid, _c, _l, dseq in HOTKEY_DEFS}
-            save_app_config(cfg)
-        self._refresh_hotkeys_table()
-
-    def _on_open_logs_dir(self):
-        os.makedirs(LOG_DIR, exist_ok=True)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(LOG_DIR))
-
-    def _on_open_log(self):
-        target = LOG_PATH if os.path.isfile(LOG_PATH) else LOG_DIR
-        if not os.path.exists(target):
-            os.makedirs(LOG_DIR, exist_ok=True)
-            target = LOG_DIR
-        QDesktopServices.openUrl(QUrl.fromLocalFile(target))
+        self.accept()
+        if p is not None and hasattr(p, "_on_settings"):
+            p._on_settings(page_idx)
 
 
 # ---------------------------------------------------------------------------
@@ -2462,6 +3245,17 @@ class BlueprintCanvas(QWidget):
         self.measure_mode: bool = False
         self.radial_mode: bool = False
 
+        # Configurable canvas UX & performance settings
+        self.zoom_sensitivity: float = 1.15
+        self.invert_zoom: bool = False
+        self.pan_button: str = "left_or_middle"
+        self.osnap_radius_px: int = 14
+        self.osnap_always_on: bool = False
+        self.preview_quality: str = "high"
+        self.tile_cache_limit: int = 48
+        self.fast_pan_aa: bool = False
+        self.ui_language: str = "es"
+
         self._tile_pixmaps: Dict[int, QPixmap] = {}
 
         self.zoom: float = 1.0
@@ -2689,6 +3483,26 @@ class BlueprintCanvas(QWidget):
             return QPointF(self.pan_x + lx * self.zoom, self.pan_y + ly * self.zoom)
         return None
 
+    def apply_canvas_settings(self, settings: Dict[str, Any]):
+        """Apply live viewport, OSNAP, performance and language settings to this canvas."""
+        old_q = self.preview_quality
+        old_lim = self.tile_cache_limit
+        self.zoom_sensitivity = max(1.05, min(1.40, float(settings.get("zoom_sensitivity", 1.15))))
+        self.invert_zoom = bool(settings.get("invert_zoom", False))
+        self.pan_button = str(settings.get("pan_button", "left_or_middle"))
+        self.osnap_radius_px = max(6, min(30, int(settings.get("osnap_radius_px", 14))))
+        self.osnap_always_on = bool(settings.get("osnap_always_on", False))
+        self.preview_quality = str(settings.get("preview_quality", "high"))
+        self.tile_cache_limit = max(16, min(160, int(settings.get("tile_cache_limit", 48))))
+        self.fast_pan_aa = bool(settings.get("fast_pan_aa", False))
+        self.ui_language = str(settings.get("language", "es"))
+        if self.preview_quality != old_q:
+            self._tile_pixmaps.clear()
+        elif self.tile_cache_limit < old_lim:
+            while len(self._tile_pixmaps) > self.tile_cache_limit:
+                self._tile_pixmaps.pop(next(iter(self._tile_pixmaps)))
+        self.update()
+
     def _apply_osnap(
         self,
         gx: float,
@@ -2704,11 +3518,12 @@ class BlueprintCanvas(QWidget):
             else:
                 gx = x1
 
-        if not ctrl_held:
+        snap_active = (not ctrl_held) if self.osnap_always_on else ctrl_held
+        if not snap_active:
             return gx, gy, ""
 
         self._ensure_snap_cache()
-        tol_mm = max(1.2, 14.0 / max(self.zoom, 0.2))
+        tol_mm = max(1.2, float(self.osnap_radius_px) / max(self.zoom, 0.2))
         tol2 = tol_mm * tol_mm
 
         if self._snap_centers is not None and len(self._snap_centers) > 0:
@@ -2796,7 +3611,8 @@ class BlueprintCanvas(QWidget):
             max_px = 800.0
         else:
             max_px = 420.0
-        px_per_mm = min(7.5, max_px / max(pw, ph))
+        q_mul = 0.65 if self.preview_quality == "fast" else (0.85 if self.preview_quality == "balanced" else 1.0)
+        px_per_mm = min(7.5, (max_px * q_mul) / max(pw, ph))
         w_px = max(1, int(round(pw * px_per_mm)))
         h_px = max(1, int(round(ph * px_per_mm)))
 
@@ -2808,7 +3624,8 @@ class BlueprintCanvas(QWidget):
         render_sheet(p, self.layout_data, tile, self.config, self.model_name)
         p.end()
 
-        while len(self._tile_pixmaps) >= 48:
+        lim = max(16, int(self.tile_cache_limit))
+        while len(self._tile_pixmaps) >= lim:
             self._tile_pixmaps.pop(next(iter(self._tile_pixmaps)))
         self._tile_pixmaps[tile_idx] = pm
         return pm
@@ -2880,7 +3697,11 @@ class BlueprintCanvas(QWidget):
         if self.layout_data is None:
             return
         delta = event.angleDelta().y()
-        factor = 1.15 if delta > 0 else 1.0 / 1.15
+        if delta == 0:
+            return
+        step = max(1.05, min(1.40, float(self.zoom_sensitivity)))
+        zoom_in = (delta < 0) if self.invert_zoom else (delta > 0)
+        factor = step if zoom_in else 1.0 / step
         old_zoom = self.zoom
         new_zoom = max(0.15, min(30.0, old_zoom * factor))
         pos = event.position()
@@ -3073,7 +3894,12 @@ class BlueprintCanvas(QWidget):
                     self.update()
                 return
 
-        if event.button() in (Qt.LeftButton, Qt.MiddleButton):
+        pan_btns = (
+            (Qt.MiddleButton,)
+            if self.pan_button == "middle_only"
+            else ((Qt.RightButton, Qt.MiddleButton) if self.pan_button == "right_or_middle" else (Qt.LeftButton, Qt.MiddleButton))
+        )
+        if event.button() in pan_btns:
             self._dragging = True
             self._last_pos = event.position()
             self.setCursor(Qt.ClosedHandCursor)
@@ -3282,7 +4108,7 @@ class BlueprintCanvas(QWidget):
 
     def paintEvent(self, event):
         p = QPainter(self)
-        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, not (self._dragging and self.fast_pan_aa))
 
         desk_col = QColor(226, 232, 240) if self.light_ui else QColor(28, 33, 45)
         p.fillRect(self.rect(), desk_col)
@@ -3299,20 +4125,25 @@ class BlueprintCanvas(QWidget):
                 p.setPen(QPen(QColor(148, 163, 184) if self.light_ui else QColor(71, 85, 105), 2, Qt.DashLine))
                 p.drawRoundedRect(r, 14, 14)
 
+            is_en = (self.ui_language == "en")
             p.setPen(QColor(30, 41, 59) if self.light_ui else QColor(226, 232, 240))
             p.setFont(QFont("Segoe UI", 16, QFont.DemiBold))
-            p.drawText(r.adjusted(0, -82, 0, 0), Qt.AlignCenter, "Arrastrá acá tu modelo 3D")
+            p.drawText(r.adjusted(0, -82, 0, 0), Qt.AlignCenter, "Drag your 3D model here" if is_en else "Arrastrá acá tu modelo 3D")
 
             p.setPen(QColor(37, 99, 235) if self.light_ui else QColor(96, 165, 250))
             p.setFont(QFont("Segoe UI", 11, QFont.DemiBold))
-            p.drawText(r.adjusted(0, -24, 0, 0), Qt.AlignCenter, "o hacé clic en este recuadro para buscar un archivo")
+            p.drawText(r.adjusted(0, -24, 0, 0), Qt.AlignCenter, "or click this box to browse for a file" if is_en else "o hacé clic en este recuadro para buscar un archivo")
 
             p.setFont(QFont("Segoe UI", 10))
             p.setPen(QColor(100, 116, 139))
             p.drawText(
                 r.adjusted(0, 56, 0, 0),
                 Qt.AlignCenter,
-                "Formatos: .STEP / .STL / .OBJ / .3MF / .GLB / .GLTF / .KN5 / .IGES\n\nEscala real 1:1  •  Vistas ortográficas alineadas  •  Auto-tiling multi-hoja",
+                (
+                    "Formats: .STEP / .STL / .OBJ / .3MF / .GLB / .GLTF / .KN5 / .IGES\n\nTrue 1:1 scale  •  Aligned orthographic views  •  Multi-sheet auto-tiling"
+                    if is_en
+                    else "Formatos: .STEP / .STL / .OBJ / .3MF / .GLB / .GLTF / .KN5 / .IGES\n\nEscala real 1:1  •  Vistas ortográficas alineadas  •  Auto-tiling multi-hoja"
+                ),
             )
             p.end()
             return
@@ -3580,12 +4411,25 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(LOGO_PNG_PATH))
 
         self.app_cfg: Dict[str, Any] = load_app_config()
+        self.app_settings: Dict[str, Any] = normalize_app_settings(self.app_cfg.get("app_settings"))
+        configure_logging(self.app_settings["log_max_kb"], self.app_settings["log_retention_files"])
         if "log_level" in self.app_cfg:
             set_log_level(str(self.app_cfg["log_level"]))
         self.title_block: TitleBlockData = title_block_from_dict(self.app_cfg.get("title_block", {}))
-        self.ui_light_mode: bool = bool(self.app_cfg.get("ui_light_mode", False))
+        if not self.app_cfg.get("title_block"):
+            self.title_block.author = self.app_settings["default_author"]
+            self.title_block.header = self.app_settings["default_header"]
+            self.title_block.style = "iram" if self.app_settings["default_tb_style"] == 1 else "compact"
+        tm = self.app_settings["ui_theme_mode"]
+        if tm == "system":
+            self.ui_light_mode = _detect_system_light_mode()
+        elif "app_settings" in self.app_cfg:
+            self.ui_light_mode = (tm == "light")
+        else:
+            self.ui_light_mode = bool(self.app_cfg.get("ui_light_mode", False))
+            self.app_settings["ui_theme_mode"] = "light" if self.ui_light_mode else "dark"
         self.sidebar_visible: bool = bool(self.app_cfg.get("sidebar_visible", True))
-        self.last_dir: str = str(self.app_cfg.get("last_dir", ""))
+        self.last_dir: str = str(self.app_cfg.get("last_dir", "")) if self.app_settings["remember_last_dir"] else ""
         self.sections: Dict[str, CollapsibleSection] = {}
 
         self._param_bindings: List[_ParamBinding] = []
@@ -3646,7 +4490,7 @@ class MainWindow(QMainWindow):
         self._restore_ui_prefs()
         self._create_initial_tab()
         self._refresh_param_indicators()
-        self._apply_ui_theme()
+        self.apply_app_settings(self.app_settings, save=False)
 
         if initial_file and os.path.isfile(initial_file):
             QTimer.singleShot(100, lambda: self.open_file(initial_file))
@@ -3840,7 +4684,8 @@ class MainWindow(QMainWindow):
         self.app_cfg["title_block"] = dataclasses.asdict(self.title_block)
         self.app_cfg["ui_light_mode"] = self.ui_light_mode
         self.app_cfg["sidebar_visible"] = self.sidebar_visible
-        self.app_cfg["last_dir"] = self.last_dir
+        self.app_cfg["last_dir"] = self.last_dir if self.app_settings.get("remember_last_dir", True) else ""
+        self.app_cfg["app_settings"] = dict(self.app_settings)
         self.app_cfg.pop("profiles", None)
         self.app_cfg.pop("active_profile", None)
         self.app_cfg["window_maximized"] = self.isMaximized()
@@ -3854,23 +4699,49 @@ class MainWindow(QMainWindow):
         self.app_cfg["prefs"] = p
         save_app_config(self.app_cfg)
 
+    def _work_default_prefs(self) -> Dict[str, Any]:
+        p = copy.deepcopy(FACTORY_PREFS)
+        s = self.app_settings
+        p["standard"] = int(s.get("default_standard", 0))
+        p["paper_name"] = str(s.get("default_paper", "A4"))
+        p["dim_unit"] = int(s.get("default_dim_unit", 0))
+        p["tb_style"] = int(s.get("default_tb_style", 0))
+        p["cal_x"] = float(s.get("default_cal_x", 100.0))
+        p["cal_y"] = float(s.get("default_cal_y", 100.0))
+        return p
+
     def _restore_ui_prefs(self):
         # Window size / maximized
-        ws = self.app_cfg.get("window_size")
-        if isinstance(ws, list) and len(ws) == 2:
-            self.resize(max(900, int(ws[0])), max(600, int(ws[1])))
-        if self.app_cfg.get("window_maximized", False):
-            self.showMaximized()
+        if self.app_settings.get("remember_window", True):
+            ws = self.app_cfg.get("window_size")
+            if isinstance(ws, list) and len(ws) == 2:
+                self.resize(max(900, int(ws[0])), max(600, int(ws[1])))
+            if self.app_cfg.get("window_maximized", False):
+                self.showMaximized()
 
         # Sidebar visibility
         self._apply_sidebar_visibility()
 
         prefs = self.app_cfg.get("prefs", {})
         if not prefs:
+            self._apply_prefs_dict(self._work_default_prefs(), include_ui_flags=False)
             return
         self._apply_prefs_dict(prefs, include_ui_flags=True)
 
     def closeEvent(self, event):
+        if self.app_settings.get("confirm_close_with_dims", False) and self.isVisible():
+            has_dims = bool(self.custom_dims) or any(bool(t.custom_dims) for t in self._tabs)
+            if has_dims:
+                ans = QMessageBox.question(
+                    self,
+                    "Cotas manuales cargadas",
+                    "Tenés cotas manuales en el proyecto.\n¿Seguro que querés cerrar Cota3D?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                if ans != QMessageBox.Yes:
+                    event.ignore()
+                    return
         self._save_active_tab_state()
         self._save_all_prefs()
         if self._current_load_worker is not None:
@@ -3982,11 +4853,19 @@ class MainWindow(QMainWindow):
         self.btn_ui_theme.clicked.connect(self._toggle_ui_theme)
         top_bar.addWidget(self.btn_ui_theme)
 
+        self.btn_settings = QPushButton("⚙")
+        self.btn_settings.setObjectName("iconTopBtn")
+        self.btn_settings.setFixedSize(28, 28)
+        self.btn_settings.setCursor(Qt.PointingHandCursor)
+        self.btn_settings.setToolTip("Ajustes y Configuración (Ctrl+,)")
+        self.btn_settings.clicked.connect(lambda: self._on_settings(0))
+        top_bar.addWidget(self.btn_settings)
+
         self.btn_about = QPushButton("?")
         self.btn_about.setObjectName("iconTopBtn")
         self.btn_about.setFixedSize(28, 28)
         self.btn_about.setCursor(Qt.PointingHandCursor)
-        self.btn_about.setToolTip("Ayuda, atajos y Acerca de Cota3D")
+        self.btn_about.setToolTip("Guía de ayuda y Acerca de Cota3D (F1)")
         self.btn_about.clicked.connect(self._on_about)
         top_bar.addWidget(self.btn_about)
 
@@ -4024,9 +4903,9 @@ class MainWindow(QMainWindow):
         sb_hdr.setObjectName("sidebarHeaderBar")
         sb_hdr_lay = QHBoxLayout(sb_hdr)
         sb_hdr_lay.setContentsMargins(12, 5, 6, 5)
-        lbl_sb = QLabel("PROPIEDADES")
-        lbl_sb.setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.8px; color: #7c8594;")
-        sb_hdr_lay.addWidget(lbl_sb, 1)
+        self.lbl_sidebar_hdr = QLabel("PROPIEDADES")
+        self.lbl_sidebar_hdr.setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.8px; color: #7c8594;")
+        sb_hdr_lay.addWidget(self.lbl_sidebar_hdr, 1)
 
         self.btn_search_params = QPushButton("🔍")
         self.btn_search_params.setObjectName("flatBtn")
@@ -4716,11 +5595,11 @@ class MainWindow(QMainWindow):
         self.chk_sync_view.setChecked(True)
         cmp_hdr_lay.addWidget(self.chk_sync_view)
 
-        btn_fit_both = QPushButton("Alinear ambos")
-        btn_fit_both.setObjectName("flatBtn")
-        btn_fit_both.setToolTip("Ajustar vista y alinear exactamente ambos planos A y B")
-        btn_fit_both.clicked.connect(self._on_fit_both_compare)
-        cmp_hdr_lay.addWidget(btn_fit_both)
+        self.btn_fit_both = QPushButton("Alinear ambos")
+        self.btn_fit_both.setObjectName("flatBtn")
+        self.btn_fit_both.setToolTip("Ajustar vista y alinear exactamente ambos planos A y B")
+        self.btn_fit_both.clicked.connect(self._on_fit_both_compare)
+        cmp_hdr_lay.addWidget(self.btn_fit_both)
 
         btn_close_cmp = QPushButton("✕")
         btn_close_cmp.setObjectName("flatBtn")
@@ -4804,9 +5683,9 @@ class MainWindow(QMainWindow):
         cotas_hdr.setObjectName("sidebarHeaderBar")
         cotas_hdr_lay = QHBoxLayout(cotas_hdr)
         cotas_hdr_lay.setContentsMargins(10, 5, 6, 5)
-        lbl_ch = QLabel("COTAS MANUALES")
-        lbl_ch.setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.8px; color: #7c8594;")
-        cotas_hdr_lay.addWidget(lbl_ch, 1)
+        self.lbl_cotas_hdr = QLabel("COTAS MANUALES")
+        self.lbl_cotas_hdr.setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.8px; color: #7c8594;")
+        cotas_hdr_lay.addWidget(self.lbl_cotas_hdr, 1)
         btn_close_cotas = QPushButton("›")
         btn_close_cotas.setObjectName("flatBtn")
         btn_close_cotas.setFixedSize(26, 24)
@@ -5091,6 +5970,16 @@ class MainWindow(QMainWindow):
             self.btn_reset_all_params.setEnabled(has_any_modified)
 
     def _on_reset_all_to_factory(self):
+        if self.app_settings.get("confirm_reset_all", False) and self.isVisible():
+            ans = QMessageBox.question(
+                self,
+                "Restaurar parámetros a fábrica",
+                "¿Seguro que querés restaurar todos los parámetros del plano actual a valores de fábrica?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if ans != QMessageBox.Yes:
+                return
         self.rot_deg = [0, 0, 0]
         for lbl in self.lbl_rot_vals:
             lbl.setText("0°")
@@ -5147,6 +6036,7 @@ class MainWindow(QMainWindow):
             cal_y_pct=float(p.get("cal_y", 100.0)),
             custom_dims=list(tab.custom_dims),
             dim_unit=dunit,
+            dim_decimals=int(self.app_settings.get("dim_decimals", 2)),
         )
 
     def _find_tab_by_id(self, tab_id: int) -> Optional[TabState]:
@@ -5337,7 +6227,7 @@ class MainWindow(QMainWindow):
         t = TabState(
             tab_id=tid,
             title=f"Plano {tid}",
-            prefs=copy.deepcopy(FACTORY_PREFS),
+            prefs=self._work_default_prefs(),
             title_block=dataclasses.replace(self.title_block),
             sec_ratio=0.5,
             mosaic_mode=self.btn_mode_mosaic.isChecked(),
@@ -5618,6 +6508,7 @@ class MainWindow(QMainWindow):
             "toggle_sidebar": self._toggle_sidebar,
             "reset_all_params": self._on_reset_all_to_factory,
             "toggle_theme": self._toggle_ui_theme,
+            "open_settings": lambda: self._on_settings(0),
             "open_help": self._on_about,
         }
 
@@ -5668,7 +6559,9 @@ class MainWindow(QMainWindow):
         self.btn_edge_expand.setToolTip(_fmt("Mostrar panel lateral", "toggle_sidebar"))
         self.btn_search_params.setToolTip(_fmt("Buscar propiedad en el panel lateral", "search_params"))
         self.btn_reset_all_params.setToolTip(_fmt("Restaurar todos los parámetros a valores de fábrica", "reset_all_params"))
-        self.btn_about.setToolTip(_fmt("Ayuda, atajos editables y Acerca de Cota3D", "open_help"))
+        if hasattr(self, "btn_settings"):
+            self.btn_settings.setToolTip(_fmt(_tr(self.app_settings.get("language", "es"), "settings"), "open_settings"))
+        self.btn_about.setToolTip(_fmt(_tr(self.app_settings.get("language", "es"), "help"), "open_help"))
 
     def set_hotkey(self, action_id: str, seq: str):
         self._hotkeys[action_id] = QKeySequence(seq).toString(QKeySequence.PortableText) if seq.strip() else ""
@@ -5697,7 +6590,8 @@ class MainWindow(QMainWindow):
 
     def _format_delta_val(self, val_a: float, val_b: float, unit: str) -> str:
         diff = val_b - val_a
-        d_txt = format_dim_value(abs(diff), unit, "")
+        prec = int(self.app_settings.get("dim_decimals", 2))
+        d_txt = format_dim_value(abs(diff), unit, "", decimals=prec)
         if abs(diff) <= 1e-4:
             return "0.00 (Sin cambio)"
         prefix = "+" if diff > 0 else "-"
@@ -5740,10 +6634,11 @@ class MainWindow(QMainWindow):
 
         da = tab_a.model_dims if tab_a else (0.0, 0.0, 0.0)
         db = tab_b.model_dims
+        prec = int(self.app_settings.get("dim_decimals", 2))
         for axis_i, axis_lbl in enumerate(("Ancho total (X)", "Profundidad total (Y)", "Alto total (Z)")):
             va, vb = da[axis_i], db[axis_i]
-            sa = format_dim_value(va, unit, "") if va > 0 else "—"
-            sb = format_dim_value(vb, unit, "") if vb > 0 else "—"
+            sa = format_dim_value(va, unit, "", decimals=prec) if va > 0 else "—"
+            sb = format_dim_value(vb, unit, "", decimals=prec) if vb > 0 else "—"
             sd = self._format_delta_val(va, vb, unit) if (va > 0 and vb > 0) else "—"
             rows.append((axis_lbl, sa, sb, sd))
 
@@ -5794,19 +6689,130 @@ class MainWindow(QMainWindow):
 
     def _toggle_ui_theme(self):
         self.ui_light_mode = not self.ui_light_mode
+        self.app_settings["ui_theme_mode"] = "light" if self.ui_light_mode else "dark"
         self._apply_ui_theme()
         self._save_all_prefs()
 
     def _apply_ui_theme(self):
         app = QApplication.instance()
         if app is not None:
-            app.setStyleSheet(LIGHT_QSS if self.ui_light_mode else DARK_QSS)
+            qss = LIGHT_QSS if self.ui_light_mode else DARK_QSS
+            if self.app_settings.get("ui_compact", False):
+                qss = qss + "\n" + COMPACT_QSS_OVERRIDE
+            app.setStyleSheet(qss)
+        lang = self.app_settings.get("language", "es")
         self.btn_ui_theme.setText("☾" if self.ui_light_mode else "☀")
-        self.btn_ui_theme.setToolTip("Cambiar a modo oscuro" if self.ui_light_mode else "Cambiar a modo claro")
+        self.btn_ui_theme.setToolTip(_tr(lang, "theme_to_dark" if self.ui_light_mode else "theme_to_light"))
         self.canvas.set_light_ui(self.ui_light_mode)
         if hasattr(self, "compare_canvas"):
             self.compare_canvas.set_light_ui(self.ui_light_mode)
         self.progress_bar.set_light_ui(self.ui_light_mode)
+
+    def _apply_language(self):
+        lang = self.app_settings.get("language", "es")
+        self.btn_open.setText(_tr(lang, "open"))
+        if self.model is None:
+            self.btn_file_pill.setText(_tr(lang, "no_model"))
+        self.btn_print.setText(_tr(lang, "print"))
+        self.btn_export.setText(_tr(lang, "export"))
+        self.lbl_sidebar_hdr.setText(_tr(lang, "sidebar_hdr"))
+        for skey, sec in self.sections.items():
+            tkey = f"sec_{skey}"
+            if tkey in I18N_UI["es"]:
+                sec._title = _tr(lang, tkey)
+                sec._apply_state(sec.is_expanded())
+        self.btn_fit.setText(_tr(lang, "fit_view"))
+        self.btn_mode_mosaic.setText(_tr(lang, "mosaic" if self.btn_mode_mosaic.isChecked() else "single_page"))
+        self.btn_hud.setText(_tr(lang, "hud"))
+        self.btn_measure.setText(_tr(lang, "measure"))
+        self.btn_radial.setText(_tr(lang, "radial"))
+        self.btn_cotas_panel.setText(f"{_tr(lang, 'cotas')} ({len(self.custom_dims)})")
+        self.btn_compare.setText(_tr(lang, "compare"))
+        self.btn_prev_page.setText(_tr(lang, "prev"))
+        self.btn_next_page.setText(_tr(lang, "next"))
+        self.btn_dup_tab.setText(_tr(lang, "duplicate"))
+        self.lbl_cotas_hdr.setText(_tr(lang, "cotas_hdr"))
+        self.lbl_compare_title.setText(_tr(lang, "compare_hdr"))
+        self.btn_fit_both.setText(_tr(lang, "fit_both"))
+        self.chk_sync_view.setText(_tr(lang, "sync_view"))
+        self._update_hotkey_tooltips()
+
+    def apply_app_settings(
+        self,
+        new_settings: Dict[str, Any],
+        new_log_level: Optional[str] = None,
+        save: bool = True,
+    ):
+        old_dec = int(self.app_settings.get("dim_decimals", 2))
+        s = normalize_app_settings(new_settings)
+        self.app_settings = s
+
+        tm = s["ui_theme_mode"]
+        if tm == "system":
+            self.ui_light_mode = _detect_system_light_mode()
+        else:
+            self.ui_light_mode = (tm == "light")
+        self._apply_ui_theme()
+
+        self._reset_filter.wheel_protect_enabled = s["sidebar_wheel_protect"]
+        self._reset_filter.middle_reset_enabled = s["middle_click_reset"]
+
+        self.canvas.apply_canvas_settings(s)
+        if hasattr(self, "compare_canvas"):
+            self.compare_canvas.apply_canvas_settings(s)
+
+        configure_logging(s["log_max_kb"], s["log_retention_files"])
+        if new_log_level is not None:
+            set_log_level(new_log_level)
+
+        self._apply_language()
+        if int(s["dim_decimals"]) != old_dec:
+            self._refresh_cotas_list()
+            if self.model is not None:
+                self._rebuild_layout_only(reset_view=False)
+            else:
+                self._refresh_compare_view()
+
+        if save:
+            self._save_all_prefs()
+        self._set_status("Ajustes aplicados y guardados.")
+
+    def apply_work_defaults_to_current(self):
+        s = self.app_settings
+        self.title_block.author = s["default_author"]
+        self.title_block.header = s["default_header"]
+        self.title_block.style = "iram" if int(s["default_tb_style"]) == 1 else "compact"
+        cur_p = self._collect_profile_prefs()
+        cur_p.update({
+            "standard": int(s["default_standard"]),
+            "paper_name": str(s["default_paper"]),
+            "dim_unit": int(s["default_dim_unit"]),
+            "tb_style": int(s["default_tb_style"]),
+            "cal_x": float(s["default_cal_x"]),
+            "cal_y": float(s["default_cal_y"]),
+        })
+        self._apply_prefs_dict(cur_p, include_ui_flags=False)
+        self._refresh_cotas_list()
+        self._refresh_param_indicators()
+        self._save_all_prefs()
+        if self.model is not None:
+            self._rebuild_layout_only(reset_view=False)
+
+    def import_full_config(self, data: Dict[str, Any]):
+        if "hotkeys" in data and isinstance(data["hotkeys"], dict):
+            self._hotkeys = {aid: str(data["hotkeys"].get(aid, dseq)) for aid, _c, _l, dseq in HOTKEY_DEFS}
+            self._apply_hotkeys()
+        if "title_block" in data and isinstance(data["title_block"], dict):
+            self.title_block = title_block_from_dict(data["title_block"])
+        if "prefs" in data and isinstance(data["prefs"], dict):
+            self._apply_prefs_dict(data["prefs"], include_ui_flags=True)
+        new_lvl = str(data["log_level"]) if "log_level" in data else None
+        self.apply_app_settings(data.get("app_settings", self.app_settings), new_log_level=new_lvl, save=True)
+        if self.model is not None:
+            self._rebuild_layout_only(reset_view=False)
+
+    def _on_settings(self, initial_page: int = 0):
+        SettingsDialog(self, initial_page=initial_page, parent=self).exec()
 
     def _on_about(self):
         AboutDialog(self).exec()
@@ -5835,7 +6841,8 @@ class MainWindow(QMainWindow):
         k = getattr(cd, "kind", "linear")
         u = getattr(cd, "unit", "") or self._current_dim_unit()
         pref = "Ø " if k == "diameter" else ("R " if k == "radius" else "")
-        return format_dim_value(cd.dist_mm, u, pref)
+        prec = int(self.app_settings.get("dim_decimals", 2))
+        return format_dim_value(cd.dist_mm, u, pref, decimals=prec)
 
     def _refresh_cotas_list(self):
         self.list_cotas.blockSignals(True)
@@ -5848,7 +6855,8 @@ class MainWindow(QMainWindow):
             item.setData(Qt.UserRole, i)
             self.list_cotas.addItem(item)
         self.list_cotas.blockSignals(False)
-        self.btn_cotas_panel.setText(f"Cotas ({len(self.custom_dims)})")
+        lang = self.app_settings.get("language", "es")
+        self.btn_cotas_panel.setText(f"{_tr(lang, 'cotas')} ({len(self.custom_dims)})")
 
     def _snapshot_dims(self) -> List[CustomDimension]:
         return [dataclasses.replace(cd) for cd in self.custom_dims]
@@ -6349,6 +7357,15 @@ class MainWindow(QMainWindow):
         self.spn_crease.setEnabled(is_mesh)
         self.lbl_crease.setEnabled(is_mesh)
 
+        warn_tris = int(self.app_settings.get("mesh_warn_triangles", 250000))
+        if is_mesh and warn_tris > 0 and model.total_faces >= warn_tris:
+            msg_w = (
+                f"Malla pesada ({model.total_faces:,} triángulos). "
+                "Podés ajustar calidad de lienzo en ⚙ Ajustes → Rendimiento."
+            )
+            self._auto_fit_guard_msg = msg_w
+            self._set_status(msg_w)
+
         self._start_projection()
 
     def _on_load_error(self, req_id: int, msg: str):
@@ -6596,6 +7613,7 @@ class MainWindow(QMainWindow):
             cal_y_pct=float(self.spn_cal_y.value()),
             custom_dims=list(self.custom_dims),
             dim_unit=self._current_dim_unit(),
+            dim_decimals=int(self.app_settings.get("dim_decimals", 2)),
         )
 
     def _rebuild_layout_only(self, reset_view: bool = False):
@@ -6614,16 +7632,29 @@ class MainWindow(QMainWindow):
         layout_data = compute_layout(self.projected_views, cfg, self.model_dims)
         if self._just_loaded_model:
             self._just_loaded_model = False
-            if cfg.scale > 0.0 and len(layout_data.tiles) > 20:
+            guard = str(self.app_settings.get("large_model_guard", "auto"))
+            thresh = max(10, int(self.app_settings.get("large_model_tile_threshold", 20)))
+            if guard != "off" and cfg.scale > 0.0 and len(layout_data.tiles) > thresh:
                 orig_n = len(layout_data.tiles)
-                self.cmb_scale.blockSignals(True)
-                self.cmb_scale.setCurrentIndex(6)
-                self.cmb_scale.blockSignals(False)
-                cfg = self._read_config()
-                layout_data = compute_layout(self.projected_views, cfg, self.model_dims)
-                msg = f"Modelo grande ({orig_n} hojas en escala anterior) → ajustado automáticamente a 1 hoja para evitar sobrecarga."
-                self._auto_fit_guard_msg = msg
-                self._set_status(msg)
+                do_fit = (guard == "auto")
+                if guard == "ask":
+                    ans = QMessageBox.question(
+                        self,
+                        "Modelo grande detectado",
+                        f"El modelo requiere {orig_n} hojas en la escala actual (umbral: {thresh}).\n¿Ajustar automáticamente a 1 hoja?",
+                        QMessageBox.Yes | QMessageBox.No,
+                        QMessageBox.Yes,
+                    )
+                    do_fit = (ans == QMessageBox.Yes)
+                if do_fit:
+                    self.cmb_scale.blockSignals(True)
+                    self.cmb_scale.setCurrentIndex(6)
+                    self.cmb_scale.blockSignals(False)
+                    cfg = self._read_config()
+                    layout_data = compute_layout(self.projected_views, cfg, self.model_dims)
+                    msg = f"Modelo grande ({orig_n} hojas en escala anterior) → ajustado automáticamente a 1 hoja para evitar sobrecarga."
+                    self._auto_fit_guard_msg = msg
+                    self._set_status(msg)
 
         if prev_layout is not None and self.custom_dims:
             old_map = {pv.view.name: pv for pv in prev_layout.placed_views}
@@ -6661,7 +7692,8 @@ class MainWindow(QMainWindow):
         self._refresh_compare_view()
 
     def _on_mosaic_toggled(self, checked: bool):
-        self.btn_mode_mosaic.setText("Vista: Mosaico" if checked else "Vista: Hoja individual")
+        lang = self.app_settings.get("language", "es")
+        self.btn_mode_mosaic.setText(_tr(lang, "mosaic" if checked else "single_page"))
         self.canvas.set_mosaic_mode(checked)
         self._update_page_controls()
 
