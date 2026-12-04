@@ -10,6 +10,7 @@ import os
 for _blas_env in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
     os.environ.setdefault(_blas_env, "1")
 
+import copy
 import dataclasses
 import datetime
 import faulthandler
@@ -69,6 +70,10 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QStatusBar,
+    QHeaderView,
+    QTabBar,
+    QTableWidget,
+    QTableWidgetItem,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
@@ -125,6 +130,40 @@ else:
     CONFIG_PATH = os.path.join(APP_DIR, "config.json")
     ASSETS_DIR = os.path.join(APP_DIR, "assets")
     LOGO_PNG_PATH = os.path.join(ASSETS_DIR, "logo_256.png")
+APP_VERSION = "1.0.1"
+DEFAULT_PROFILE_NAME = "Por defecto (Fábrica)"
+FACTORY_PREFS: Dict[str, Any] = {
+    "views": {"top": True, "front": True, "right": True, "left": False, "bottom": False, "back": False, "iso": True},
+    "standard": 0,
+    "scale": 0,
+    "paper_name": "A4",
+    "orient": 0,
+    "auto_tile": True,
+    "overlap": 10.0,
+    "gap": 18.0,
+    "cal_x": 100.0,
+    "cal_y": 100.0,
+    "tb_style": 0,
+    "sec_active": False,
+    "sec_axis": 0,
+    "sec_pos": 50.0,
+    "theme": 0,
+    "grid_step": 10.0,
+    "show_grid": True,
+    "show_hidden": True,
+    "show_dims": True,
+    "dim_unit": 0,
+    "show_cal": True,
+    "up_axis": 0,
+    "units": 0,
+    "crease": 25,
+    "line_preset": 0,
+    "vis_w": 0.35,
+    "hid_w": 0.18,
+    "dim_w": 0.22,
+    "dim_txt": 2.6,
+}
+
 SUPPORTED_EXTS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".stl", ".obj", ".3mf", ".glb", ".gltf", ".kn5", ".ply")
 LOG_DIR = os.path.join(os.path.dirname(CONFIG_PATH), "logs")
 LOG_PATH = os.path.join(LOG_DIR, "cota3d_error.log")
@@ -281,7 +320,7 @@ def setup_error_logging(level: Optional[str] = None) -> str:
 
     if not _LOGGING_READY:
         _LOGGING_READY = True
-        log_event("INFO", f"=== Cota3D iniciado | Nivel={_LOG_LEVEL} | Python {sys.version.split()[0]} | Platform {sys.platform} | Frozen={getattr(sys, 'frozen', False)} ===")
+        log_event("INFO", f"=== Cota3D v{APP_VERSION} iniciado | Nivel={_LOG_LEVEL} | Python {sys.version.split()[0]} | Platform {sys.platform} | Frozen={getattr(sys, 'frozen', False)} ===")
 
         def _sys_hook(exc_type, exc_val, exc_tb):
             tb_txt = "".join(traceback.format_exception(exc_type, exc_val, exc_tb))
@@ -611,6 +650,104 @@ QSplitter::handle {
 QScrollArea {
     border: none;
 }
+QLabel[paramState="modified"], QCheckBox[paramState="modified"] {
+    color: #f97316;
+    font-weight: 600;
+}
+QLabel[paramState="saved"], QCheckBox[paramState="saved"] {
+    font-weight: 700;
+}
+QPushButton#paramResetBtn {
+    background-color: transparent;
+    border: none;
+    border-radius: 3px;
+    padding: 0px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #8b949e;
+}
+QPushButton#paramResetBtn[paramState="modified"] {
+    color: #f97316;
+}
+QPushButton#paramResetBtn[paramState="saved"] {
+    color: #9ca3af;
+}
+QPushButton#paramResetBtn:hover {
+    background-color: #2f333a;
+    color: #ffffff;
+}
+QPushButton#sectionHeader[paramState="modified"] {
+    color: #f97316;
+}
+QPushButton#sectionHeader[paramState="saved"] {
+    font-weight: 700;
+}
+QFrame#profileBar {
+    background-color: #1c1e22;
+    border: none;
+    border-bottom: 1px solid #2b2e33;
+}
+QPushButton#profileSaveBtn[hasChanges="true"] {
+    border-color: #f97316;
+    color: #fb923c;
+    font-weight: 600;
+}
+QFrame#tabStripBar {
+    background-color: #181a1d;
+    border: none;
+    border-bottom: 1px solid #2e3136;
+}
+QTabBar#workspaceTabBar {
+    background-color: transparent;
+    border: none;
+}
+QTabBar#workspaceTabBar::tab {
+    background-color: #22252a;
+    border: 1px solid #2e3136;
+    border-bottom: none;
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
+    padding: 5px 12px;
+    margin-right: 3px;
+    color: #9ca3af;
+    font-weight: 500;
+    max-width: 210px;
+}
+QTabBar#workspaceTabBar::tab:hover {
+    background-color: #2b2f36;
+    color: #f3f4f6;
+}
+QTabBar#workspaceTabBar::tab:selected {
+    background-color: #262b33;
+    color: #60a5fa;
+    font-weight: 700;
+    border-top: 2px solid #3b82f6;
+}
+QFrame#compareHeaderBar {
+    background-color: #202328;
+    border: none;
+    border-bottom: 1px solid #2e3136;
+}
+QFrame#compareSummaryFrame {
+    background-color: #1c1e22;
+    border-top: 1px solid #2e3136;
+}
+QTableWidget#compareTable {
+    background-color: #181a1c;
+    color: #dcdfe4;
+    gridline-color: #2b2e33;
+    border: none;
+    font-size: 11.5px;
+}
+QHeaderView::section {
+    background-color: #22252a;
+    color: #9ca3af;
+    border: none;
+    border-right: 1px solid #2e3136;
+    border-bottom: 1px solid #2e3136;
+    padding: 4px 8px;
+    font-weight: 600;
+}
 """
 
 LIGHT_QSS = """
@@ -908,6 +1045,104 @@ QSplitter::handle {
 QScrollArea {
     border: none;
 }
+QLabel[paramState="modified"], QCheckBox[paramState="modified"] {
+    color: #ea580c;
+    font-weight: 600;
+}
+QLabel[paramState="saved"], QCheckBox[paramState="saved"] {
+    font-weight: 700;
+}
+QPushButton#paramResetBtn {
+    background-color: transparent;
+    border: none;
+    border-radius: 3px;
+    padding: 0px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #64748b;
+}
+QPushButton#paramResetBtn[paramState="modified"] {
+    color: #ea580c;
+}
+QPushButton#paramResetBtn[paramState="saved"] {
+    color: #64748b;
+}
+QPushButton#paramResetBtn:hover {
+    background-color: #e2e8f0;
+    color: #0f172a;
+}
+QPushButton#sectionHeader[paramState="modified"] {
+    color: #ea580c;
+}
+QPushButton#sectionHeader[paramState="saved"] {
+    font-weight: 700;
+}
+QFrame#profileBar {
+    background-color: #f1f3f6;
+    border: none;
+    border-bottom: 1px solid #dfe3e8;
+}
+QPushButton#profileSaveBtn[hasChanges="true"] {
+    border-color: #ea580c;
+    color: #c2410c;
+    font-weight: 600;
+}
+QFrame#tabStripBar {
+    background-color: #eef1f5;
+    border: none;
+    border-bottom: 1px solid #d0d7de;
+}
+QTabBar#workspaceTabBar {
+    background-color: transparent;
+    border: none;
+}
+QTabBar#workspaceTabBar::tab {
+    background-color: #e2e6ec;
+    border: 1px solid #d0d7de;
+    border-bottom: none;
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
+    padding: 5px 12px;
+    margin-right: 3px;
+    color: #57606a;
+    font-weight: 500;
+    max-width: 210px;
+}
+QTabBar#workspaceTabBar::tab:hover {
+    background-color: #f8fafc;
+    color: #1f2328;
+}
+QTabBar#workspaceTabBar::tab:selected {
+    background-color: #ffffff;
+    color: #2563eb;
+    font-weight: 700;
+    border-top: 2px solid #2563eb;
+}
+QFrame#compareHeaderBar {
+    background-color: #f8fafc;
+    border: none;
+    border-bottom: 1px solid #dfe3e8;
+}
+QFrame#compareSummaryFrame {
+    background-color: #f8fafc;
+    border-top: 1px solid #d0d7de;
+}
+QTableWidget#compareTable {
+    background-color: #ffffff;
+    color: #1f2328;
+    gridline-color: #e5e7eb;
+    border: none;
+    font-size: 11.5px;
+}
+QHeaderView::section {
+    background-color: #f1f3f5;
+    color: #4b5563;
+    border: none;
+    border-right: 1px solid #dfe3e8;
+    border-bottom: 1px solid #dfe3e8;
+    padding: 4px 8px;
+    font-weight: 600;
+}
 """
 
 
@@ -1013,6 +1248,7 @@ class CollapsibleSection(QFrame):
         super().__init__(parent)
         self.key = key
         self._title = title
+        self._mod_state = "default"
         self.setObjectName("sectionFrame")
 
         lay = QVBoxLayout(self)
@@ -1042,9 +1278,19 @@ class CollapsibleSection(QFrame):
         self._apply_state(exp)
         self.toggled.emit(self.key, exp)
 
+    def set_modified_state(self, state: str):
+        if state == self._mod_state:
+            return
+        self._mod_state = state
+        self.btn_header.setProperty("paramState", state)
+        self.btn_header.style().unpolish(self.btn_header)
+        self.btn_header.style().polish(self.btn_header)
+        self._apply_state(self.btn_header.isChecked())
+
     def _apply_state(self, expanded: bool):
         bullet = "▾" if expanded else "▸"
-        self.btn_header.setText(f"{bullet}   {self._title}")
+        suffix = "  ●" if self._mod_state == "modified" else ("  •" if self._mod_state == "saved" else "")
+        self.btn_header.setText(f"{bullet}   {self._title}{suffix}")
         self.content.setVisible(expanded)
 
     def is_expanded(self) -> bool:
@@ -1364,6 +1610,7 @@ class AboutDialog(QDialog):
         _add_section_header("2. Panel Izquierdo de Propiedades (en orden de aparición)")
         _add_body(
             "Podés ocultar o mostrar este panel en cualquier momento con <b>Ctrl+B</b> o la flecha superior:<br>"
+            "• <b>Panel Izquierdo de Propiedades y Perfiles (estilo Orca Slicer):</b> Cada parámetro cambiado respecto del perfil se marca en <b>naranja</b> con un botón <b>↺</b> clickeable para restaurarlo. Al guardar un perfil, los valores propios del perfil quedan en <b>negrita</b>.<br>"
             "• <b>Piezas / Cuerpos del Modelo:</b> Muestra las dimensiones totales del modelo (<code>X × Y × Z mm</code>) y te deja tildar o destildar sólidos o sub-mallas individuales (<code>Todas</code> / <code>Ninguna</code>).<br>"
             "• <b>Vistas Ortográficas:</b> Elegí la norma de proyección — <b>ISO (IRAM 4501 — 1er Diedro)</b> o <b>ANSI (3er Diedro)</b> — y activá/desactivá las vistas <i>Frente</i>, <i>Planta</i>, <i>Perfil Der.</i>, <i>Perfil Izq.</i>, <i>Inferior</i>, <i>Posterior</i> e <i>Isométrica</i>.<br>"
             "• <b>Rotación del Modelo (±90°):</b> Girá la orientación inicial en pasos exactos de -90° / +90° sobre los ejes <b>X</b>, <b>Y</b> o <b>Z</b>, o volvé a <b>Reset 0°</b>.<br>"
@@ -1376,8 +1623,10 @@ class AboutDialog(QDialog):
             "• <b>Estilo, Grilla y Geometría:</b> Seleccioná tema del plano (<i>Blanco Técnico</i>, <i>Blueprint Clásico</i>, <i>CAD Oscuro</i>), líneas ocultas punteadas, paso de grilla (mm), cotas generales automáticas, <b>Unidad de cotas global</b> (<code>mm</code>, <code>cm</code>, <code>m</code>, <code>in</code>), barra de calibración de 50 mm, eje vertical (<code>Z-up</code> / <code>Y-up</code>), unidades de origen del archivo y <b>Ángulo aristas malla (°)</b> para filtrar facetas curvas en <code>.STL/.OBJ/.KN5</code>."
         )
 
-        _add_section_header("3. Barra del Lienzo y Herramientas de Acotación (IRAM 4513)")
+        _add_section_header("3. Barra del Lienzo, Pestañas, Comparativa y Acotación (IRAM 4513)")
         _add_body(
+            "• <b>Pestañas de proyecto (Ctrl+T / ⧉ Duplicar):</b> Trabajá en múltiples planos o variantes dentro de la misma ventana. Duplicar una pestaña comparte el modelo 3D en memoria sin volver a cargarlo ni consumir RAM adicional.<br>"
+            "• <b>Comparar:</b> Abre la vista dividida lado a lado entre la pestaña activa (A) y otra pestaña (B) con <b>zoom y paneo sincronizados</b> más una tabla comparativa en tiempo real con diferencias (Δ mm y %) de dimensiones y cotas manuales.<br>"
             "• <b>Navegación y vista:</b> <b>Ajustar vista</b> encuadra el plano completo; <b>Vista: Mosaico / Hoja individual</b> alterna entre ver todas las hojas o recorrer una por una con <b>&lt; Anterior</b> / <b>Siguiente &gt;</b>.<br>"
             "• <b>Info / Coords:</b> Activa el visor flotante con datos del modelo (archivo, formato, piezas activas, triángulos/vértices, BBox, escala) y coordenadas en tiempo real del cursor (<i>Hoja</i>, <i>Global</i> y <i>Relativa</i> desde el último clic).<br>"
             "• <b>Acotar (3 clics):</b> <b>Clic 1 (P1)</b> → <b>Clic 2 (P2)</b> → <b>Clic 3</b> para ubicar la línea de cota afuera. Mantené <b>Ctrl</b> para imán OSNAP (centro, vértice o arista) y <b>Shift</b> para restringir a 0° / 90°. Clic derecho reinicia la cota actual.<br>"
@@ -1421,6 +1670,7 @@ class AboutDialog(QDialog):
             "<tr><td><b>Ctrl + Y</b> / <b>Ctrl + Shift + Z</b></td><td>Rehacer cota deshecha.</td></tr>"
             "<tr><td><b>Supr (Delete)</b></td><td>Borrar la cota seleccionada en la lista <i>Cotas Manuales</i>.</td></tr>"
             "<tr><td><b>Ctrl + P</b></td><td>Imprimir plano directamente en escala real 1:1.</td></tr>"
+            "<tr><td><b>Ctrl + T</b></td><td>Abrir una nueva pestaña de trabajo en el lienzo.</td></tr>"
             "<tr><td><b>Ctrl + B</b></td><td>Mostrar u ocultar el panel lateral izquierdo de propiedades.</td></tr>"
             "</table><br>"
             "<h3>Controles del mouse y modificadores</h3>"
@@ -1432,7 +1682,8 @@ class AboutDialog(QDialog):
             "<tr><td><b>Mantener Shift (en Acotar)</b></td><td>Restringe el segundo punto estrictamente a horizontal (0°) o vertical (90°).</td></tr>"
             "<tr><td><b>Clic derecho (en Ø / R)</b></td><td>Alterna el prefijo entre diámetro (<b>Ø</b>) y radio (<b>R</b>) antes de fijar el brazo.</td></tr>"
             "<tr><td><b>Clic derecho (en Acotar 3 clics)</b></td><td>Reinicia los clics de la medición lineal actual.</td></tr>"
-            "<tr><td><b>Clic medio (rueda) sobre un parámetro</b></td><td>Restaura ese control del panel lateral a su valor de fábrica.</td></tr>"
+            "<tr><td><b>Clic medio (rueda) sobre un parámetro</b></td><td>Restaura ese control del panel lateral a su valor de fábrica (o clic en <b>↺</b> junto al parámetro).</td></tr>"
+            "<tr><td><b>Doble clic en pestaña del proyecto</b></td><td>Renombrar la pestaña actual (ideal para comparar variantes con <b>Comparar</b>).</td></tr>"
             "<tr><td><b>Rueda sobre panel lateral</b></td><td>Desplaza únicamente la barra lateral (evita modificar desplegables o valores numéricos por accidente).</td></tr>"
             "<tr><td><b>Doble clic en cota de la lista</b></td><td>Abre el editor para cambiar unidad (<code>mm/cm/m/in</code>) o texto personalizado.</td></tr>"
             "</table>"
@@ -1460,7 +1711,7 @@ class AboutDialog(QDialog):
             lbl_logo.setAlignment(Qt.AlignCenter)
             a_lay.addWidget(lbl_logo)
 
-        lbl_title = QLabel("Cota3D  v1.0")
+        lbl_title = QLabel(f"Cota3D  v{APP_VERSION}")
         lbl_title.setAlignment(Qt.AlignCenter)
         lbl_title.setStyleSheet("font-size: 19px; font-weight: 700;")
         a_lay.addWidget(lbl_title)
@@ -1894,11 +2145,16 @@ class BlueprintCanvas(QWidget):
     measurement_drag_started = Signal()  # Emits right before an existing handle drag begins
     measurements_changed = Signal()      # Emits when an existing dimension handle was dragged
     open_file_requested = Signal()       # Emits when user clicks empty drop-zone box
+    viewport_changed = Signal(float, float, float)  # zoom, pan_x, pan_y
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(480, 400)
         self.setMouseTracking(True)
+
+        self.read_only: bool = False
+        self._suppress_vp_signal: bool = False
+        self._in_paint: bool = False
 
         self.layout_data: Optional[BlueprintLayout] = None
         self.config: BlueprintConfig = BlueprintConfig()
@@ -2282,6 +2538,19 @@ class BlueprintCanvas(QWidget):
             return w, h
         return self.layout_data.paper_w, self.layout_data.paper_h
 
+    def set_viewport(self, zoom: float, pan_x: float, pan_y: float):
+        self._suppress_vp_signal = True
+        self.zoom = float(zoom)
+        self.pan_x = float(pan_x)
+        self.pan_y = float(pan_y)
+        self._need_fit = False
+        self.update()
+        self._suppress_vp_signal = False
+
+    def _emit_viewport(self):
+        if not self._suppress_vp_signal and not self._in_paint:
+            self.viewport_changed.emit(self.zoom, self.pan_x, self.pan_y)
+
     def fit_view(self):
         sw, sh = self._scene_size_mm()
         pad = 36.0
@@ -2292,6 +2561,7 @@ class BlueprintCanvas(QWidget):
         self.pan_y = (self.height() - sh * self.zoom) * 0.5
         self._need_fit = False
         self.update()
+        self._emit_viewport()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -2310,6 +2580,7 @@ class BlueprintCanvas(QWidget):
         self.pan_y = pos.y() - (pos.y() - self.pan_y) * (new_zoom / old_zoom)
         self.zoom = new_zoom
         self.update()
+        self._emit_viewport()
 
     def _screen_to_canvas_mm(self, pos: QPointF) -> Optional[Tuple[float, float]]:
         """Map a screen pixel position to virtual poster canvas mm (gx, gy), or None if off-paper."""
@@ -2382,6 +2653,13 @@ class BlueprintCanvas(QWidget):
         return best
 
     def mousePressEvent(self, event):
+        if self.read_only:
+            if event.button() in (Qt.LeftButton, Qt.MiddleButton):
+                self._dragging = True
+                self._last_pos = event.position()
+                self.setCursor(Qt.ClosedHandCursor)
+            return
+
         if self.layout_data is None and event.button() == Qt.LeftButton:
             if self.rect().adjusted(40, 40, -40, -40).contains(event.position().toPoint()):
                 self.open_file_requested.emit()
@@ -2578,6 +2856,7 @@ class BlueprintCanvas(QWidget):
             self.pan_y += pos.y() - self._last_pos.y()
             self._last_pos = pos
             self.update()
+            self._emit_viewport()
             return
         need_upd = False
         if self._meas_p1_canvas is None and self._radial_active is None and self.layout_data is not None:
@@ -2730,8 +3009,12 @@ class BlueprintCanvas(QWidget):
             p.end()
             return
 
-        if self._need_fit:
-            self.fit_view()
+        self._in_paint = True
+        try:
+            if self._need_fit:
+                self.fit_view()
+        finally:
+            self._in_paint = False
 
         p.save()
         p.translate(self.pan_x, self.pan_y)
@@ -2925,6 +3208,59 @@ class BlueprintCanvas(QWidget):
 # Main Application Window
 # ---------------------------------------------------------------------------
 
+def _values_equal(a: Any, b: Any) -> bool:
+    if isinstance(a, dict) and isinstance(b, dict):
+        if a.keys() != b.keys():
+            return False
+        return all(_values_equal(a[k], b[k]) for k in a)
+    if isinstance(a, (bool,)) or isinstance(b, (bool,)):
+        return bool(a) is bool(b)
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) < 1e-4
+    return a == b
+
+
+@dataclasses.dataclass
+class _ParamBinding:
+    section_key: str
+    key: str
+    label_widget: QWidget
+    reset_btn: QPushButton
+    getter: Any
+    setter: Any
+    factory_val: Any
+    display_name: str
+    is_view_key: str = ""
+
+
+@dataclasses.dataclass
+class TabState:
+    tab_id: int
+    title: str = "Plano 1"
+    custom_title: bool = False
+    model: Optional[LoadedModel] = None
+    parts_enabled: List[bool] = dataclasses.field(default_factory=list)
+    projected_views: Dict[str, ProjectedView] = dataclasses.field(default_factory=dict)
+    model_dims: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    current_layout: Optional[BlueprintLayout] = None
+    rot_deg: List[int] = dataclasses.field(default_factory=lambda: [0, 0, 0])
+    custom_dims: List[CustomDimension] = dataclasses.field(default_factory=list)
+    dims_undo_stack: List[List[CustomDimension]] = dataclasses.field(default_factory=list)
+    dims_redo_stack: List[List[CustomDimension]] = dataclasses.field(default_factory=list)
+    view_cache: Dict[tuple, ProjectedView] = dataclasses.field(default_factory=dict)
+    cached_dims: Dict[tuple, Tuple[float, float, float]] = dataclasses.field(default_factory=dict)
+    prefs: Dict[str, Any] = dataclasses.field(default_factory=dict)
+    title_block: TitleBlockData = dataclasses.field(default_factory=TitleBlockData)
+    sec_ratio: float = 0.5
+    current_page: int = 0
+    zoom: float = 1.0
+    pan_x: float = 0.0
+    pan_y: float = 0.0
+    need_fit: bool = True
+    mosaic_mode: bool = True
+    show_hud: bool = False
+
+
 class MainWindow(QMainWindow):
     def __init__(self, initial_file: Optional[str] = None):
         super().__init__()
@@ -2943,6 +3279,27 @@ class MainWindow(QMainWindow):
         self.sidebar_visible: bool = bool(self.app_cfg.get("sidebar_visible", True))
         self.last_dir: str = str(self.app_cfg.get("last_dir", ""))
         self.sections: Dict[str, CollapsibleSection] = {}
+
+        raw_profiles = self.app_cfg.get("profiles", {})
+        self.profiles: Dict[str, Dict[str, Any]] = (
+            {str(k): copy.deepcopy(v) for k, v in raw_profiles.items() if isinstance(v, dict) and str(k) != DEFAULT_PROFILE_NAME}
+            if isinstance(raw_profiles, dict) else {}
+        )
+        saved_prof = str(self.app_cfg.get("active_profile", DEFAULT_PROFILE_NAME))
+        self.active_profile: str = saved_prof if (saved_prof == DEFAULT_PROFILE_NAME or saved_prof in self.profiles) else DEFAULT_PROFILE_NAME
+
+        self._param_bindings: List[_ParamBinding] = []
+        self._param_map: Dict[str, _ParamBinding] = {}
+        self._rot_reset_btns: List[QPushButton] = []
+        self._rot_name_labels: List[QLabel] = []
+
+        self._tabs: List[TabState] = []
+        self._active_tab_idx: int = 0
+        self._next_tab_id: int = 1
+        self._switching_tab: bool = False
+        self._syncing_vp: bool = False
+        self._load_req_tabs: Dict[int, int] = {}
+        self._proj_req_meta: Dict[int, Tuple[int, List[str], tuple]] = {}
 
         self.model: Optional[LoadedModel] = None
         self.projected_views: Dict[str, ProjectedView] = {}
@@ -2977,6 +3334,8 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._restore_ui_prefs()
+        self._create_initial_tab()
+        self._refresh_param_indicators()
         self._apply_ui_theme()
 
         if initial_file and os.path.isfile(initial_file):
@@ -3060,17 +3419,8 @@ class MainWindow(QMainWindow):
         for w_cr in (self.spn_crease, self.sld_crease):
             rf.register(w_cr, "Ángulo aristas malla", lambda: self.spn_crease.setValue(25))
 
-    def _save_all_prefs(self):
-        self.app_cfg["log_level"] = get_log_level()
-        self.app_cfg["title_block"] = dataclasses.asdict(self.title_block)
-        self.app_cfg["ui_light_mode"] = self.ui_light_mode
-        self.app_cfg["sidebar_visible"] = self.sidebar_visible
-        self.app_cfg["last_dir"] = self.last_dir
-        self.app_cfg["window_maximized"] = self.isMaximized()
-        if not self.isMaximized():
-            self.app_cfg["window_size"] = [self.width(), self.height()]
-        self.app_cfg["sections_expanded"] = {k: sec.is_expanded() for k, sec in self.sections.items()}
-        self.app_cfg["prefs"] = {
+    def _collect_profile_prefs(self) -> Dict[str, Any]:
+        return {
             "views": {k: cb.isChecked() for k, cb in self.chk_views.items()},
             "standard": self.cmb_standard.currentIndex(),
             "scale": self.cmb_scale.currentIndex(),
@@ -3079,8 +3429,12 @@ class MainWindow(QMainWindow):
             "auto_tile": self.chk_autotile.isChecked(),
             "overlap": float(self.spn_overlap.value()),
             "gap": float(self.spn_gap.value()),
+            "cal_x": float(self.spn_cal_x.value()),
+            "cal_y": float(self.spn_cal_y.value()),
+            "tb_style": self.cmb_tb_style.currentIndex(),
+            "sec_active": self.chk_section.isChecked(),
             "sec_axis": self.cmb_sec_axis.currentIndex(),
-            "sec_pos": int(self.sld_sec_pos.value()),
+            "sec_pos": round(self._sec_ratio * 100.0, 2),
             "theme": self.cmb_theme.currentIndex(),
             "grid_step": float(self.spn_grid_step.value()),
             "show_grid": self.chk_grid.isChecked(),
@@ -3088,8 +3442,6 @@ class MainWindow(QMainWindow):
             "show_dims": self.chk_dims.isChecked(),
             "dim_unit": self.cmb_dim_unit.currentIndex(),
             "show_cal": self.chk_cal.isChecked(),
-            "show_hud": self.btn_hud.isChecked(),
-            "mosaic_mode": self.btn_mode_mosaic.isChecked(),
             "up_axis": self.cmb_up.currentIndex(),
             "units": self.cmb_units.currentIndex(),
             "crease": int(self.sld_crease.value()),
@@ -3098,43 +3450,43 @@ class MainWindow(QMainWindow):
             "hid_w": float(self.spn_hid_w.value()),
             "dim_w": float(self.spn_dim_w.value()),
             "dim_txt": float(self.spn_dim_txt.value()),
-            "cal_x": float(self.spn_cal_x.value()),
-            "cal_y": float(self.spn_cal_y.value()),
         }
-        save_app_config(self.app_cfg)
 
-    def _restore_ui_prefs(self):
-        # Window size / maximized
-        ws = self.app_cfg.get("window_size")
-        if isinstance(ws, list) and len(ws) == 2:
-            self.resize(max(900, int(ws[0])), max(600, int(ws[1])))
-        if self.app_cfg.get("window_maximized", False):
-            self.showMaximized()
+    def _profile_base_prefs(self, profile_name: Optional[str] = None) -> Dict[str, Any]:
+        name = self.active_profile if profile_name is None else profile_name
+        base = copy.deepcopy(FACTORY_PREFS)
+        if name != DEFAULT_PROFILE_NAME and name in self.profiles:
+            custom = self.profiles[name]
+            for k, v in custom.items():
+                if k == "views" and isinstance(v, dict):
+                    base["views"].update({vk: bool(vv) for vk, vv in v.items()})
+                elif k in base:
+                    base[k] = copy.deepcopy(v)
+        return base
 
-        # Sidebar visibility
-        self._apply_sidebar_visibility()
-
-        prefs = self.app_cfg.get("prefs", {})
+    def _apply_prefs_dict(self, prefs: Dict[str, Any], include_ui_flags: bool = False):
         if not prefs:
-            return
+            prefs = copy.deepcopy(FACTORY_PREFS)
         widgets = [
             *self.chk_views.values(),
             self.cmb_standard, self.cmb_scale, self.cmb_paper, self.cmb_orient,
             self.chk_autotile, self.spn_overlap, self.spn_gap,
-            self.cmb_sec_axis, self.sld_sec_pos, self.spn_sec_pct, self.spn_sec_mm,
+            self.chk_section, self.cmb_sec_axis, self.sld_sec_pos, self.spn_sec_pct, self.spn_sec_mm,
+            self.cmb_tb_style,
             self.cmb_theme, self.spn_grid_step, self.chk_grid, self.chk_hidden,
-            self.chk_dims, self.cmb_dim_unit, self.chk_cal, self.btn_hud, self.btn_mode_mosaic,
+            self.chk_dims, self.cmb_dim_unit, self.chk_cal,
             self.cmb_up, self.cmb_units, self.sld_crease, self.spn_crease,
             self.cmb_line_preset, self.spn_vis_w, self.spn_hid_w,
             self.spn_dim_w, self.spn_dim_txt, self.spn_cal_x, self.spn_cal_y,
         ]
+        if include_ui_flags:
+            widgets.extend([self.btn_hud, self.btn_mode_mosaic])
         for w in widgets:
             w.blockSignals(True)
         try:
             saved_views = prefs.get("views", {})
             for k, cb in self.chk_views.items():
-                if k in saved_views:
-                    cb.setChecked(bool(saved_views[k]))
+                cb.setChecked(bool(saved_views.get(k, FACTORY_PREFS["views"].get(k, False))))
             self.cmb_standard.setCurrentIndex(int(prefs.get("standard", 0)))
             self.cmb_scale.setCurrentIndex(int(prefs.get("scale", 0)))
             saved_paper = prefs.get("paper_name", "A4")
@@ -3144,11 +3496,15 @@ class MainWindow(QMainWindow):
             self.chk_autotile.setChecked(bool(prefs.get("auto_tile", True)))
             self.spn_overlap.setValue(float(prefs.get("overlap", 10.0)))
             self.spn_gap.setValue(float(prefs.get("gap", 18.0)))
+            self.chk_section.setChecked(bool(prefs.get("sec_active", False)))
             self.cmb_sec_axis.setCurrentIndex(int(prefs.get("sec_axis", 0)))
-            sec_pct_v = max(1.0, min(99.0, float(prefs.get("sec_pos", 50))))
+            sec_pct_v = max(1.0, min(99.0, float(prefs.get("sec_pos", 50.0))))
             self._sec_ratio = sec_pct_v / 100.0
             self.sld_sec_pos.setValue(int(round(sec_pct_v)))
             self.spn_sec_pct.setValue(sec_pct_v)
+            tb_idx = int(prefs.get("tb_style", 1 if self.title_block.style == "iram" else 0))
+            self.cmb_tb_style.setCurrentIndex(tb_idx)
+            self.title_block.style = "iram" if tb_idx == 1 else "compact"
             self.cmb_theme.setCurrentIndex(int(prefs.get("theme", 0)))
             self.spn_grid_step.setValue(float(prefs.get("grid_step", 10.0)))
             self.chk_grid.setChecked(bool(prefs.get("show_grid", True)))
@@ -3156,13 +3512,14 @@ class MainWindow(QMainWindow):
             self.chk_dims.setChecked(bool(prefs.get("show_dims", True)))
             self.cmb_dim_unit.setCurrentIndex(int(prefs.get("dim_unit", 0)))
             self.chk_cal.setChecked(bool(prefs.get("show_cal", True)))
-            hud_on = bool(prefs.get("show_hud", False))
-            self.btn_hud.setChecked(hud_on)
-            self.canvas.set_show_hud(hud_on)
-            mosaic_on = bool(prefs.get("mosaic_mode", True))
-            self.btn_mode_mosaic.setChecked(mosaic_on)
-            self.btn_mode_mosaic.setText("Vista: Mosaico" if mosaic_on else "Vista: Hoja individual")
-            self.canvas.mosaic_mode = mosaic_on
+            if include_ui_flags:
+                hud_on = bool(prefs.get("show_hud", False))
+                self.btn_hud.setChecked(hud_on)
+                self.canvas.set_show_hud(hud_on)
+                mosaic_on = bool(prefs.get("mosaic_mode", True))
+                self.btn_mode_mosaic.setChecked(mosaic_on)
+                self.btn_mode_mosaic.setText("Vista: Mosaico" if mosaic_on else "Vista: Hoja individual")
+                self.canvas.mosaic_mode = mosaic_on
             self.cmb_up.setCurrentIndex(int(prefs.get("up_axis", 0)))
             self.cmb_units.setCurrentIndex(int(prefs.get("units", 0)))
             crease_v = int(prefs.get("crease", 25))
@@ -3180,7 +3537,43 @@ class MainWindow(QMainWindow):
                 w.blockSignals(False)
         self._update_section_label()
 
+    def _save_all_prefs(self):
+        self.app_cfg["log_level"] = get_log_level()
+        self.app_cfg["title_block"] = dataclasses.asdict(self.title_block)
+        self.app_cfg["ui_light_mode"] = self.ui_light_mode
+        self.app_cfg["sidebar_visible"] = self.sidebar_visible
+        self.app_cfg["last_dir"] = self.last_dir
+        self.app_cfg["profiles"] = self.profiles
+        self.app_cfg["active_profile"] = self.active_profile
+        self.app_cfg["window_maximized"] = self.isMaximized()
+        if not self.isMaximized():
+            self.app_cfg["window_size"] = [self.width(), self.height()]
+        self.app_cfg["sections_expanded"] = {k: sec.is_expanded() for k, sec in self.sections.items()}
+        p = self._collect_profile_prefs()
+        p["show_hud"] = self.btn_hud.isChecked()
+        p["mosaic_mode"] = self.btn_mode_mosaic.isChecked()
+        self.app_cfg["prefs"] = p
+        save_app_config(self.app_cfg)
+
+    def _restore_ui_prefs(self):
+        # Window size / maximized
+        ws = self.app_cfg.get("window_size")
+        if isinstance(ws, list) and len(ws) == 2:
+            self.resize(max(900, int(ws[0])), max(600, int(ws[1])))
+        if self.app_cfg.get("window_maximized", False):
+            self.showMaximized()
+
+        # Sidebar visibility & profile selector
+        self._apply_sidebar_visibility()
+        self._rebuild_profile_combo()
+
+        prefs = self.app_cfg.get("prefs", {})
+        if not prefs:
+            return
+        self._apply_prefs_dict(prefs, include_ui_flags=True)
+
     def closeEvent(self, event):
+        self._save_active_tab_state()
         self._save_all_prefs()
         if self._current_load_worker is not None:
             self._current_load_worker.cancel()
@@ -3348,6 +3741,53 @@ class MainWindow(QMainWindow):
         sb_hdr_lay.addWidget(self.btn_collapse_sb)
         sb_outer.addWidget(sb_hdr)
 
+        # Compact Orca-style Profiles bar
+        prof_frame = QFrame()
+        prof_frame.setObjectName("profileBar")
+        prof_lay = QVBoxLayout(prof_frame)
+        prof_lay.setContentsMargins(10, 6, 10, 6)
+        prof_lay.setSpacing(5)
+
+        prof_row1 = QHBoxLayout()
+        prof_row1.setSpacing(6)
+        lbl_prof = QLabel("Perfil:")
+        lbl_prof.setStyleSheet("font-weight: 600; font-size: 11px;")
+        prof_row1.addWidget(lbl_prof)
+        self.cmb_profile = QComboBox()
+        self.cmb_profile.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_profile.setMinimumContentsLength(10)
+        self.cmb_profile.setToolTip("Perfil de configuración guardado (estilo Orca Slicer)")
+        self.cmb_profile.currentIndexChanged.connect(self._on_profile_selected)
+        prof_row1.addWidget(self.cmb_profile, 1)
+        prof_lay.addLayout(prof_row1)
+
+        prof_row2 = QHBoxLayout()
+        prof_row2.setSpacing(4)
+        self.btn_prof_save = QPushButton("Guardar")
+        self.btn_prof_save.setObjectName("profileSaveBtn")
+        self.btn_prof_save.setProperty("hasChanges", "false")
+        self.btn_prof_save.setToolTip("Guardar cambios en el perfil actual (los parámetros distintos de fábrica quedan en negrita)")
+        self.btn_prof_save.clicked.connect(self._on_save_profile)
+        prof_row2.addWidget(self.btn_prof_save, 1)
+
+        self.btn_prof_new = QPushButton("+ Nuevo")
+        self.btn_prof_new.setToolTip("Guardar configuración actual como un nuevo perfil")
+        self.btn_prof_new.clicked.connect(self._on_new_profile)
+        prof_row2.addWidget(self.btn_prof_new, 1)
+
+        self.btn_prof_reset = QPushButton("↺ Perfil")
+        self.btn_prof_reset.setToolTip("Restaurar todos los parámetros al valor guardado en el perfil activo")
+        self.btn_prof_reset.clicked.connect(self._on_reset_to_profile)
+        prof_row2.addWidget(self.btn_prof_reset, 1)
+
+        self.btn_prof_del = QPushButton("🗑")
+        self.btn_prof_del.setFixedWidth(28)
+        self.btn_prof_del.setToolTip("Eliminar el perfil personalizado activo")
+        self.btn_prof_del.clicked.connect(self._on_delete_profile)
+        prof_row2.addWidget(self.btn_prof_del)
+        prof_lay.addLayout(prof_row2)
+        sb_outer.addWidget(prof_frame)
+
         self.sidebar_scroll = QScrollArea()
         self.sidebar_scroll.setObjectName("sidebarScroll")
         self.sidebar_scroll.setWidgetResizable(True)
@@ -3395,25 +3835,37 @@ class MainWindow(QMainWindow):
         for key, label, checked, r, c in view_defs:
             cb = QCheckBox(label)
             cb.setChecked(checked)
-            cb.stateChanged.connect(self._schedule_projection)
+            cb.stateChanged.connect(self._on_projection_param_changed)
             self.chk_views[key] = cb
-            lay_views.addWidget(cb, r, c)
+            self._bind_check_param(
+                "views", lay_views, r, c, 1, cb,
+                f"view_{key}", f"Vista {label}", checked, is_view_key=key,
+            )
 
-        lay_views.addWidget(QLabel("Norma:"), 4, 0)
         self.cmb_standard = QComboBox()
         self.cmb_standard.addItems(["ISO (1er Diedro / IRAM)", "ANSI (3er Diedro)"])
-        self.cmb_standard.currentIndexChanged.connect(self._rebuild_layout_only)
-        lay_views.addWidget(self.cmb_standard, 4, 1)
+        self.cmb_standard.currentIndexChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_grid_param(
+            "views", lay_views, 4, QLabel("Norma:"), self.cmb_standard,
+            "standard", "Norma de proyección",
+            lambda: self.cmb_standard.currentIndex(),
+            lambda v: self.cmb_standard.setCurrentIndex(int(v)),
+            FACTORY_PREFS["standard"],
+        )
         sec_views.content_layout.addLayout(lay_views)
 
         # 3) Model Rotation (Collapsible)
         sec_rot = self._add_section(ctrl_lay, "rotation", "Rotación del Modelo (±90°)", default_expanded=False)
         lay_rot = QGridLayout()
         self.lbl_rot_vals: List[QLabel] = []
+        self._rot_name_labels = []
+        self._rot_reset_btns = []
         for axis_i, axis_name in enumerate(("Eje X:", "Eje Y:", "Eje Z:")):
-            lay_rot.addWidget(QLabel(axis_name), axis_i, 0)
+            lbl_ax = QLabel(axis_name)
+            self._rot_name_labels.append(lbl_ax)
+            lay_rot.addWidget(lbl_ax, axis_i, 0)
             btn_m = QPushButton("-90°")
-            btn_m.setFixedWidth(52)
+            btn_m.setFixedWidth(48)
             btn_m.clicked.connect(lambda _=False, a=axis_i: self._rotate_axis(a, -90))
             lay_rot.addWidget(btn_m, axis_i, 1)
 
@@ -3424,13 +3876,18 @@ class MainWindow(QMainWindow):
             lay_rot.addWidget(lbl_v, axis_i, 2)
 
             btn_p = QPushButton("+90°")
-            btn_p.setFixedWidth(52)
+            btn_p.setFixedWidth(48)
             btn_p.clicked.connect(lambda _=False, a=axis_i: self._rotate_axis(a, 90))
             lay_rot.addWidget(btn_p, axis_i, 3)
 
+            rbtn = self._make_reset_btn(f"rot_{axis_i}", f"Rotación {axis_name.rstrip(':')}")
+            rbtn.clicked.connect(lambda _=False, a=axis_i: self._reset_single_rot(a))
+            self._rot_reset_btns.append(rbtn)
+            lay_rot.addWidget(rbtn, axis_i, 4)
+
         btn_rot_reset = QPushButton("↺ Resetear rotación (0°)")
         btn_rot_reset.clicked.connect(self._reset_rotation)
-        lay_rot.addWidget(btn_rot_reset, 3, 0, 1, 4)
+        lay_rot.addWidget(btn_rot_reset, 3, 0, 1, 5)
         sec_rot.content_layout.addLayout(lay_rot)
 
         # 4) Cross-Section / Cut Plane (Collapsible)
@@ -3439,13 +3896,22 @@ class MainWindow(QMainWindow):
         self.chk_section = QCheckBox("Activar Corte A-A")
         self.chk_section.setChecked(False)
         self.chk_section.stateChanged.connect(self._on_section_changed)
-        lay_sec.addWidget(self.chk_section, 0, 0, 1, 2)
+        self._bind_check_param(
+            "section", lay_sec, 0, 0, 2, self.chk_section,
+            "sec_active", "Activar Corte A-A", FACTORY_PREFS["sec_active"],
+            setter_override=lambda v: self.chk_section.setChecked(bool(v)),
+        )
 
-        lay_sec.addWidget(QLabel("Plano:"), 1, 0)
         self.cmb_sec_axis = QComboBox()
         self.cmb_sec_axis.addItems(["Plano Z (Horizontal)", "Plano X (Transversal)", "Plano Y (Longitudinal)"])
         self.cmb_sec_axis.currentIndexChanged.connect(self._on_section_changed)
-        lay_sec.addWidget(self.cmb_sec_axis, 1, 1)
+        self._bind_grid_param(
+            "section", lay_sec, 1, QLabel("Plano:"), self.cmb_sec_axis,
+            "sec_axis", "Plano de corte",
+            lambda: self.cmb_sec_axis.currentIndex(),
+            lambda v: self.cmb_sec_axis.setCurrentIndex(int(v)),
+            FACTORY_PREFS["sec_axis"],
+        )
 
         self.lbl_sec_pos = QLabel("Posición (Z):")
         self.spn_sec_pct = QDoubleSpinBox()
@@ -3469,9 +3935,19 @@ class MainWindow(QMainWindow):
         self.spn_sec_mm.setToolTip("Posición exacta del plano de corte en milímetros")
         self.spn_sec_mm.valueChanged.connect(self._on_section_mm_changed)
 
+        rbtn_sec_pos = self._make_reset_btn("sec_pos", "Posición de corte")
+        rbtn_sec_pos.clicked.connect(lambda: self._reset_single_param("sec_pos"))
+        self._register_binding(
+            "section", "sec_pos", self.lbl_sec_pos, rbtn_sec_pos,
+            lambda: round(self._sec_ratio * 100.0, 2),
+            lambda v: self._on_section_pct_changed(float(v)),
+            FACTORY_PREFS["sec_pos"], "Posición de corte",
+        )
+
         row_sec_pos = QHBoxLayout()
-        row_sec_pos.setSpacing(6)
+        row_sec_pos.setSpacing(4)
         row_sec_pos.addWidget(self.lbl_sec_pos)
+        row_sec_pos.addWidget(rbtn_sec_pos)
         row_sec_pos.addWidget(self.spn_sec_pct, 1)
         row_sec_pos.addWidget(self.spn_sec_mm, 1)
         lay_sec.addLayout(row_sec_pos, 2, 0, 1, 2)
@@ -3487,66 +3963,106 @@ class MainWindow(QMainWindow):
         sec_page = self._add_section(ctrl_lay, "page", "Escala, Hoja y Auto-Tiling", default_expanded=True)
         lay_page = QGridLayout()
 
-        lay_page.addWidget(QLabel("Escala:"), 0, 0)
         self.cmb_scale = QComboBox()
         self.cmb_scale.addItems([
             "1:1 (Real)", "1:2 (50%)", "1:5 (20%)", "1:10 (10%)", "1:20 (5%)",
             "2:1 (200%)", "Ajustar a 1 hoja",
         ])
-        self.cmb_scale.currentIndexChanged.connect(self._rebuild_layout_only)
-        lay_page.addWidget(self.cmb_scale, 0, 1)
+        self.cmb_scale.currentIndexChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_grid_param(
+            "page", lay_page, 0, QLabel("Escala:"), self.cmb_scale,
+            "scale", "Escala",
+            lambda: self.cmb_scale.currentIndex(),
+            lambda v: self.cmb_scale.setCurrentIndex(int(v)),
+            FACTORY_PREFS["scale"],
+        )
 
-        lay_page.addWidget(QLabel("Papel:"), 1, 0)
         self.cmb_paper = QComboBox()
         self.cmb_paper.addItems(list(PAPER_SIZES_MM.keys()))
         self.cmb_paper.setCurrentText("A4")
-        self.cmb_paper.currentIndexChanged.connect(self._rebuild_layout_only)
-        lay_page.addWidget(self.cmb_paper, 1, 1)
+        self.cmb_paper.currentIndexChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_grid_param(
+            "page", lay_page, 1, QLabel("Papel:"), self.cmb_paper,
+            "paper_name", "Papel",
+            lambda: self.cmb_paper.currentText(),
+            lambda v: self.cmb_paper.setCurrentText(str(v)),
+            FACTORY_PREFS["paper_name"],
+        )
 
-        lay_page.addWidget(QLabel("Orientación:"), 2, 0)
         self.cmb_orient = QComboBox()
         self.cmb_orient.addItems(["Auto", "Vertical", "Horizontal"])
-        self.cmb_orient.currentIndexChanged.connect(self._rebuild_layout_only)
-        lay_page.addWidget(self.cmb_orient, 2, 1)
+        self.cmb_orient.currentIndexChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_grid_param(
+            "page", lay_page, 2, QLabel("Orientación:"), self.cmb_orient,
+            "orient", "Orientación",
+            lambda: self.cmb_orient.currentIndex(),
+            lambda v: self.cmb_orient.setCurrentIndex(int(v)),
+            FACTORY_PREFS["orient"],
+        )
 
         self.chk_autotile = QCheckBox("Auto-tiling multi-hoja")
         self.chk_autotile.setChecked(True)
-        self.chk_autotile.stateChanged.connect(self._rebuild_layout_only)
-        lay_page.addWidget(self.chk_autotile, 3, 0, 1, 2)
+        self.chk_autotile.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_check_param(
+            "page", lay_page, 3, 0, 2, self.chk_autotile,
+            "auto_tile", "Auto-tiling multi-hoja", FACTORY_PREFS["auto_tile"],
+        )
 
-        lay_page.addWidget(QLabel("Solape (mm):"), 4, 0)
         self.spn_overlap = QDoubleSpinBox()
         self.spn_overlap.setRange(0.0, 30.0)
         self.spn_overlap.setValue(10.0)
         self.spn_overlap.setSingleStep(2.0)
-        self.spn_overlap.valueChanged.connect(self._rebuild_layout_only)
-        lay_page.addWidget(self.spn_overlap, 4, 1)
+        self.spn_overlap.valueChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_grid_param(
+            "page", lay_page, 4, QLabel("Solape (mm):"), self.spn_overlap,
+            "overlap", "Solape",
+            lambda: float(self.spn_overlap.value()),
+            lambda v: self.spn_overlap.setValue(float(v)),
+            FACTORY_PREFS["overlap"],
+        )
 
-        lay_page.addWidget(QLabel("Separación vistas:"), 5, 0)
         self.spn_gap = QDoubleSpinBox()
         self.spn_gap.setRange(8.0, 60.0)
         self.spn_gap.setValue(18.0)
         self.spn_gap.setSingleStep(2.0)
-        self.spn_gap.valueChanged.connect(self._rebuild_layout_only)
-        lay_page.addWidget(self.spn_gap, 5, 1)
+        self.spn_gap.valueChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_grid_param(
+            "page", lay_page, 5, QLabel("Separación vistas:"), self.spn_gap,
+            "gap", "Separación entre vistas",
+            lambda: float(self.spn_gap.value()),
+            lambda v: self.spn_gap.setValue(float(v)),
+            FACTORY_PREFS["gap"],
+        )
 
-        lay_page.addWidget(QLabel("Calib. impresora X:"), 6, 0)
         self.spn_cal_x = QDoubleSpinBox()
         self.spn_cal_x.setRange(90.0, 110.0)
         self.spn_cal_x.setDecimals(2)
         self.spn_cal_x.setSingleStep(0.1)
         self.spn_cal_x.setSuffix(" %")
         self.spn_cal_x.setValue(100.0)
-        lay_page.addWidget(self.spn_cal_x, 6, 1)
+        self.spn_cal_x.valueChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_grid_param(
+            "page", lay_page, 6, QLabel("Calib. impresora X:"), self.spn_cal_x,
+            "cal_x", "Calibración impresora X",
+            lambda: float(self.spn_cal_x.value()),
+            lambda v: self.spn_cal_x.setValue(float(v)),
+            FACTORY_PREFS["cal_x"],
+        )
 
-        lay_page.addWidget(QLabel("Calib. impresora Y:"), 7, 0)
         self.spn_cal_y = QDoubleSpinBox()
         self.spn_cal_y.setRange(90.0, 110.0)
         self.spn_cal_y.setDecimals(2)
         self.spn_cal_y.setSingleStep(0.1)
         self.spn_cal_y.setSuffix(" %")
         self.spn_cal_y.setValue(100.0)
-        lay_page.addWidget(self.spn_cal_y, 7, 1)
+        self.spn_cal_y.valueChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_grid_param(
+            "page", lay_page, 7, QLabel("Calib. impresora Y:"), self.spn_cal_y,
+            "cal_y", "Calibración impresora Y",
+            lambda: float(self.spn_cal_y.value()),
+            lambda v: self.spn_cal_y.setValue(float(v)),
+            FACTORY_PREFS["cal_y"],
+        )
 
         btn_cal_help = QPushButton("Calibrar con regla (50 mm)...")
         btn_cal_help.clicked.connect(self._on_calibrate_printer)
@@ -3556,12 +4072,17 @@ class MainWindow(QMainWindow):
         # 6) Title Block IRAM 4508 (Collapsible)
         sec_tb = self._add_section(ctrl_lay, "title_block", "Rótulo Técnico (IRAM 4508)", default_expanded=False)
         lay_tb = QGridLayout()
-        lay_tb.addWidget(QLabel("Formato:"), 0, 0)
         self.cmb_tb_style = QComboBox()
         self.cmb_tb_style.addItems(["Compacto (14 mm)", "Técnico IRAM (22 mm)"])
         self.cmb_tb_style.setCurrentIndex(1 if self.title_block.style == "iram" else 0)
         self.cmb_tb_style.currentIndexChanged.connect(self._on_tb_style_changed)
-        lay_tb.addWidget(self.cmb_tb_style, 0, 1)
+        self._bind_grid_param(
+            "title_block", lay_tb, 0, QLabel("Formato:"), self.cmb_tb_style,
+            "tb_style", "Formato de rótulo",
+            lambda: self.cmb_tb_style.currentIndex(),
+            lambda v: self.cmb_tb_style.setCurrentIndex(int(v)),
+            FACTORY_PREFS["tb_style"],
+        )
 
         self.btn_edit_tb = QPushButton("✏️ Editar datos del rótulo...")
         self.btn_edit_tb.clicked.connect(self._on_edit_title_block)
@@ -3572,7 +4093,6 @@ class MainWindow(QMainWindow):
         sec_lines = self._add_section(ctrl_lay, "lines", "Grosores Técnicos (IRAM 4502)", default_expanded=False)
         lay_lines = QGridLayout()
 
-        lay_lines.addWidget(QLabel("Preset:"), 0, 0)
         self.cmb_line_preset = QComboBox()
         self.cmb_line_preset.addItems([
             "Estándar IRAM (0.35 / 0.18 / 0.22)",
@@ -3581,101 +4101,171 @@ class MainWindow(QMainWindow):
             "Personalizado",
         ])
         self.cmb_line_preset.currentIndexChanged.connect(self._on_line_preset_changed)
-        lay_lines.addWidget(self.cmb_line_preset, 0, 1)
 
-        lay_lines.addWidget(QLabel("Aristas visibles (mm):"), 1, 0)
+        def _set_line_preset(v):
+            idx_p = int(v)
+            self.cmb_line_preset.setCurrentIndex(idx_p)
+            self._on_line_preset_changed(idx_p)
+
+        self._bind_grid_param(
+            "lines", lay_lines, 0, QLabel("Preset:"), self.cmb_line_preset,
+            "line_preset", "Preset de grosores IRAM",
+            lambda: self.cmb_line_preset.currentIndex(),
+            _set_line_preset,
+            FACTORY_PREFS["line_preset"],
+        )
+
         self.spn_vis_w = QDoubleSpinBox()
         self.spn_vis_w.setRange(0.10, 1.20)
         self.spn_vis_w.setSingleStep(0.05)
         self.spn_vis_w.setValue(0.35)
         self.spn_vis_w.valueChanged.connect(self._on_manual_line_changed)
-        lay_lines.addWidget(self.spn_vis_w, 1, 1)
+        self._bind_grid_param(
+            "lines", lay_lines, 1, QLabel("Aristas visibles (mm):"), self.spn_vis_w,
+            "vis_w", "Aristas visibles",
+            lambda: float(self.spn_vis_w.value()),
+            lambda v: self.spn_vis_w.setValue(float(v)),
+            FACTORY_PREFS["vis_w"],
+        )
 
-        lay_lines.addWidget(QLabel("Aristas ocultas (mm):"), 2, 0)
         self.spn_hid_w = QDoubleSpinBox()
         self.spn_hid_w.setRange(0.08, 0.80)
         self.spn_hid_w.setSingleStep(0.03)
         self.spn_hid_w.setValue(0.18)
         self.spn_hid_w.valueChanged.connect(self._on_manual_line_changed)
-        lay_lines.addWidget(self.spn_hid_w, 2, 1)
+        self._bind_grid_param(
+            "lines", lay_lines, 2, QLabel("Aristas ocultas (mm):"), self.spn_hid_w,
+            "hid_w", "Aristas ocultas",
+            lambda: float(self.spn_hid_w.value()),
+            lambda v: self.spn_hid_w.setValue(float(v)),
+            FACTORY_PREFS["hid_w"],
+        )
 
-        lay_lines.addWidget(QLabel("Líneas de cota (mm):"), 3, 0)
         self.spn_dim_w = QDoubleSpinBox()
         self.spn_dim_w.setRange(0.08, 0.80)
         self.spn_dim_w.setSingleStep(0.04)
         self.spn_dim_w.setValue(0.22)
         self.spn_dim_w.valueChanged.connect(self._on_manual_line_changed)
-        lay_lines.addWidget(self.spn_dim_w, 3, 1)
+        self._bind_grid_param(
+            "lines", lay_lines, 3, QLabel("Líneas de cota (mm):"), self.spn_dim_w,
+            "dim_w", "Líneas de cota",
+            lambda: float(self.spn_dim_w.value()),
+            lambda v: self.spn_dim_w.setValue(float(v)),
+            FACTORY_PREFS["dim_w"],
+        )
 
-        lay_lines.addWidget(QLabel("Texto cotas (mm):"), 4, 0)
         self.spn_dim_txt = QDoubleSpinBox()
         self.spn_dim_txt.setRange(1.5, 6.0)
         self.spn_dim_txt.setSingleStep(0.2)
         self.spn_dim_txt.setValue(2.6)
-        self.spn_dim_txt.valueChanged.connect(self._rebuild_layout_only)
-        lay_lines.addWidget(self.spn_dim_txt, 4, 1)
+        self.spn_dim_txt.valueChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_grid_param(
+            "lines", lay_lines, 4, QLabel("Texto cotas (mm):"), self.spn_dim_txt,
+            "dim_txt", "Tamaño texto cota",
+            lambda: float(self.spn_dim_txt.value()),
+            lambda v: self.spn_dim_txt.setValue(float(v)),
+            FACTORY_PREFS["dim_txt"],
+        )
         sec_lines.content_layout.addLayout(lay_lines)
 
         # 8) Style, Adjustable Grid & Geometry (Collapsible)
         sec_style = self._add_section(ctrl_lay, "style", "Estilo, Grilla y Geometría", default_expanded=True)
         lay_style = QGridLayout()
 
-        lay_style.addWidget(QLabel("Tema plano:"), 0, 0)
         self.cmb_theme = QComboBox()
         self.cmb_theme.addItems(["Blanco Técnico (impresión)", "Blueprint Clásico (azul)", "CAD Oscuro"])
-        self.cmb_theme.currentIndexChanged.connect(self._rebuild_layout_only)
-        lay_style.addWidget(self.cmb_theme, 0, 1)
+        self.cmb_theme.currentIndexChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_grid_param(
+            "style", lay_style, 0, QLabel("Tema plano:"), self.cmb_theme,
+            "theme", "Tema del plano",
+            lambda: self.cmb_theme.currentIndex(),
+            lambda v: self.cmb_theme.setCurrentIndex(int(v)),
+            FACTORY_PREFS["theme"],
+        )
 
         self.chk_hidden = QCheckBox("Líneas ocultas punteadas")
         self.chk_hidden.setChecked(True)
-        self.chk_hidden.stateChanged.connect(self._schedule_projection)
-        lay_style.addWidget(self.chk_hidden, 1, 0, 1, 2)
+        self.chk_hidden.stateChanged.connect(self._on_projection_param_changed)
+        self._bind_check_param(
+            "style", lay_style, 1, 0, 2, self.chk_hidden,
+            "show_hidden", "Líneas ocultas punteadas", FACTORY_PREFS["show_hidden"],
+        )
 
         self.chk_grid = QCheckBox("Grilla técnica (mm):")
         self.chk_grid.setChecked(True)
-        self.chk_grid.stateChanged.connect(self._rebuild_layout_only)
-        lay_style.addWidget(self.chk_grid, 2, 0)
+        self.chk_grid.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_check_param(
+            "style", lay_style, 2, 0, 1, self.chk_grid,
+            "show_grid", "Mostrar grilla técnica", FACTORY_PREFS["show_grid"],
+        )
 
         self.spn_grid_step = QDoubleSpinBox()
         self.spn_grid_step.setRange(1.0, 100.0)
         self.spn_grid_step.setSingleStep(5.0)
         self.spn_grid_step.setValue(10.0)
         self.spn_grid_step.setSuffix(" mm")
-        self.spn_grid_step.valueChanged.connect(self._rebuild_layout_only)
-        lay_style.addWidget(self.spn_grid_step, 2, 1)
+        self.spn_grid_step.valueChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_grid_param(
+            "style", lay_style, 2, None, self.spn_grid_step,
+            "grid_step", "Paso de grilla",
+            lambda: float(self.spn_grid_step.value()),
+            lambda v: self.spn_grid_step.setValue(float(v)),
+            FACTORY_PREFS["grid_step"],
+            col_lbl=-1, col_ctrl=1, label_override=self.chk_grid,
+        )
 
         self.chk_dims = QCheckBox("Cotas generales automáticas")
         self.chk_dims.setChecked(True)
-        self.chk_dims.stateChanged.connect(self._rebuild_layout_only)
-        lay_style.addWidget(self.chk_dims, 3, 0, 1, 2)
+        self.chk_dims.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_check_param(
+            "style", lay_style, 3, 0, 2, self.chk_dims,
+            "show_dims", "Cotas generales automáticas", FACTORY_PREFS["show_dims"],
+        )
 
-        lay_style.addWidget(QLabel("Unidad de cotas:"), 4, 0)
         self.cmb_dim_unit = QComboBox()
         self.cmb_dim_unit.addItems(["Milímetros (mm)", "Centímetros (cm)", "Metros (m)", "Pulgadas (in)"])
         self.cmb_dim_unit.setToolTip("Unidad de visualización para todas las cotas del plano (automáticas, lineales, Ø y R).")
         self.cmb_dim_unit.currentIndexChanged.connect(self._on_dim_unit_changed)
-        lay_style.addWidget(self.cmb_dim_unit, 4, 1)
+        self._bind_grid_param(
+            "style", lay_style, 4, QLabel("Unidad de cotas:"), self.cmb_dim_unit,
+            "dim_unit", "Unidad de cotas",
+            lambda: self.cmb_dim_unit.currentIndex(),
+            lambda v: self.cmb_dim_unit.setCurrentIndex(int(v)),
+            FACTORY_PREFS["dim_unit"],
+        )
 
         self.chk_cal = QCheckBox("Barra calibración 50 mm (Hoja A1)")
         self.chk_cal.setChecked(True)
-        self.chk_cal.stateChanged.connect(self._rebuild_layout_only)
-        lay_style.addWidget(self.chk_cal, 5, 0, 1, 2)
+        self.chk_cal.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_check_param(
+            "style", lay_style, 5, 0, 2, self.chk_cal,
+            "show_cal", "Barra de calibración 50 mm", FACTORY_PREFS["show_cal"],
+        )
 
-        lay_style.addWidget(QLabel("Eje vertical:"), 6, 0)
         self.cmb_up = QComboBox()
         self.cmb_up.addItems(["Z-up (CAD / Impresión 3D)", "Y-up (Blender / OBJ)"])
-        self.cmb_up.currentIndexChanged.connect(self._schedule_projection)
-        lay_style.addWidget(self.cmb_up, 6, 1)
+        self.cmb_up.currentIndexChanged.connect(self._on_projection_param_changed)
+        self._bind_grid_param(
+            "style", lay_style, 6, QLabel("Eje vertical:"), self.cmb_up,
+            "up_axis", "Eje vertical",
+            lambda: self.cmb_up.currentIndex(),
+            lambda v: self.cmb_up.setCurrentIndex(int(v)),
+            FACTORY_PREFS["up_axis"],
+        )
 
-        lay_style.addWidget(QLabel("Unidades archivo:"), 7, 0)
         self.cmb_units = QComboBox()
         self.cmb_units.addItems(["Milímetros (mm)", "Centímetros (cm)", "Metros (m)", "Pulgadas (in)"])
         self.cmb_units.setToolTip("Unidad original en la que fue guardado el archivo 3D (para convertirlo a escala real 1:1 en mm).")
-        self.cmb_units.currentIndexChanged.connect(self._schedule_projection)
-        lay_style.addWidget(self.cmb_units, 7, 1)
+        self.cmb_units.currentIndexChanged.connect(self._on_projection_param_changed)
+        self._bind_grid_param(
+            "style", lay_style, 7, QLabel("Unidades archivo:"), self.cmb_units,
+            "units", "Unidades del archivo",
+            lambda: self.cmb_units.currentIndex(),
+            lambda v: self.cmb_units.setCurrentIndex(int(v)),
+            FACTORY_PREFS["units"],
+        )
 
         self.lbl_crease = QLabel("Ángulo aristas malla:")
-        lay_style.addWidget(self.lbl_crease, 8, 0)
         self.spn_crease = QSpinBox()
         self.spn_crease.setRange(5, 60)
         self.spn_crease.setSuffix("°")
@@ -3683,7 +4273,13 @@ class MainWindow(QMainWindow):
         self.spn_crease.setKeyboardTracking(False)
         self.spn_crease.setToolTip("Ángulo umbral de aristas en mallas STL/OBJ/KN5 (5°–60°)")
         self.spn_crease.valueChanged.connect(self._on_crease_spin_changed)
-        lay_style.addWidget(self.spn_crease, 8, 1)
+        self._bind_grid_param(
+            "style", lay_style, 8, self.lbl_crease, self.spn_crease,
+            "crease", "Ángulo aristas malla",
+            lambda: int(self.sld_crease.value()),
+            lambda v: self.spn_crease.setValue(int(v)),
+            FACTORY_PREFS["crease"],
+        )
 
         self.sld_crease = QSlider(Qt.Horizontal)
         self.sld_crease.setRange(5, 60)
@@ -3709,15 +4305,51 @@ class MainWindow(QMainWindow):
             + ctrl_container.findChildren(QSlider)
         ):
             self._reset_filter.block_wheel(w_blk)
+        self._reset_filter.block_wheel(self.cmb_profile)
         self._register_default_resets()
         scroll.setWidget(ctrl_container)
         splitter.addWidget(self.sidebar_panel)
 
-        # --- Right Preview Panel ---
+        # --- Right Preview Panel (Tab Strip + Nav Bar + Canvas / Compare Split + Compare Table) ---
         right_widget = QWidget()
         right_lay = QVBoxLayout(right_widget)
         right_lay.setContentsMargins(0, 0, 0, 0)
         right_lay.setSpacing(0)
+
+        tab_strip = QFrame()
+        tab_strip.setObjectName("tabStripBar")
+        tab_strip_lay = QHBoxLayout(tab_strip)
+        tab_strip_lay.setContentsMargins(8, 4, 8, 0)
+        tab_strip_lay.setSpacing(4)
+
+        self.tab_bar = QTabBar()
+        self.tab_bar.setObjectName("workspaceTabBar")
+        self.tab_bar.setTabsClosable(True)
+        self.tab_bar.setMovable(True)
+        self.tab_bar.setExpanding(False)
+        self.tab_bar.setDocumentMode(True)
+        self.tab_bar.setDrawBase(False)
+        self.tab_bar.setToolTip("Pestañas de proyecto (doble clic para renombrar, ＋ para agregar, ⧉ para duplicar)")
+        self.tab_bar.currentChanged.connect(self._on_tab_changed)
+        self.tab_bar.tabCloseRequested.connect(self._on_close_tab)
+        self.tab_bar.tabBarDoubleClicked.connect(self._on_rename_tab)
+        self.tab_bar.tabMoved.connect(self._on_tab_moved)
+        tab_strip_lay.addWidget(self.tab_bar, 1)
+
+        self.btn_new_tab = QPushButton("+")
+        self.btn_new_tab.setObjectName("flatBtn")
+        self.btn_new_tab.setFixedSize(26, 24)
+        self.btn_new_tab.setShortcut("Ctrl+T")
+        self.btn_new_tab.setToolTip("Nueva pestaña vacía (Ctrl+T)")
+        self.btn_new_tab.clicked.connect(self._on_new_tab)
+        tab_strip_lay.addWidget(self.btn_new_tab)
+
+        self.btn_dup_tab = QPushButton("⧉ Duplicar")
+        self.btn_dup_tab.setObjectName("flatBtn")
+        self.btn_dup_tab.setToolTip("Duplicar la pestaña actual para probar otra variante (comparte el modelo 3D sin consumir más RAM)")
+        self.btn_dup_tab.clicked.connect(lambda: self._on_duplicate_tab(switch_to_new=True))
+        tab_strip_lay.addWidget(self.btn_dup_tab)
+        right_lay.addWidget(tab_strip)
 
         nav_frame = QFrame()
         nav_frame.setObjectName("previewNavBar")
@@ -3770,6 +4402,14 @@ class MainWindow(QMainWindow):
         self.btn_cotas_panel.toggled.connect(self._on_toggle_cotas_panel)
         nav_bar.addWidget(self.btn_cotas_panel)
 
+        self.btn_compare = QPushButton("Comparar")
+        self.btn_compare.setObjectName("flatBtn")
+        self.btn_compare.setCheckable(True)
+        self.btn_compare.setChecked(False)
+        self.btn_compare.setToolTip("Comparar lado a lado gráficos y mediciones con otra pestaña")
+        self.btn_compare.toggled.connect(self._on_toggle_compare)
+        nav_bar.addWidget(self.btn_compare)
+
         nav_bar.addStretch(1)
 
         self.btn_prev_page = QPushButton("‹ Anterior")
@@ -3790,12 +4430,95 @@ class MainWindow(QMainWindow):
 
         right_lay.addWidget(nav_frame)
 
+        self.workspace_vsplit = QSplitter(Qt.Vertical)
+        self.workspace_vsplit.setHandleWidth(2)
+
+        self.compare_hsplit = QSplitter(Qt.Horizontal)
+        self.compare_hsplit.setHandleWidth(2)
+
         self.canvas = BlueprintCanvas()
         self.canvas.measurement_added.connect(self._on_measurement_added)
         self.canvas.measurement_drag_started.connect(self._on_measurement_drag_started)
         self.canvas.measurements_changed.connect(self._on_measurements_changed)
         self.canvas.open_file_requested.connect(self._on_open_dialog)
-        right_lay.addWidget(self.canvas, 1)
+        self.canvas.viewport_changed.connect(lambda z, px, py: self._on_viewport_sync(self.canvas, z, px, py))
+        self.compare_hsplit.addWidget(self.canvas)
+
+        # Right side-by-side compare canvas pane
+        self.compare_pane = QWidget()
+        cmp_lay = QVBoxLayout(self.compare_pane)
+        cmp_lay.setContentsMargins(0, 0, 0, 0)
+        cmp_lay.setSpacing(0)
+
+        cmp_hdr = QFrame()
+        cmp_hdr.setObjectName("compareHeaderBar")
+        cmp_hdr_lay = QHBoxLayout(cmp_hdr)
+        cmp_hdr_lay.setContentsMargins(8, 4, 8, 4)
+        cmp_hdr_lay.setSpacing(6)
+        cmp_hdr_lay.addWidget(QLabel("Comparar con (B):"))
+
+        self.cmb_compare_tab = QComboBox()
+        self.cmb_compare_tab.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_compare_tab.setMinimumContentsLength(12)
+        self.cmb_compare_tab.currentIndexChanged.connect(lambda _=0: self._refresh_compare_view())
+        cmp_hdr_lay.addWidget(self.cmb_compare_tab, 1)
+
+        self.chk_sync_view = QCheckBox("Sincronizar zoom/paneo")
+        self.chk_sync_view.setChecked(True)
+        cmp_hdr_lay.addWidget(self.chk_sync_view)
+
+        btn_close_cmp = QPushButton("✕")
+        btn_close_cmp.setObjectName("flatBtn")
+        btn_close_cmp.setFixedSize(22, 22)
+        btn_close_cmp.setToolTip("Cerrar vista comparativa")
+        btn_close_cmp.clicked.connect(lambda: self.btn_compare.setChecked(False))
+        cmp_hdr_lay.addWidget(btn_close_cmp)
+        cmp_lay.addWidget(cmp_hdr)
+
+        self.compare_canvas = BlueprintCanvas()
+        self.compare_canvas.read_only = True
+        self.compare_canvas.viewport_changed.connect(lambda z, px, py: self._on_viewport_sync(self.compare_canvas, z, px, py))
+        cmp_lay.addWidget(self.compare_canvas, 1)
+
+        self.compare_pane.hide()
+        self.compare_hsplit.addWidget(self.compare_pane)
+        self.compare_hsplit.setSizes([1, 1])
+        self.workspace_vsplit.addWidget(self.compare_hsplit)
+
+        # Bottom delta & measurement comparison table
+        self.compare_summary_frame = QFrame()
+        self.compare_summary_frame.setObjectName("compareSummaryFrame")
+        self.compare_summary_frame.setMinimumHeight(110)
+        self.compare_summary_frame.setMaximumHeight(200)
+        cs_lay = QVBoxLayout(self.compare_summary_frame)
+        cs_lay.setContentsMargins(8, 4, 8, 6)
+        cs_lay.setSpacing(4)
+        self.lbl_compare_title = QLabel("COMPARATIVA DE DIMENSIONES Y COTAS")
+        self.lbl_compare_title.setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.6px; color: #7c8594;")
+        cs_lay.addWidget(self.lbl_compare_title)
+
+        self.tbl_compare = QTableWidget(0, 4)
+        self.tbl_compare.setObjectName("compareTable")
+        self.tbl_compare.setHorizontalHeaderLabels(["Medida / Propiedad", "Pestaña A (Activa)", "Pestaña B (Comparada)", "Diferencia (B − A)"])
+        self.tbl_compare.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl_compare.setSelectionMode(QTableWidget.SingleSelection)
+        self.tbl_compare.setSelectionBehavior(QTableWidget.SelectRows)
+        self.tbl_compare.verticalHeader().setVisible(False)
+        self.tbl_compare.verticalHeader().setDefaultSectionSize(22)
+        hdr = self.tbl_compare.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.Stretch)
+        cs_lay.addWidget(self.tbl_compare, 1)
+
+        self.compare_summary_frame.hide()
+        self.workspace_vsplit.addWidget(self.compare_summary_frame)
+        self.workspace_vsplit.setStretchFactor(0, 1)
+        self.workspace_vsplit.setStretchFactor(1, 0)
+
+        right_lay.addWidget(self.workspace_vsplit, 1)
+        self._reset_filter.block_wheel(self.cmb_compare_tab)
 
         splitter.addWidget(right_widget)
 
@@ -3908,6 +4631,774 @@ class MainWindow(QMainWindow):
         self.lbl_sheets_badge.hide()
         self.status_bar.addPermanentWidget(self.lbl_sheets_badge)
 
+    def _repolish(self, widget: Optional[QWidget]):
+        if widget is None:
+            return
+        try:
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+        except Exception:
+            pass
+
+    def _make_reset_btn(self, key: str, display_name: str) -> QPushButton:
+        btn = QPushButton("↺")
+        btn.setObjectName("paramResetBtn")
+        btn.setProperty("paramState", "default")
+        btn.setFixedSize(16, 16)
+        btn.setCursor(Qt.PointingHandCursor)
+        sp = btn.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)
+        btn.setSizePolicy(sp)
+        btn.setToolTip(f"Restaurar «{display_name}»")
+        btn.hide()
+        return btn
+
+    def _register_binding(
+        self,
+        section_key: str,
+        key: str,
+        label_widget: QWidget,
+        reset_btn: QPushButton,
+        getter,
+        setter,
+        factory_val: Any,
+        display_name: str,
+        is_view_key: str = "",
+    ):
+        b = _ParamBinding(
+            section_key=section_key,
+            key=key,
+            label_widget=label_widget,
+            reset_btn=reset_btn,
+            getter=getter,
+            setter=setter,
+            factory_val=factory_val,
+            display_name=display_name,
+            is_view_key=is_view_key,
+        )
+        self._param_bindings.append(b)
+        self._param_map[key] = b
+
+    def _bind_grid_param(
+        self,
+        section_key: str,
+        grid: QGridLayout,
+        row: int,
+        label_widget: Optional[QWidget],
+        ctrl_widget: QWidget,
+        key: str,
+        display_name: str,
+        getter,
+        setter,
+        factory_val: Any,
+        col_lbl: int = 0,
+        col_ctrl: int = 1,
+        label_override: Optional[QWidget] = None,
+    ):
+        if col_lbl >= 0 and label_widget is not None:
+            grid.addWidget(label_widget, row, col_lbl)
+        target_lbl = label_override if label_override is not None else label_widget
+        rbtn = self._make_reset_btn(key, display_name)
+        rbtn.clicked.connect(lambda _=False, k=key: self._reset_single_param(k))
+        wrap = QHBoxLayout()
+        wrap.setContentsMargins(0, 0, 0, 0)
+        wrap.setSpacing(3)
+        wrap.addWidget(rbtn)
+        wrap.addWidget(ctrl_widget, 1)
+        grid.addLayout(wrap, row, col_ctrl)
+        if target_lbl is not None:
+            self._register_binding(section_key, key, target_lbl, rbtn, getter, setter, factory_val, display_name)
+
+    def _bind_check_param(
+        self,
+        section_key: str,
+        grid: QGridLayout,
+        row: int,
+        col: int,
+        colspan: int,
+        cb: QCheckBox,
+        key: str,
+        display_name: str,
+        factory_val: bool,
+        is_view_key: str = "",
+        setter_override=None,
+    ):
+        rbtn = self._make_reset_btn(key, display_name)
+        rbtn.clicked.connect(lambda _=False, k=key: self._reset_single_param(k))
+        wrap = QHBoxLayout()
+        wrap.setContentsMargins(0, 0, 0, 0)
+        wrap.setSpacing(2)
+        wrap.addWidget(cb)
+        wrap.addWidget(rbtn)
+        wrap.addStretch(1)
+        grid.addLayout(wrap, row, col, 1, colspan)
+        setter_fn = setter_override if setter_override is not None else (lambda v, w=cb: w.setChecked(bool(v)))
+        self._register_binding(
+            section_key, key, cb, rbtn,
+            lambda w=cb: bool(w.isChecked()),
+            setter_fn,
+            bool(factory_val),
+            display_name,
+            is_view_key=is_view_key,
+        )
+
+    def _on_projection_param_changed(self, *_args):
+        self._refresh_param_indicators()
+        self._schedule_projection()
+
+    def _reset_single_rot(self, axis_i: int):
+        self.rot_deg[axis_i] = 0
+        self.lbl_rot_vals[axis_i].setText("0°")
+        self._refresh_param_indicators()
+        self._schedule_projection()
+
+    def _reset_single_param(self, key: str):
+        b = self._param_map.get(key)
+        if b is None:
+            return
+        prof_base = self._profile_base_prefs(self.active_profile)
+        cur_val = b.getter()
+        prof_val = prof_base.get("views", {}).get(b.is_view_key, b.factory_val) if b.is_view_key else prof_base.get(b.key, b.factory_val)
+        # Orca behavior: revert modified (orange) -> active profile; revert saved (bold) -> factory default
+        target_val = b.factory_val if _values_equal(cur_val, prof_val) else prof_val
+        b.setter(target_val)
+        self._refresh_param_indicators()
+        self._set_status(f"{b.display_name}: restaurado (↺).")
+
+    def _refresh_param_indicators(self):
+        if not self._param_bindings:
+            return
+        prof_base = self._profile_base_prefs(self.active_profile)
+        label_agg: Dict[QWidget, str] = {}
+        sec_agg: Dict[str, str] = {k: "default" for k in self.sections}
+        has_unsaved_profile_changes = False
+
+        def _rank(st: str) -> int:
+            return 2 if st == "modified" else (1 if st == "saved" else 0)
+
+        for b in self._param_bindings:
+            cur_val = b.getter()
+            prof_val = prof_base.get("views", {}).get(b.is_view_key, b.factory_val) if b.is_view_key else prof_base.get(b.key, b.factory_val)
+            diff_prof = not _values_equal(cur_val, prof_val)
+            diff_fact = not _values_equal(cur_val, b.factory_val)
+
+            if diff_prof:
+                st = "modified"
+                has_unsaved_profile_changes = True
+                tip_action = (
+                    f"Modificado respecto de «{self.active_profile}» (naranja).\n"
+                    f"Clic en ↺ para volver al perfil; clic medio en el control para fábrica."
+                )
+            elif diff_fact:
+                st = "saved"
+                tip_action = (
+                    f"Valor guardado en el perfil «{self.active_profile}» (distinto de fábrica).\n"
+                    f"Clic en ↺ para restaurar valor de fábrica."
+                )
+            else:
+                st = "default"
+                tip_action = f"Restaurar «{b.display_name}»"
+
+            if b.reset_btn.property("paramState") != st:
+                b.reset_btn.setProperty("paramState", st)
+                self._repolish(b.reset_btn)
+            b.reset_btn.setVisible(st != "default")
+            b.reset_btn.setToolTip(tip_action)
+
+            prev_lbl = label_agg.get(b.label_widget, "default")
+            if _rank(st) > _rank(prev_lbl):
+                label_agg[b.label_widget] = st
+            prev_sec = sec_agg.get(b.section_key, "default")
+            if _rank(st) > _rank(prev_sec):
+                sec_agg[b.section_key] = st
+
+        for lbl, st in label_agg.items():
+            if lbl.property("paramState") != st:
+                lbl.setProperty("paramState", st)
+                self._repolish(lbl)
+
+        # Rotation indicators (per-tab model orientation vs 0°)
+        for axis_i in range(3):
+            is_rot = (self.rot_deg[axis_i] != 0)
+            st_r = "modified" if is_rot else "default"
+            if axis_i < len(self._rot_name_labels):
+                lbl_ax = self._rot_name_labels[axis_i]
+                if lbl_ax.property("paramState") != st_r:
+                    lbl_ax.setProperty("paramState", st_r)
+                    self._repolish(lbl_ax)
+            if axis_i < len(self._rot_reset_btns):
+                rb = self._rot_reset_btns[axis_i]
+                if rb.property("paramState") != st_r:
+                    rb.setProperty("paramState", st_r)
+                    self._repolish(rb)
+                rb.setVisible(is_rot)
+            if is_rot and _rank("modified") > _rank(sec_agg.get("rotation", "default")):
+                sec_agg["rotation"] = "modified"
+
+        for skey, sec in self.sections.items():
+            sec.set_modified_state(sec_agg.get(skey, "default"))
+
+        if hasattr(self, "btn_prof_save"):
+            hc = "true" if has_unsaved_profile_changes else "false"
+            if self.btn_prof_save.property("hasChanges") != hc:
+                self.btn_prof_save.setProperty("hasChanges", hc)
+                self._repolish(self.btn_prof_save)
+        if hasattr(self, "btn_prof_del"):
+            self.btn_prof_del.setEnabled(self.active_profile != DEFAULT_PROFILE_NAME)
+
+    def _rebuild_profile_combo(self):
+        if not hasattr(self, "cmb_profile"):
+            return
+        self.cmb_profile.blockSignals(True)
+        self.cmb_profile.clear()
+        self.cmb_profile.addItem(DEFAULT_PROFILE_NAME)
+        for name in sorted(self.profiles.keys(), key=lambda s: s.lower()):
+            self.cmb_profile.addItem(name)
+        idx = self.cmb_profile.findText(self.active_profile)
+        if idx < 0:
+            self.active_profile = DEFAULT_PROFILE_NAME
+            idx = 0
+        self.cmb_profile.setCurrentIndex(idx)
+        self.cmb_profile.blockSignals(False)
+
+    def _on_profile_selected(self):
+        pname = self.cmb_profile.currentText()
+        if not pname:
+            return
+        self.active_profile = pname
+        base = self._profile_base_prefs(pname)
+        self._apply_prefs_dict(base, include_ui_flags=False)
+        self._refresh_param_indicators()
+        self._save_all_prefs()
+        if self.model is not None:
+            self._schedule_projection()
+        self._set_status(f"Perfil cargado: {pname}")
+
+    def _on_save_profile(self):
+        if self.active_profile == DEFAULT_PROFILE_NAME:
+            self._on_new_profile()
+            return
+        self.profiles[self.active_profile] = self._collect_profile_prefs()
+        self._refresh_param_indicators()
+        self._save_all_prefs()
+        self._set_status(f"Perfil «{self.active_profile}» guardado (valores propios en negrita).")
+
+    def _on_new_profile(self):
+        name, ok = QInputDialog.getText(
+            self, "Nuevo perfil de configuración",
+            "Nombre para el nuevo perfil (guarda escala, hoja, grosores, vistas, estilo, etc.):",
+        )
+        if not ok:
+            return
+        clean = name.strip()
+        if not clean or clean == DEFAULT_PROFILE_NAME:
+            QMessageBox.warning(self, "Nombre inválido", f"Elegí un nombre distinto de «{DEFAULT_PROFILE_NAME}».")
+            return
+        self.profiles[clean] = self._collect_profile_prefs()
+        self.active_profile = clean
+        self._rebuild_profile_combo()
+        self._refresh_param_indicators()
+        self._save_all_prefs()
+        self._set_status(f"Perfil nuevo guardado: «{clean}».")
+
+    def _on_reset_to_profile(self):
+        base = self._profile_base_prefs(self.active_profile)
+        self._apply_prefs_dict(base, include_ui_flags=False)
+        self._refresh_param_indicators()
+        if self.model is not None:
+            self._schedule_projection()
+        self._set_status(f"Parámetros restaurados al perfil «{self.active_profile}».")
+
+    def _on_delete_profile(self):
+        if self.active_profile == DEFAULT_PROFILE_NAME:
+            return
+        target = self.active_profile
+        ans = QMessageBox.question(
+            self, "Eliminar perfil",
+            f"¿Eliminar el perfil personalizado «{target}»?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if ans != QMessageBox.Yes:
+            return
+        self.profiles.pop(target, None)
+        self.active_profile = DEFAULT_PROFILE_NAME
+        self._rebuild_profile_combo()
+        self._apply_prefs_dict(self._profile_base_prefs(DEFAULT_PROFILE_NAME), include_ui_flags=False)
+        self._refresh_param_indicators()
+        self._save_all_prefs()
+        if self.model is not None:
+            self._schedule_projection()
+        self._set_status(f"Perfil «{target}» eliminado.")
+
+    # ------------------------------------------------------------------
+    # Multitab Workspace & Side-by-Side Comparison
+    # ------------------------------------------------------------------
+
+    def _build_config_from_tab(self, tab: TabState) -> BlueprintConfig:
+        p = tab.prefs or FACTORY_PREFS
+        std = "ISO" if int(p.get("standard", 0)) == 0 else "ANSI"
+        scale_map = [1.0, 0.5, 0.2, 0.1, 0.05, 2.0, 0.0]
+        scale = scale_map[min(len(scale_map) - 1, max(0, int(p.get("scale", 0))))]
+        ori_map = ["Auto", "Portrait", "Landscape"]
+        ori = ori_map[min(2, max(0, int(p.get("orient", 0))))]
+        theme_map = ["white", "blueprint", "dark"]
+        theme = theme_map[min(2, max(0, int(p.get("theme", 0))))]
+        ax_map = ["Z", "X", "Y"]
+        sec_ax = ax_map[min(2, max(0, int(p.get("sec_axis", 0))))]
+        unit_map = ["mm", "cm", "m", "in"]
+        dunit = unit_map[min(3, max(0, int(p.get("dim_unit", 0))))]
+        return BlueprintConfig(
+            standard=std,
+            scale=scale,
+            paper_size=str(p.get("paper_name", "A4")),
+            orientation=ori,
+            auto_tile=bool(p.get("auto_tile", True)),
+            overlap_mm=float(p.get("overlap", 10.0)),
+            view_gap_mm=float(p.get("gap", 18.0)),
+            show_hidden=bool(p.get("show_hidden", True)),
+            show_grid=bool(p.get("show_grid", True)),
+            grid_step_mm=float(p.get("grid_step", 10.0)),
+            show_dimensions=bool(p.get("show_dims", True)),
+            show_calibration=bool(p.get("show_cal", True)),
+            theme=theme,
+            vis_width_mm=float(p.get("vis_w", 0.35)),
+            hid_width_mm=float(p.get("hid_w", 0.18)),
+            dim_width_mm=float(p.get("dim_w", 0.22)),
+            dim_text_mm=float(p.get("dim_txt", 2.6)),
+            title_block=tab.title_block,
+            section_enabled=bool(p.get("sec_active", False)),
+            section_axis=sec_ax,
+            section_ratio=tab.sec_ratio,
+            cal_x_pct=float(p.get("cal_x", 100.0)),
+            cal_y_pct=float(p.get("cal_y", 100.0)),
+            custom_dims=list(tab.custom_dims),
+            dim_unit=dunit,
+        )
+
+    def _find_tab_by_id(self, tab_id: int) -> Optional[TabState]:
+        for t in self._tabs:
+            if t.tab_id == tab_id:
+                return t
+        return None
+
+    def _active_tab(self) -> Optional[TabState]:
+        if 0 <= self._active_tab_idx < len(self._tabs):
+            return self._tabs[self._active_tab_idx]
+        return None
+
+    def _apply_tab_parts_mask(self, model: Optional[LoadedModel], mask: List[bool]):
+        if model is None or not mask:
+            return
+        for i, part in enumerate(model.parts):
+            if i < len(mask):
+                part.enabled = bool(mask[i])
+
+    def _create_initial_tab(self):
+        t = TabState(
+            tab_id=self._next_tab_id,
+            title="Plano 1",
+            prefs=self._collect_profile_prefs(),
+            title_block=dataclasses.replace(self.title_block),
+            sec_ratio=self._sec_ratio,
+            mosaic_mode=self.btn_mode_mosaic.isChecked(),
+            show_hud=self.btn_hud.isChecked(),
+        )
+        self._next_tab_id += 1
+        self._tabs = [t]
+        self._active_tab_idx = 0
+        self.tab_bar.blockSignals(True)
+        while self.tab_bar.count() > 0:
+            self.tab_bar.removeTab(0)
+        self.tab_bar.addTab(t.title)
+        self.tab_bar.setCurrentIndex(0)
+        self.tab_bar.blockSignals(False)
+
+    def _save_active_tab_state(self):
+        t = self._active_tab()
+        if t is None:
+            return
+        t.model = self.model
+        t.parts_enabled = [p.enabled for p in self.model.parts] if self.model is not None else []
+        t.projected_views = dict(self.projected_views)
+        t.model_dims = tuple(self.model_dims)
+        t.current_layout = self.current_layout
+        t.rot_deg = list(self.rot_deg)
+        t.custom_dims = self._snapshot_dims()
+        t.dims_undo_stack = [list(s) for s in self._dims_undo_stack]
+        t.dims_redo_stack = [list(s) for s in self._dims_redo_stack]
+        t.view_cache = self._view_cache
+        t.cached_dims = self._cached_dims
+        t.prefs = self._collect_profile_prefs()
+        t.title_block = dataclasses.replace(self.title_block)
+        t.sec_ratio = self._sec_ratio
+        t.current_page = self.canvas.current_page
+        t.zoom = self.canvas.zoom
+        t.pan_x = self.canvas.pan_x
+        t.pan_y = self.canvas.pan_y
+        t.need_fit = self.canvas._need_fit
+        t.mosaic_mode = self.btn_mode_mosaic.isChecked()
+        t.show_hud = self.btn_hud.isChecked()
+
+    def _load_tab_state(self, idx: int):
+        if not (0 <= idx < len(self._tabs)):
+            return
+        self._switching_tab = True
+        try:
+            self._active_tab_idx = idx
+            t = self._tabs[idx]
+            self.model = t.model
+            self._apply_tab_parts_mask(self.model, t.parts_enabled)
+            self.projected_views = dict(t.projected_views)
+            self.model_dims = tuple(t.model_dims)
+            self.current_layout = t.current_layout
+            self.rot_deg = list(t.rot_deg)
+            for i, lbl in enumerate(self.lbl_rot_vals):
+                lbl.setText(f"{self.rot_deg[i]}°")
+            self.custom_dims = [dataclasses.replace(cd) for cd in t.custom_dims]
+            self._dims_undo_stack = [list(s) for s in t.dims_undo_stack]
+            self._dims_redo_stack = [list(s) for s in t.dims_redo_stack]
+            self._view_cache = t.view_cache
+            self._cached_dims = t.cached_dims
+            self.title_block = dataclasses.replace(t.title_block)
+            self._sec_ratio = t.sec_ratio
+            self._apply_prefs_dict(t.prefs, include_ui_flags=False)
+
+            self.btn_hud.blockSignals(True)
+            self.btn_hud.setChecked(t.show_hud)
+            self.btn_hud.blockSignals(False)
+            self.canvas.set_show_hud(t.show_hud)
+
+            self.btn_mode_mosaic.blockSignals(True)
+            self.btn_mode_mosaic.setChecked(t.mosaic_mode)
+            self.btn_mode_mosaic.setText("Vista: Mosaico" if t.mosaic_mode else "Vista: Hoja individual")
+            self.btn_mode_mosaic.blockSignals(False)
+            self.canvas.mosaic_mode = t.mosaic_mode
+            self.canvas.current_page = t.current_page
+
+            self.list_parts.blockSignals(True)
+            self.list_parts.clear()
+            if self.model is not None:
+                for pi, part in enumerate(self.model.parts):
+                    item = QListWidgetItem(part.name)
+                    item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                    item.setCheckState(Qt.Checked if part.enabled else Qt.Unchecked)
+                    item.setData(Qt.UserRole, pi)
+                    self.list_parts.addItem(item)
+                if self.model.kind == "cad":
+                    badge_str = "CAD"
+                else:
+                    n_tri = self.model.total_faces
+                    tri_str = f"{n_tri / 1000.0:.0f}k tri" if n_tri >= 10000 else f"{n_tri} tri"
+                    badge_str = f"Malla • {tri_str}"
+                self.btn_file_pill.setText(self.model.filename)
+                self.btn_file_pill.setToolTip(f"{self.model.filepath}\nHacé clic para abrir otro archivo")
+                self.lbl_file_badge.setText(badge_str)
+                self.lbl_file_badge.show()
+                is_mesh = (self.model.kind == "mesh")
+            else:
+                self.btn_file_pill.setText("Ningún modelo cargado")
+                self.btn_file_pill.setToolTip("Hacé clic para abrir o cambiar de modelo 3D")
+                self.lbl_file_badge.hide()
+                is_mesh = False
+            self.list_parts.blockSignals(False)
+            self.sld_crease.setEnabled(is_mesh or self.model is None)
+            self.spn_crease.setEnabled(is_mesh or self.model is None)
+            self.lbl_crease.setEnabled(is_mesh or self.model is None)
+
+            if self.model_dims != (0.0, 0.0, 0.0):
+                self.lbl_dims.setText(f"Dimensiones: {self.model_dims[0]:.2f} × {self.model_dims[1]:.2f} × {self.model_dims[2]:.2f} mm")
+            else:
+                self.lbl_dims.setText("Dimensiones: —")
+
+            self._update_dim_undo_buttons()
+            self._refresh_cotas_list()
+
+            cfg = self._read_config()
+            mname = self.model.filename if self.model is not None else ""
+            self.canvas.set_blueprint(self.current_layout, cfg, mname, reset_view=t.need_fit)
+            if self.current_layout is not None and not t.need_fit:
+                self.canvas.set_viewport(t.zoom, t.pan_x, t.pan_y)
+                n = len(self.current_layout.tiles)
+                ori_es = "Horizontal" if self.current_layout.orientation_used == "Landscape" else "Vertical"
+                self.lbl_sheets_badge.setText(
+                    f"1 hoja {cfg.paper_size} ({ori_es})" if n == 1 else f"{n} hojas {cfg.paper_size} ({self.current_layout.cols}×{self.current_layout.rows} {ori_es})"
+                )
+                self.lbl_sheets_badge.show()
+            else:
+                self.lbl_sheets_badge.hide()
+
+            has_views = bool(self.projected_views)
+            self.btn_print.setEnabled(has_views)
+            self.btn_export.setEnabled(has_views)
+            self._refresh_metadata_hud()
+            self._update_page_controls()
+            self._refresh_param_indicators()
+            if self.btn_compare.isChecked():
+                self._populate_compare_selector()
+                self._refresh_compare_view()
+        finally:
+            self._switching_tab = False
+
+    def _on_tab_changed(self, new_idx: int):
+        if self._switching_tab or new_idx < 0 or new_idx >= len(self._tabs) or new_idx == self._active_tab_idx:
+            return
+        self._save_active_tab_state()
+        self._load_tab_state(new_idx)
+
+    def _on_tab_moved(self, from_idx: int, to_idx: int):
+        if self._switching_tab:
+            return
+        if 0 <= from_idx < len(self._tabs) and 0 <= to_idx < len(self._tabs):
+            tab = self._tabs.pop(from_idx)
+            self._tabs.insert(to_idx, tab)
+            self._active_tab_idx = self.tab_bar.currentIndex()
+            if self.btn_compare.isChecked():
+                self._populate_compare_selector()
+                self._refresh_compare_view()
+
+    def _on_new_tab(self):
+        self._save_active_tab_state()
+        tid = self._next_tab_id
+        self._next_tab_id += 1
+        t = TabState(
+            tab_id=tid,
+            title=f"Plano {tid}",
+            prefs=self._profile_base_prefs(self.active_profile),
+            title_block=dataclasses.replace(self.title_block),
+            sec_ratio=0.5,
+            mosaic_mode=self.btn_mode_mosaic.isChecked(),
+            show_hud=self.btn_hud.isChecked(),
+        )
+        self._tabs.append(t)
+        self._switching_tab = True
+        new_idx = self.tab_bar.addTab(t.title)
+        self.tab_bar.setCurrentIndex(new_idx)
+        self._switching_tab = False
+        self._load_tab_state(new_idx)
+        self._set_status(f"Nueva pestaña creada: {t.title}.")
+
+    def _on_duplicate_tab(self, switch_to_new: bool = True) -> TabState:
+        self._save_active_tab_state()
+        src = self._active_tab()
+        tid = self._next_tab_id
+        self._next_tab_id += 1
+        base_name = src.title if src else "Plano"
+        dup_title = f"{base_name} (Copia)"
+        if src is None:
+            dup = TabState(tab_id=tid, title=dup_title)
+        else:
+            dup = TabState(
+                tab_id=tid,
+                title=dup_title,
+                custom_title=True,
+                model=src.model,  # Shared LoadedModel reference (zero extra mesh RAM!)
+                parts_enabled=list(src.parts_enabled),
+                projected_views=dict(src.projected_views),
+                model_dims=tuple(src.model_dims),
+                current_layout=src.current_layout,
+                rot_deg=list(src.rot_deg),
+                custom_dims=[dataclasses.replace(cd) for cd in src.custom_dims],
+                dims_undo_stack=[],
+                dims_redo_stack=[],
+                view_cache=dict(src.view_cache),
+                cached_dims=dict(src.cached_dims),
+                prefs=copy.deepcopy(src.prefs),
+                title_block=dataclasses.replace(src.title_block),
+                sec_ratio=src.sec_ratio,
+                current_page=src.current_page,
+                zoom=src.zoom,
+                pan_x=src.pan_x,
+                pan_y=src.pan_y,
+                need_fit=src.need_fit,
+                mosaic_mode=src.mosaic_mode,
+                show_hud=src.show_hud,
+            )
+        self._tabs.append(dup)
+        self._switching_tab = True
+        new_idx = self.tab_bar.addTab(dup.title)
+        if switch_to_new:
+            self.tab_bar.setCurrentIndex(new_idx)
+        self._switching_tab = False
+        if switch_to_new:
+            self._load_tab_state(new_idx)
+        elif self.btn_compare.isChecked():
+            self._populate_compare_selector()
+        self._set_status(f"Pestaña duplicada: {dup.title}.")
+        return dup
+
+    def _on_close_tab(self, idx: int):
+        if not (0 <= idx < len(self._tabs)):
+            return
+        if len(self._tabs) <= 1:
+            t = self._tabs[0]
+            t.model = None
+            t.parts_enabled = []
+            t.projected_views = {}
+            t.model_dims = (0.0, 0.0, 0.0)
+            t.current_layout = None
+            t.rot_deg = [0, 0, 0]
+            t.custom_dims = []
+            t.dims_undo_stack = []
+            t.dims_redo_stack = []
+            t.view_cache = {}
+            t.cached_dims = {}
+            t.custom_title = False
+            t.title = "Plano 1"
+            t.need_fit = True
+            self.tab_bar.setTabText(0, t.title)
+            self._load_tab_state(0)
+            self._set_status("Pestaña reiniciada.")
+            return
+
+        if idx == self._active_tab_idx:
+            self._save_active_tab_state()
+        self._tabs.pop(idx)
+        self._switching_tab = True
+        self.tab_bar.removeTab(idx)
+        new_idx = self.tab_bar.currentIndex()
+        self._switching_tab = False
+        self._load_tab_state(max(0, min(new_idx, len(self._tabs) - 1)))
+        if self.btn_compare.isChecked():
+            if len(self._tabs) < 2:
+                self.btn_compare.setChecked(False)
+            else:
+                self._populate_compare_selector()
+                self._refresh_compare_view()
+
+    def _on_rename_tab(self, idx: int):
+        if not (0 <= idx < len(self._tabs)):
+            return
+        t = self._tabs[idx]
+        name, ok = QInputDialog.getText(self, "Renombrar pestaña", "Nombre de la pestaña:", text=t.title)
+        if ok and name.strip():
+            t.title = name.strip()
+            t.custom_title = True
+            self.tab_bar.setTabText(idx, t.title)
+            if self.btn_compare.isChecked():
+                self._populate_compare_selector()
+                self._refresh_compare_view()
+
+    def _on_viewport_sync(self, source_canvas: BlueprintCanvas, zoom: float, pan_x: float, pan_y: float):
+        if self._syncing_vp or not self.btn_compare.isChecked() or not self.chk_sync_view.isChecked():
+            return
+        target = self.compare_canvas if source_canvas is self.canvas else self.canvas
+        if target.layout_data is None:
+            return
+        self._syncing_vp = True
+        try:
+            target.set_viewport(zoom, pan_x, pan_y)
+        finally:
+            self._syncing_vp = False
+
+    def _on_toggle_compare(self, checked: bool):
+        if checked and len(self._tabs) < 2:
+            self._on_duplicate_tab(switch_to_new=False)
+        self.compare_pane.setVisible(checked)
+        self.compare_summary_frame.setVisible(checked)
+        if checked:
+            self._populate_compare_selector()
+            self._refresh_compare_view()
+            self.compare_hsplit.setSizes([1, 1])
+            self._set_status("Modo Comparar activo: analizá diferencias gráficas y de medición entre pestañas.")
+        else:
+            self._set_status("Modo Comparar desactivado.")
+
+    def _populate_compare_selector(self):
+        cur_sel_id = self.cmb_compare_tab.currentData()
+        active = self._active_tab()
+        active_id = active.tab_id if active else -1
+        self.cmb_compare_tab.blockSignals(True)
+        self.cmb_compare_tab.clear()
+        for t in self._tabs:
+            if t.tab_id != active_id:
+                self.cmb_compare_tab.addItem(t.title, t.tab_id)
+        if self.cmb_compare_tab.count() > 0:
+            idx = self.cmb_compare_tab.findData(cur_sel_id)
+            self.cmb_compare_tab.setCurrentIndex(idx if idx >= 0 else 0)
+        self.cmb_compare_tab.blockSignals(False)
+
+    def _format_delta_val(self, val_a: float, val_b: float, unit: str) -> str:
+        diff = val_b - val_a
+        d_txt = format_dim_value(abs(diff), unit, "")
+        if abs(diff) <= 1e-4:
+            return "0.00 (Sin cambio)"
+        prefix = "+" if diff > 0 else "-"
+        pct = f" ({prefix}{abs(diff) / val_a * 100.0:.1f}%)" if val_a > 1e-6 else ""
+        return f"{prefix}{d_txt}{pct}"
+
+    def _refresh_compare_view(self):
+        if not hasattr(self, "btn_compare") or not self.btn_compare.isChecked():
+            return
+        self._save_active_tab_state()
+        tab_a = self._active_tab()
+        cmp_id = self.cmb_compare_tab.currentData()
+        tab_b = self._find_tab_by_id(int(cmp_id)) if cmp_id is not None else None
+
+        if tab_b is None:
+            self.compare_canvas.set_blueprint(None, self._read_config(), "", reset_view=True)
+            self.tbl_compare.setRowCount(0)
+            return
+
+        cfg_b = self._build_config_from_tab(tab_b)
+        if tab_b.current_layout is None and tab_b.model is not None and tab_b.projected_views:
+            tab_b.current_layout = compute_layout(tab_b.projected_views, cfg_b, tab_b.model_dims)
+        self.compare_canvas.mosaic_mode = tab_b.mosaic_mode
+        if tab_b.current_layout is not None:
+            self.compare_canvas.current_page = min(tab_b.current_page, max(0, len(tab_b.current_layout.tiles) - 1))
+        mname_b = tab_b.model.filename if tab_b.model is not None else ""
+        self.compare_canvas.set_blueprint(tab_b.current_layout, cfg_b, mname_b, reset_view=(tab_b.current_layout is None))
+        if tab_b.current_layout is not None and self.chk_sync_view.isChecked() and self.canvas.layout_data is not None:
+            self.compare_canvas.set_viewport(self.canvas.zoom, self.canvas.pan_x, self.canvas.pan_y)
+
+        title_a = tab_a.title if tab_a else "A"
+        title_b = tab_b.title
+        self.tbl_compare.setHorizontalHeaderLabels([
+            "Medida / Propiedad", f"A: {title_a}", f"B: {title_b}", "Diferencia (B − A)"
+        ])
+        unit = self._current_dim_unit()
+        rows: List[Tuple[str, str, str, str]] = []
+
+        da = tab_a.model_dims if tab_a else (0.0, 0.0, 0.0)
+        db = tab_b.model_dims
+        for axis_i, axis_lbl in enumerate(("Ancho total (X)", "Profundidad total (Y)", "Alto total (Z)")):
+            va, vb = da[axis_i], db[axis_i]
+            sa = format_dim_value(va, unit, "") if va > 0 else "—"
+            sb = format_dim_value(vb, unit, "") if vb > 0 else "—"
+            sd = self._format_delta_val(va, vb, unit) if (va > 0 and vb > 0) else "—"
+            rows.append((axis_lbl, sa, sb, sd))
+
+        cfg_a = self._read_config()
+        la = tab_a.current_layout if tab_a else None
+        lb = tab_b.current_layout
+        esc_a = (f"{'1:1' if abs(la.effective_scale - 1.0) < 1e-3 else f'{la.effective_scale:.2f}:1'} • {len(la.tiles)} hoja(s) {cfg_a.paper_size}") if la else "—"
+        esc_b = (f"{'1:1' if abs(lb.effective_scale - 1.0) < 1e-3 else f'{lb.effective_scale:.2f}:1'} • {len(lb.tiles)} hoja(s) {cfg_b.paper_size}") if lb else "—"
+        rows.append(("Escala y papel", esc_a, esc_b, "Igual" if esc_a == esc_b else "Distinta"))
+
+        ca = tab_a.custom_dims if tab_a else []
+        cb = tab_b.custom_dims
+        for i in range(max(len(ca), len(cb))):
+            dim_a = ca[i] if i < len(ca) else None
+            dim_b = cb[i] if i < len(cb) else None
+            lbl_name = f"Cota #{i + 1}"
+            if dim_a and dim_a.label.strip():
+                lbl_name += f" ({dim_a.label.strip()})"
+            elif dim_b and dim_b.label.strip():
+                lbl_name += f" ({dim_b.label.strip()})"
+            sa = self._dim_default_text(dim_a) if dim_a else "—"
+            sb = self._dim_default_text(dim_b) if dim_b else "—"
+            sd = self._format_delta_val(dim_a.dist_mm, dim_b.dist_mm, unit) if (dim_a and dim_b) else "Solo en 1 pestaña"
+            rows.append((lbl_name, sa, sb, sd))
+
+        self.tbl_compare.setRowCount(len(rows))
+        for r_i, vals in enumerate(rows):
+            for c_i, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                if c_i in (1, 2):
+                    it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if c_i == 3 and ("+" in val or "-" in val) and val != "—":
+                    it.setForeground(QColor(249, 115, 22))
+                self.tbl_compare.setItem(r_i, c_i, it)
+
     def _set_status(self, msg: str):
         self.lbl_status.setText(msg)
 
@@ -3933,6 +5424,8 @@ class MainWindow(QMainWindow):
         self.btn_ui_theme.setText("☾" if self.ui_light_mode else "☀")
         self.btn_ui_theme.setToolTip("Cambiar a modo oscuro" if self.ui_light_mode else "Cambiar a modo claro")
         self.canvas.set_light_ui(self.ui_light_mode)
+        if hasattr(self, "compare_canvas"):
+            self.compare_canvas.set_light_ui(self.ui_light_mode)
         self.progress_bar.set_light_ui(self.ui_light_mode)
 
     def _on_about(self):
@@ -4078,6 +5571,8 @@ class MainWindow(QMainWindow):
             self._push_dims_undo(self._pending_drag_snapshot)
             self._pending_drag_snapshot = None
         self._refresh_cotas_list()
+        self._save_active_tab_state()
+        self._refresh_compare_view()
         self._set_status("Cota actualizada (Ctrl+Z para deshacer).")
 
     def _on_measurement_added(self, cd: CustomDimension):
@@ -4138,12 +5633,14 @@ class MainWindow(QMainWindow):
     def _rotate_axis(self, axis_idx: int, delta_deg: int):
         self.rot_deg[axis_idx] = (self.rot_deg[axis_idx] + delta_deg) % 360
         self.lbl_rot_vals[axis_idx].setText(f"{self.rot_deg[axis_idx]}°")
+        self._refresh_param_indicators()
         self._schedule_projection()
 
     def _reset_rotation(self):
         self.rot_deg = [0, 0, 0]
         for lbl in self.lbl_rot_vals:
             lbl.setText("0°")
+        self._refresh_param_indicators()
         self._schedule_projection()
 
     def _section_axis_letter(self) -> str:
@@ -4170,6 +5667,7 @@ class MainWindow(QMainWindow):
         finally:
             for w in (self.spn_sec_pct, self.spn_sec_mm, self.sld_sec_pos):
                 w.blockSignals(False)
+        self._refresh_param_indicators()
 
     def _on_section_slider_changed(self, val: int):
         self._sec_ratio = max(0.01, min(0.99, val / 100.0))
@@ -4195,6 +5693,7 @@ class MainWindow(QMainWindow):
 
     def _on_section_changed(self):
         self._update_section_label()
+        self._refresh_param_indicators()
         self._refresh_section_view()
 
     def _refresh_section_view(self):
@@ -4376,6 +5875,8 @@ class MainWindow(QMainWindow):
         self._pending_open_path = None
         self._load_req_id += 1
         req_id = self._load_req_id
+        cur_tab = self._active_tab()
+        self._load_req_tabs[req_id] = cur_tab.tab_id if cur_tab else 0
 
         self._set_status(f"Cargando {os.path.basename(filepath)}... (Esc para cancelar)")
         self.progress_bar.setRange(0, 0)  # Animated pulsing indeterminate bar
@@ -4394,12 +5895,38 @@ class MainWindow(QMainWindow):
         worker.start(QThread.LowPriority)
 
     def _on_model_loaded(self, req_id: int, model: LoadedModel):
+        target_tab_id = self._load_req_tabs.pop(req_id, None)
+        cur_tab = self._active_tab()
+        cur_tab_id = cur_tab.tab_id if cur_tab else None
         if req_id != self._load_req_id:
             return
 
         self._current_load_worker = None
         self.btn_open.setEnabled(True)
+
+        if target_tab_id is not None and cur_tab_id is not None and target_tab_id != cur_tab_id:
+            bg_tab = self._find_tab_by_id(target_tab_id)
+            if bg_tab is not None:
+                bg_tab.model = model
+                bg_tab.parts_enabled = [p.enabled for p in model.parts]
+                bg_tab.view_cache = {}
+                bg_tab.cached_dims = {}
+                bg_tab.custom_dims = []
+                bg_tab.rot_deg = [0, 0, 0]
+                if not bg_tab.custom_title:
+                    bg_tab.title = model.filename
+                    tidx = self._tabs.index(bg_tab)
+                    self.tab_bar.setTabText(tidx, bg_tab.title)
+                self._hide_progress_ui()
+                self._set_status(f"Modelo cargado en pestaña «{bg_tab.title}».")
+            return
+
         self.model = model
+        if cur_tab is not None:
+            cur_tab.parts_enabled = [p.enabled for p in model.parts]
+            if not cur_tab.custom_title:
+                cur_tab.title = model.filename
+                self.tab_bar.setTabText(self._active_tab_idx, cur_tab.title)
         self._just_loaded_model = True
         self._auto_fit_guard_msg = ""
         self._view_cache.clear()
@@ -4413,6 +5940,7 @@ class MainWindow(QMainWindow):
         self.rot_deg = [0, 0, 0]
         for lbl in self.lbl_rot_vals:
             lbl.setText("0°")
+        self._refresh_param_indicators()
 
         if model.kind == "cad":
             badge_str = "CAD"
@@ -4461,17 +5989,24 @@ class MainWindow(QMainWindow):
             return
         idx = item.data(Qt.UserRole)
         if 0 <= idx < len(self.model.parts):
-            self.model.parts[idx].enabled = (item.checkState() == Qt.Checked)
+            en = (item.checkState() == Qt.Checked)
+            self.model.parts[idx].enabled = en
+            cur = self._active_tab()
+            if cur is not None and idx < len(cur.parts_enabled):
+                cur.parts_enabled[idx] = en
             self._schedule_projection()
 
     def _set_all_parts(self, enabled: bool):
         if self.model is None:
             return
+        cur = self._active_tab()
         self.list_parts.blockSignals(True)
         for i in range(self.list_parts.count()):
             item = self.list_parts.item(i)
             item.setCheckState(Qt.Checked if enabled else Qt.Unchecked)
             self.model.parts[i].enabled = enabled
+            if cur is not None and i < len(cur.parts_enabled):
+                cur.parts_enabled[i] = enabled
         self.list_parts.blockSignals(False)
         self._schedule_projection()
 
@@ -4479,15 +6014,18 @@ class MainWindow(QMainWindow):
         self.spn_crease.blockSignals(True)
         self.spn_crease.setValue(val)
         self.spn_crease.blockSignals(False)
+        self._refresh_param_indicators()
         self._schedule_projection()
 
     def _on_crease_spin_changed(self, val: int):
         self.sld_crease.blockSignals(True)
         self.sld_crease.setValue(val)
         self.sld_crease.blockSignals(False)
+        self._refresh_param_indicators()
         self._schedule_projection()
 
     def _schedule_projection(self):
+        self._refresh_param_indicators()
         if self.model is None:
             return
         self._proj_debounce.start()
@@ -4495,6 +6033,9 @@ class MainWindow(QMainWindow):
     def _start_projection(self):
         if self.model is None:
             return
+        cur_tab = self._active_tab()
+        if cur_tab is not None and cur_tab.parts_enabled:
+            self._apply_tab_parts_mask(self.model, cur_tab.parts_enabled)
 
         views = [k for k, cb in self.chk_views.items() if cb.isChecked()]
         if not views:
@@ -4550,6 +6091,7 @@ class MainWindow(QMainWindow):
         req_id = self._proj_req_id
         self._pending_views_req = views
         self._pending_cache_prefix = cache_prefix
+        self._proj_req_meta[req_id] = (cur_tab.tab_id if cur_tab else 0, list(views), cache_prefix)
 
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(2)
@@ -4573,6 +6115,7 @@ class MainWindow(QMainWindow):
         self._set_status(label)
 
     def _on_projection_done(self, req_id: int, new_views: Dict[str, ProjectedView], dims: tuple):
+        meta = self._proj_req_meta.pop(req_id, None)
         if req_id != self._proj_req_id:
             return
 
@@ -4581,7 +6124,22 @@ class MainWindow(QMainWindow):
         self.btn_cancel_op.hide()
         QTimer.singleShot(350, lambda r=req_id: self._hide_progress_if_proj_req(r))
 
-        prefix = self._pending_cache_prefix
+        target_tab_id, req_views, prefix = meta if meta is not None else (None, self._pending_views_req, self._pending_cache_prefix)
+        cur_tab = self._active_tab()
+        cur_tab_id = cur_tab.tab_id if cur_tab else None
+
+        if target_tab_id is not None and cur_tab_id is not None and target_tab_id != cur_tab_id:
+            bg_tab = self._find_tab_by_id(target_tab_id)
+            if bg_tab is not None:
+                bg_tab.cached_dims[prefix] = dims
+                for vn, pv in new_views.items():
+                    bg_tab.view_cache[(*prefix, vn)] = pv
+                bg_tab.projected_views = {vn: bg_tab.view_cache[(*prefix, vn)] for vn in req_views if (*prefix, vn) in bg_tab.view_cache}
+                bg_tab.model_dims = dims
+                bg_tab.current_layout = compute_layout(bg_tab.projected_views, self._build_config_from_tab(bg_tab), dims)
+                self._refresh_compare_view()
+            return
+
         self._cached_dims[prefix] = dims
         for vn, pv in new_views.items():
             self._view_cache[(*prefix, vn)] = pv
@@ -4589,7 +6147,7 @@ class MainWindow(QMainWindow):
         first_render = not bool(self.projected_views)
         self.projected_views = {
             vn: self._view_cache[(*prefix, vn)]
-            for vn in self._pending_views_req
+            for vn in req_views
             if (*prefix, vn) in self._view_cache
         }
         self.model_dims = dims
@@ -4661,11 +6219,14 @@ class MainWindow(QMainWindow):
         )
 
     def _rebuild_layout_only(self, reset_view: bool = False):
+        self._refresh_param_indicators()
         if self.model is None or not self.projected_views:
             self.current_layout = None
             self.canvas.set_blueprint(None, self._read_config(), "", reset_view=True)
             self.lbl_sheets_badge.hide()
             self._refresh_metadata_hud()
+            self._save_active_tab_state()
+            self._refresh_compare_view()
             return
 
         prev_layout = self.current_layout
@@ -4716,6 +6277,8 @@ class MainWindow(QMainWindow):
         self.canvas.set_blueprint(layout_data, cfg, self.model.filename, reset_view=reset_view)
         self._refresh_metadata_hud()
         self._update_page_controls()
+        self._save_active_tab_state()
+        self._refresh_compare_view()
 
     def _on_mosaic_toggled(self, checked: bool):
         self.btn_mode_mosaic.setText("Vista: Mosaico" if checked else "Vista: Hoja individual")
