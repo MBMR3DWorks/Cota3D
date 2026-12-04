@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versi%C3%B3n-1.2.0-2f6feb?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Versi%C3%B3n-1.3.0-2f6feb?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux%20%7C%20macOS-2b7a5b?style=flat-square" alt="Platforms" />
   <img src="https://img.shields.io/badge/CAD%20%26%20Mallas-STEP%20%7C%20STL%20%7C%20OBJ%20%7C%203MF%20%7C%20GLB%20%7C%20KN5-4b5563?style=flat-square" alt="Formats" />
   <img src="https://img.shields.io/badge/Licencia-MIT-64748b?style=flat-square" alt="License" />
@@ -53,7 +53,8 @@ Ideal para:
   - **Mallas 3D de alto rendimiento:** `.STL` (binario/ASCII), `.OBJ`, `.3MF`, `.GLB` / `.GLTF` y `.KN5` (*Assetto Corsa*), con motor NumPy vectorizado multi-núcleo capaz de proyectar mallas de **900k+ triángulos** en segundos, filtro de ángulo de aristas editable (`°` + slider) y selector de piezas individuales.
 - **Proyecciones ortográficas reales y alineadas:**
   - Norma **ISO (1er Diedro / IRAM 4501)** y **ANSI (3er Diedro)** con su **símbolo oficial de proyección** dibujado en vector dentro del rótulo.
-  - Planta, Frente, Perfiles (Derecho/Izquierdo), Inferior, Posterior, Isométrica y **Caballera (45° — IRAM 4540)**.
+  - Planta, Frente, Perfiles (Derecho/Izquierdo), Inferior, Posterior, Isométrica y **Caballera (45° — IRAM 4540)** con acomodo automático en **2 fases estrictas** (bloque ortográfico compacto sin columnas fantasma primero, vistas secundarias en huecos libres después).
+  - Herramienta **`Mover vistas` estilo *Los Sims* (`Ctrl+Shift+V`)** para reubicar libremente *Isométrica*, *Caballera*, *Corte A-A* o todo el *Bloque Ortográfico en grupo* con validación en vivo **Verde / Rojo** (respeta márgenes, rótulo IRAM, barra de `50 mm` y cotas ancladas), doble clic para volver a automático y guardado por pestaña en `.cota3d`.
   - Rotación rápida **`±90°` en X, Y, Z**, selector de eje vertical (`Z-up` / `Y-up`) y conversión de unidades de archivo (`mm`, `cm`, `m`, `in`).
 - **Acotación técnica completa (Norma IRAM 4513):**
   - **Lineal en 3 clics (`Acotar`):** `Clic 1 (P1)` → `Clic 2 (P2)` → `Clic 3` para ubicar la cota afuera de la pieza con líneas auxiliares finas y flechas rellenas 4:1, manteniendo `Ctrl` para **OSNAP** (centros `⊙`, vértices `□`, aristas `◇`) y `Shift` para traba ortogonal `0°/90°`.
@@ -78,7 +79,7 @@ Ideal para:
   - **Buscador de propiedades tipo Orca Slicer (`Ctrl+F`):** filtrá cualquier parámetro por nombre o palabra clave sin importar tildes; al elegirlo, expande su bloque, hace scroll automático y parpadea para ubicarlo al instante.
   - Íconos vectoriales HiDPI nítidos en encabezados y cada parámetro modificado en **naranja** junto a su flecha de restaurar, **clic medio en el encabezado de cualquier sección** para restaurar toda la sección entera a valores de fábrica, más protección de rueda lateral.
 - **Atajos de teclado de fábrica y personalizables:**
-  - **29 acciones mapeables** (abrir, guardar `Ctrl+S` / `Ctrl+Shift+S`, imprimir, exportar PDF/PNG/SVG, zoom `Ctrl++` / `Ctrl+-` / `Ctrl+0`, ajustar vista, nueva/duplicar/cerrar pestaña, comparar, acotar, buscar, Ajustes `Ctrl+,`, tema y más) editables en vivo desde **Ajustes (`⚙`) → Atajos de teclado** con buscador en vivo, detección de conflictos y guardado automático.
+  - **30 acciones mapeables** (abrir, guardar `Ctrl+S` / `Ctrl+Shift+S`, imprimir, exportar PDF/PNG/SVG, zoom `Ctrl++` / `Ctrl+-` / `Ctrl+0`, ajustar vista, **Mover vistas `Ctrl+Shift+V`**, **Deshacer/Rehacer global `Ctrl+Z` / `Ctrl+Y`** para parámetros, vistas y cotas, nueva/duplicar/cerrar pestaña, comparar, acotar, buscar, Ajustes `Ctrl+,`, tema y más) editables en vivo desde **Ajustes (`⚙`) → Atajos de teclado** con buscador, detección de conflictos y guardado automático.
 - **Espacio de trabajo Multitab y Modo Comparar alineado:**
   - Múltiples pestañas dentro del proyecto con **botón `+` estilo navegador pegado a la última pestaña** (`Ctrl+T`), `⧉ Duplicar` compartiendo el modelo 3D sin duplicar RAM y doble clic para renombrar.
   - **Comparar lado a lado** con barra superior única (`A vs B`), **planos A y B perfectamente alineados horizontal y verticalmente** (`Alinear ambos`), **zoom y paneo sincronizados** más tabla en vivo con diferencias (`Δ mm` y `%`) de dimensiones y cotas manuales.
@@ -88,11 +89,11 @@ Ideal para:
 ## Descarga rápida (sin instalar Python)
 
 Andá a la sección **[Releases](../../releases)** y bajá la versión para tu sistema:
-- **Windows (Instalador):** `Instalar_Cota3D_v1.2.0.exe`
-- **Windows (Portable):** `Cota3D_v1.2.0_Portable_Win64.zip` *(descomprimir y ejecutar `Cota3D.exe`)*
-- **Linux x86_64 (Portable — Debian, Ubuntu, Bazzite, Fedora, Arch):** `Cota3D_v1.2.0_Linux_x64.tar.gz` *(descomprimir y correr `./instalar_icono.sh` para agregar el ícono al menú)*
-- **macOS Apple Silicon (M1 / M2 / M3 / M4):** `Cota3D_v1.2.0_macOS_AppleSilicon.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
-- **macOS Intel (x86_64):** `Cota3D_v1.2.0_macOS_Intel.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
+- **Windows (Instalador):** `Instalar_Cota3D_v1.3.0.exe`
+- **Windows (Portable):** `Cota3D_v1.3.0_Portable_Win64.zip` *(descomprimir y ejecutar `Cota3D.exe`)*
+- **Linux x86_64 (Portable — Debian, Ubuntu, Bazzite, Fedora, Arch):** `Cota3D_v1.3.0_Linux_x64.tar.gz` *(descomprimir y correr `./instalar_icono.sh` para agregar el ícono al menú)*
+- **macOS Apple Silicon (M1 / M2 / M3 / M4):** `Cota3D_v1.3.0_macOS_AppleSilicon.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
+- **macOS Intel (x86_64):** `Cota3D_v1.3.0_macOS_Intel.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
 
 > **Nota para macOS:** Al no contar con firma paga/notarización de Apple Developer, la primera vez podés abrirla con **Clic derecho → Abrir → Abrir**, o ejecutando en Terminal: `xattr -cr /Applications/Cota3D.app`.
 

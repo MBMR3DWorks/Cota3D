@@ -4,6 +4,30 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [v1.3.0] — 2026-12-04
+
+### Novedades principales
+- **Motor de Layout en 2 Fases estrictas (Norma ISO/ANSI primero, secundarias después):**
+  - **Fase 1 (Bloque Ortográfico prioritario):** las vistas ortográficas (`Frente`, `Planta`, `Perfiles`, `Inferior`, `Posterior`) se organizan primero compactando columnas vacías (por ejemplo, si desactivás `Perfil Izq.`, `Posterior` se corre directamente al lado de `Frente` con separación uniforme `gap_mm` y alineación horizontal perfecta).
+  - **Fase 2 (Vistas secundarias inteligentes):** `Isométrica`, `Caballera (45°)` y `Corte A-A` ocupan únicamente cuadrantes libres reales sin insertar nunca columnas fantasma entre vistas ortográficas (corrigiendo también el encastre compacto de `Caballera` sola en `Portrait`/`Landscape`).
+- **Herramienta interactiva `Mover vistas` estilo *Los Sims* (`Ctrl+Shift+V`):**
+  - Reubicá libremente **`Isométrica`**, **`Caballera`** o **`Corte A-A`**, o desplazá todo el **Bloque Ortográfico completo en grupo** como una sola pieza rígida sin romper la alineación ISO/IRAM/ANSI.
+  - **Validación de colisiones y márgenes en vivo (🟩 / 🟥):** evalúa en tiempo real límites de hoja (sin generar hojas extra), invasión al rótulo IRAM 4508, barra de calibración de `50 mm` y superposición con otras vistas incluyendo sus títulos y cotas manuales ancladas. Si soltás en rojo vuelve automáticamente a la última posición válida.
+  - Doble clic o clic medio sobre una vista restaura su posición automática, sus cotas manuales viajan pegadas a la vista y las posiciones personalizadas se guardan dentro del archivo `.cota3d`.
+- **Deshacer / Rehacer global unificado (`Ctrl+Z` / `Ctrl+Y`):**
+  - Pila única de hasta **50 pasos por pestaña** que cubre cambios de **parámetros del panel lateral** (con agrupado automático de ajustes rápidos en sliders/spinboxes), **reubicación de vistas** y **cotas manuales**, con restauración instantánea desde caché y **`30` atajos personalizables** en *Ajustes*.
+
+### Artefactos incluidos (`release/v1.3.0/`)
+- `Instalar_Cota3D_v1.3.0.exe` *(Instalador Windows x64)*
+- `Cota3D_v1.3.0_Portable_Win64.zip` *(Portable Windows x64)*
+- `Cota3D_v1.3.0_Linux_x64.tar.gz` *(Portable Linux x64)*
+- `Cota3D_v1.3.0_Linux_Kit.zip` *(Código fuente + instalador para Linux)*
+- `Cota3D_v1.3.0_macOS_AppleSilicon.dmg` *(macOS M1/M2/M3/M4)*
+- `Cota3D_v1.3.0_macOS_Intel.dmg` *(macOS x86_64)*
+- `RELEASE_NOTES.md` y `SHA256SUMS.txt`
+
+---
+
 ## [v1.2.0] — 2026-12-04
 
 ### Novedades principales

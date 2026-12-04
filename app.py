@@ -19,6 +19,7 @@ import math
 import re
 import sys
 import threading
+import time
 import traceback
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
@@ -28,6 +29,7 @@ import numpy as np
 from PySide6.QtCore import QDate, QEvent, QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, QtMsgType, Signal, qInstallMessageHandler
 from PySide6.QtGui import (
     QAction,
+    QBrush,
     QColor,
     QDesktopServices,
     QDragEnterEvent,
@@ -91,10 +93,14 @@ from layout import (
     BlueprintConfig,
     BlueprintLayout,
     CustomDimension,
+    ORTHO_VIEWS,
     PAPER_SIZES_MM,
+    SECONDARY_VIEWS,
     TitleBlockData,
     compute_layout,
     format_dim_value,
+    validate_view_placement,
+    view_clearance_rect,
 )
 from renderer import (
     export_pdf,
@@ -136,7 +142,7 @@ else:
     CONFIG_PATH = os.path.join(APP_DIR, "config.json")
     ASSETS_DIR = os.path.join(APP_DIR, "assets")
     LOGO_PNG_PATH = os.path.join(ASSETS_DIR, "logo_256.png")
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 PROJECT_EXT = ".cota3d"
 PROJECT_SCHEMA_VERSION = 1
 HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
@@ -156,13 +162,14 @@ HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
     ("fit_view", "Vista y Lienzo", "Ajustar vista al plano", "Ctrl+0"),
     ("toggle_mosaic", "Vista y Lienzo", "Alternar Mosaico / Hoja individual", "Ctrl+Shift+M"),
     ("toggle_hud", "Vista y Lienzo", "Mostrar/ocultar Info / Coords", "Ctrl+I"),
+    ("tool_move_views", "Vista y Lienzo", "Herramienta Mover vistas (estilo Sims)", "Ctrl+Shift+V"),
     ("prev_page", "Vista y Lienzo", "Hoja anterior (vista individual)", "PgUp"),
     ("next_page", "Vista y Lienzo", "Hoja siguiente (vista individual)", "PgDown"),
     ("tool_measure", "Acotación", "Herramienta Acotar (3 clics)", "Ctrl+D"),
     ("tool_radial", "Acotación", "Herramienta Ø / R (IRAM 4513)", "Ctrl+R"),
     ("toggle_cotas", "Acotación", "Mostrar/ocultar panel Cotas Manuales", "Ctrl+L"),
-    ("undo_dim", "Acotación", "Deshacer cambio de cota", "Ctrl+Z"),
-    ("redo_dim", "Acotación", "Rehacer cota", "Ctrl+Y"),
+    ("undo_dim", "Edición", "Deshacer (parámetros, vistas y cotas)", "Ctrl+Z"),
+    ("redo_dim", "Edición", "Rehacer (parámetros, vistas y cotas)", "Ctrl+Y"),
     ("search_params", "Interfaz", "Buscar propiedad en panel lateral", "Ctrl+F"),
     ("toggle_sidebar", "Interfaz", "Mostrar/ocultar panel lateral", "Ctrl+B"),
     ("reset_all_params", "Interfaz", "Restaurar todos los parámetros a fábrica", ""),
@@ -366,6 +373,7 @@ I18N_UI: Dict[str, Dict[str, str]] = {
         "hud": "Info / Coords",
         "measure": "Acotar (3 clics)",
         "radial": "Ø / R",
+        "move_views": "Mover vistas",
         "cotas": "Cotas",
         "compare": "Comparar",
         "prev": "‹ Anterior",
@@ -403,6 +411,7 @@ I18N_UI: Dict[str, Dict[str, str]] = {
         "hud": "Info / Coords",
         "measure": "Dimension (3-click)",
         "radial": "Ø / R",
+        "move_views": "Move views",
         "cotas": "Dimensions",
         "compare": "Compare",
         "prev": "‹ Prev",
@@ -2918,6 +2927,8 @@ class AboutDialog(QDialog):
             "• <b>Comparar:</b> Abre la vista dividida lado a lado alineada entre la pestaña activa (A) y otra pestaña (B) con <b>zoom y paneo sincronizados</b> más una tabla comparativa en tiempo real con diferencias (Δ mm y %) de dimensiones y cotas manuales.<br>"
             "• <b>Lupa 🔍 (Buscar propiedad) y Ajustes (⚙):</b> Hacé clic en la lupa de <i>PROPIEDADES</i> (o presioná <b>Ctrl+F</b>) para saltar al instante a cualquier parámetro con resaltado intermitente, y personalizá tus atajos desde <b>Ajustes (⚙) → Atajos de teclado</b>.<br>"
             "• <b>Navegación y vista:</b> <b>Ajustar vista</b> encuadra el plano completo; <b>Vista: Mosaico / Hoja individual</b> alterna entre ver todas las hojas o recorrer una por una con <b>&lt; Anterior</b> / <b>Siguiente &gt;</b>.<br>"
+            "• <b>Mover vistas estilo Sims (Ctrl+Shift+V):</b> Reubicá libremente <i>Isométrica</i>, <i>Caballera</i> o <i>Corte A-A</i> (o todo el <i>Bloque Ortográfico en grupo</i> sin romper la alineación ISO/ANSI). Se ilumina en <b>verde</b> si entra en márgenes sin superponerse, o en <b>rojo</b> si pisa otra vista, cotas o rótulo. Doble clic o clic medio sobre una vista restaura su posición automática.<br>"
+            "• <b>Deshacer / Rehacer unificado (Ctrl+Z / Ctrl+Y):</b> Recuperá hasta 50 pasos de parámetros del panel lateral, movimiento de vistas y cotas manuales en una sola historia.<br>"
             "• <b>Info / Coords:</b> Activa el visor flotante con datos del modelo (archivo, formato, piezas activas, triángulos/vértices, BBox, escala) y coordenadas en tiempo real del cursor (<i>Hoja</i>, <i>Global</i> y <i>Relativa</i> desde el último clic).<br>"
             "• <b>Acotar (3 clics):</b> <b>Clic 1 (P1)</b> → <b>Clic 2 (P2)</b> → <b>Clic 3</b> para ubicar la línea de cota afuera. Mantené <b>Ctrl</b> para imán OSNAP (centro, vértice o arista) y <b>Shift</b> para restringir a 0° / 90°. Clic derecho reinicia la cota actual.<br>"
             "• <b>Ø / R (IRAM 4513):</b> Pasá el mouse sobre cualquier círculo o esquina redondeada para resaltarlo; <b>Clic 1</b> fija el arco/agujero y <b>Clic 2</b> ubica el brazo de lectura. <b>Clic derecho</b> antes del 2do clic alterna entre diámetro (<b>Ø</b>) y radio (<b>R</b>).<br>"
@@ -3421,6 +3432,9 @@ class BlueprintCanvas(QWidget):
     measurements_changed = Signal()      # Emits when an existing dimension handle was dragged
     open_file_requested = Signal()       # Emits when user clicks empty drop-zone box
     viewport_changed = Signal(float, float, float)  # zoom, pan_x, pan_y
+    view_offset_committed = Signal(str, float, float)  # target_key, total_dx, total_dy
+    view_offset_reset_requested = Signal(str)          # target_key
+    move_rejected = Signal(str)                        # reason when dropped in red zone
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -3441,6 +3455,15 @@ class BlueprintCanvas(QWidget):
         self.show_hud: bool = False
         self.measure_mode: bool = False
         self.radial_mode: bool = False
+        self.move_views_mode: bool = False
+
+        # Sims-style interactive view repositioning state
+        self._hover_move_key: str = ""
+        self._drag_move_key: str = ""
+        self._drag_move_start_canvas: Optional[Tuple[float, float]] = None
+        self._drag_move_delta: Tuple[float, float] = (0.0, 0.0)
+        self._drag_move_valid: bool = True
+        self._drag_move_reason: str = ""
 
         # Configurable canvas UX & performance settings
         self.zoom_sensitivity: float = 1.15
@@ -3519,6 +3542,9 @@ class BlueprintCanvas(QWidget):
         self.measure_mode = enabled
         if enabled:
             self.radial_mode = False
+            self.move_views_mode = False
+            self._drag_move_key = ""
+            self._hover_move_key = ""
             self._radial_active = None
             self._hover_circle = None
             self._ensure_snap_cache()
@@ -3532,6 +3558,9 @@ class BlueprintCanvas(QWidget):
         self.radial_mode = enabled
         if enabled:
             self.measure_mode = False
+            self.move_views_mode = False
+            self._drag_move_key = ""
+            self._hover_move_key = ""
             self._reset_measure_clicks()
             self._ensure_snap_cache()
         self._radial_active = None
@@ -3541,6 +3570,48 @@ class BlueprintCanvas(QWidget):
         self._active_snap_kind = ""
         self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else Qt.ArrowCursor)
         self.update()
+
+    def set_move_views_mode(self, enabled: bool):
+        self.move_views_mode = enabled
+        if enabled:
+            self.measure_mode = False
+            self.radial_mode = False
+            self._reset_measure_clicks()
+            self._radial_active = None
+            self._hover_circle = None
+            self._active_snap_screen = None
+            self._active_snap_kind = ""
+        self._drag_move_key = ""
+        self._drag_move_start_canvas = None
+        self._drag_move_delta = (0.0, 0.0)
+        self._hover_move_key = ""
+        self.setCursor(Qt.ArrowCursor)
+        self.update()
+
+    def cancel_active_move_drag(self) -> bool:
+        if not self._drag_move_key:
+            return False
+        self._drag_move_key = ""
+        self._drag_move_start_canvas = None
+        self._drag_move_delta = (0.0, 0.0)
+        self.setCursor(Qt.OpenHandCursor if self._hover_move_key else Qt.ArrowCursor)
+        self.update()
+        return True
+
+    def _hit_test_view_key(self, cx: float, cy: float) -> str:
+        """Return secondary view name or '__ortho__' if cursor is over a placed view."""
+        if not self.layout_data or not self.layout_data.placed_views:
+            return ""
+        # Check secondary movable views first so they take precedence near edges
+        for pv in self.layout_data.placed_views:
+            if pv.view.name in SECONDARY_VIEWS:
+                if pv.x - 4.0 <= cx <= pv.x + pv.w + 4.0 and pv.y - 6.0 <= cy <= pv.y + pv.h + 4.0:
+                    return pv.view.name
+        for pv in self.layout_data.placed_views:
+            if pv.view.name in ORTHO_VIEWS:
+                if pv.x - 4.0 <= cx <= pv.x + pv.w + 4.0 and pv.y - 6.0 <= cy <= pv.y + pv.h + 4.0:
+                    return "__ortho__"
+        return ""
 
     def _ensure_snap_cache(self):
         if self._snap_dirty:
@@ -3991,6 +4062,24 @@ class BlueprintCanvas(QWidget):
                 self.open_file_requested.emit()
                 return
 
+        if self.move_views_mode and self.layout_data is not None:
+            pt = self._screen_to_canvas_mm(event.position())
+            if pt is not None:
+                key = self._hit_test_view_key(pt[0], pt[1])
+                if event.button() == Qt.MiddleButton:
+                    if key:
+                        self.view_offset_reset_requested.emit(key)
+                    return
+                if event.button() == Qt.LeftButton and key:
+                    self._drag_move_key = key
+                    self._drag_move_start_canvas = pt
+                    self._drag_move_delta = (0.0, 0.0)
+                    self._drag_move_valid = True
+                    self._drag_move_reason = "Posición válida"
+                    self.setCursor(Qt.ClosedHandCursor)
+                    self.update()
+                    return
+
         # Allow dragging existing dimension grips directly when not mid-creation!
         if (
             event.button() == Qt.LeftButton
@@ -4157,6 +4246,42 @@ class BlueprintCanvas(QWidget):
                 self.setCursor(Qt.PointingHandCursor if in_drop else Qt.ArrowCursor)
                 self.update()
             return
+        if self._drag_move_key and self.layout_data is not None and self._drag_move_start_canvas is not None:
+            pt = self._screen_to_canvas_mm(pos)
+            if pt is None:
+                z = max(self.zoom, 1e-6)
+                sx = (pos.x() - self.pan_x) / z
+                sy = (pos.y() - self.pan_y) / z
+                if self.mosaic_mode and self.layout_data.tiles:
+                    gap = 12.0
+                    pw, ph = self.layout_data.paper_w, self.layout_data.paper_h
+                    col_i = max(0, min(self.layout_data.cols - 1, int(sx // (pw + gap))))
+                    row_i = max(0, min(self.layout_data.rows - 1, int(sy // (ph + gap))))
+                    t_hit = self.layout_data.tiles[row_i * self.layout_data.cols + col_i]
+                    pt = (sx - col_i * (pw + gap) - self.layout_data.draw_x + t_hit.origin_x,
+                          sy - row_i * (ph + gap) - self.layout_data.draw_y + t_hit.origin_y)
+                elif self.layout_data.tiles:
+                    t_hit = self.layout_data.tiles[self.current_page]
+                    pt = (sx - self.layout_data.draw_x + t_hit.origin_x,
+                          sy - self.layout_data.draw_y + t_hit.origin_y)
+            if pt is not None:
+                ddx = pt[0] - self._drag_move_start_canvas[0]
+                ddy = pt[1] - self._drag_move_start_canvas[1]
+                if event.modifiers() & Qt.ShiftModifier:
+                    if abs(ddx) >= abs(ddy):
+                        ddy = 0.0
+                    else:
+                        ddx = 0.0
+                ddx = round(ddx * 2.0) * 0.5
+                ddy = round(ddy * 2.0) * 0.5
+                ok, reason = validate_view_placement(
+                    self.layout_data, self.config, self._drag_move_key, ddx, ddy, self.config.custom_dims
+                )
+                self._drag_move_delta = (ddx, ddy)
+                self._drag_move_valid = ok
+                self._drag_move_reason = reason
+                self.update()
+            return
         if self._drag_dim_handle is not None and self.layout_data is not None:
             idx, kind = self._drag_dim_handle
             pt = self._screen_to_canvas_mm(pos)
@@ -4190,7 +4315,14 @@ class BlueprintCanvas(QWidget):
             self._emit_viewport()
             return
         need_upd = False
-        if self._meas_p1_canvas is None and self._radial_active is None and self.layout_data is not None:
+        if self.move_views_mode and self.layout_data is not None and not self._dragging:
+            pt = self._screen_to_canvas_mm(pos)
+            hk = self._hit_test_view_key(pt[0], pt[1]) if pt is not None else ""
+            if hk != self._hover_move_key:
+                self._hover_move_key = hk
+                self.setCursor(Qt.OpenHandCursor if hk else Qt.ArrowCursor)
+                need_upd = True
+        if self._meas_p1_canvas is None and self._radial_active is None and not self.move_views_mode and self.layout_data is not None:
             h = self._hit_test_dim_handle(pos)
             if h != self._hover_dim_handle:
                 self._hover_dim_handle = h
@@ -4243,6 +4375,23 @@ class BlueprintCanvas(QWidget):
             self.update()
 
     def mouseReleaseEvent(self, event):
+        if self._drag_move_key:
+            key = self._drag_move_key
+            ddx, ddy = self._drag_move_delta
+            valid = self._drag_move_valid
+            reason = self._drag_move_reason
+            self._drag_move_key = ""
+            self._drag_move_start_canvas = None
+            self._drag_move_delta = (0.0, 0.0)
+            self.setCursor(Qt.OpenHandCursor if self._hover_move_key else Qt.ArrowCursor)
+            self.update()
+            if valid:
+                if math.hypot(ddx, ddy) >= 0.3:
+                    prev = self.config.view_offsets.get(key, (0.0, 0.0)) if self.config.view_offsets else (0.0, 0.0)
+                    self.view_offset_committed.emit(key, float(prev[0]) + ddx, float(prev[1]) + ddy)
+            else:
+                self.move_rejected.emit(reason)
+            return
         if self._drag_dim_handle is not None:
             moved = self._drag_dim_moved
             self._drag_dim_handle = None
@@ -4254,9 +4403,18 @@ class BlueprintCanvas(QWidget):
                 self.measurements_changed.emit()
             return
         self._dragging = False
-        self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else Qt.ArrowCursor)
+        self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else (Qt.OpenHandCursor if (self.move_views_mode and self._hover_move_key) else Qt.ArrowCursor))
 
     def mouseDoubleClickEvent(self, event):
+        if self.move_views_mode and self.layout_data is not None:
+            pt = self._screen_to_canvas_mm(event.position())
+            if pt is not None:
+                key = self._hit_test_view_key(pt[0], pt[1])
+                if key:
+                    self.view_offset_reset_requested.emit(key)
+                    return
+            event.ignore()
+            return
         if self.measure_mode or self.radial_mode:
             event.ignore()
             return
@@ -4536,6 +4694,92 @@ class BlueprintCanvas(QWidget):
                     p.drawEllipse(sp, r, r)
             p.restore()
 
+        # Sims-style interactive "Mover vistas" overlay (green = valid, red = blocked)
+        if self.move_views_mode and self.layout_data is not None:
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing, True)
+            active_k = self._drag_move_key or self._hover_move_key
+            ddx, ddy = self._drag_move_delta if self._drag_move_key else (0.0, 0.0)
+
+            def _canvas_rect_to_screen(rx0: float, ry0: float, rx1: float, ry1: float) -> Optional[QRectF]:
+                tl = self._canvas_mm_to_screen(rx0, ry0)
+                br = self._canvas_mm_to_screen(rx1, ry1)
+                if tl is None or br is None:
+                    # Fallback projection onto tile A1 transform when dragged partially off-tile
+                    z = max(self.zoom, 1e-6)
+                    ox = self.layout_data.draw_x if not self.mosaic_mode else self.layout_data.draw_x
+                    oy = self.layout_data.draw_y
+                    tl = QPointF((rx0 + ox) * z + self.pan_x, (ry0 + oy) * z + self.pan_y)
+                    br = QPointF((rx1 + ox) * z + self.pan_x, (ry1 + oy) * z + self.pan_y)
+                return QRectF(tl, br)
+
+            # Subtle outlines around individually movable secondary views
+            for pv in self.layout_data.placed_views:
+                if pv.view.name not in SECONDARY_VIEWS:
+                    continue
+                if self._drag_move_key == pv.view.name:
+                    continue
+                x0, y0, x1, y1 = view_clearance_rect(pv, self.config, self.config.custom_dims)
+                sr = _canvas_rect_to_screen(x0, y0, x1, y1)
+                if sr is not None:
+                    is_hot = (active_k == pv.view.name)
+                    p.setPen(QPen(QColor(56, 189, 248, 220 if is_hot else 120), 1.8 if is_hot else 1.2, Qt.DashLine))
+                    p.setBrush(QColor(56, 189, 248, 26 if is_hot else 10))
+                    p.drawRoundedRect(sr, 4, 4)
+
+            # Hover or drag feedback box
+            if active_k:
+                targets = (
+                    [pv for pv in self.layout_data.placed_views if pv.view.name in ORTHO_VIEWS]
+                    if active_k == "__ortho__"
+                    else [pv for pv in self.layout_data.placed_views if pv.view.name == active_k]
+                )
+                if targets:
+                    gx0, gy0, gx1, gy1 = 1e9, 1e9, -1e9, -1e9
+                    for pv in targets:
+                        x0, y0, x1, y1 = view_clearance_rect(pv, self.config, self.config.custom_dims)
+                        gx0 = min(gx0, x0 + ddx)
+                        gy0 = min(gy0, y0 + ddy)
+                        gx1 = max(gx1, x1 + ddx)
+                        gy1 = max(gy1, y1 + ddy)
+                    sr_grp = _canvas_rect_to_screen(gx0, gy0, gx1, gy1)
+                    if sr_grp is not None:
+                        if self._drag_move_key:
+                            if self._drag_move_valid:
+                                col_line = QColor(16, 185, 129)
+                                p.setPen(QPen(col_line, 2.2, Qt.SolidLine))
+                                p.setBrush(QColor(16, 185, 129, 44))
+                                badge_col = QColor(5, 150, 105, 235)
+                                tag_txt = "✓ Soltar aquí (válido)"
+                            else:
+                                col_line = QColor(239, 68, 68)
+                                p.setPen(QPen(col_line, 2.2, Qt.SolidLine))
+                                p.setBrush(QBrush(QColor(239, 68, 68, 65), Qt.BDiagPattern))
+                                badge_col = QColor(220, 38, 38, 240)
+                                tag_txt = f"✕ {self._drag_move_reason}"
+                            p.drawRoundedRect(sr_grp, 5, 5)
+                        else:
+                            col_line = QColor(59, 130, 246)
+                            p.setPen(QPen(col_line, 1.8, Qt.DashLine))
+                            p.setBrush(QColor(59, 130, 246, 20))
+                            p.drawRoundedRect(sr_grp, 5, 5)
+                            badge_col = QColor(37, 99, 235, 225)
+                            tag_txt = (
+                                "Bloque Ortográfico en grupo (arrastrar / 2× clic=reset)"
+                                if active_k == "__ortho__"
+                                else f"{targets[0].view.label} (arrastrar / 2× clic=reset)"
+                            )
+                        fm = p.fontMetrics()
+                        bw = max(140, fm.horizontalAdvance(tag_txt) + 20)
+                        badge = QRectF(sr_grp.center().x() - bw * 0.5, max(8.0, sr_grp.top() - 26.0), bw, 22.0)
+                        p.setPen(Qt.NoPen)
+                        p.setBrush(badge_col)
+                        p.drawRoundedRect(badge, 4, 4)
+                        p.setPen(QColor(255, 255, 255))
+                        p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                        p.drawText(badge, Qt.AlignCenter, tag_txt)
+            p.restore()
+
         self._draw_hud_overlay(p)
         p.end()
 
@@ -4570,6 +4814,20 @@ class _ParamBinding:
 
 
 @dataclasses.dataclass
+class _UndoEntry:
+    label: str
+    prefs: Dict[str, Any]
+    rot_deg: List[int]
+    sec_ratio: float
+    parts_enabled: List[bool]
+    title_block: TitleBlockData
+    custom_dims: List[CustomDimension]
+    view_offsets: Dict[str, Tuple[float, float]]
+    timestamp: float = 0.0
+    coalesce_key: str = ""
+
+
+@dataclasses.dataclass
 class TabState:
     tab_id: int
     title: str = "Plano 1"
@@ -4581,8 +4839,9 @@ class TabState:
     current_layout: Optional[BlueprintLayout] = None
     rot_deg: List[int] = dataclasses.field(default_factory=lambda: [0, 0, 0])
     custom_dims: List[CustomDimension] = dataclasses.field(default_factory=list)
-    dims_undo_stack: List[List[CustomDimension]] = dataclasses.field(default_factory=list)
-    dims_redo_stack: List[List[CustomDimension]] = dataclasses.field(default_factory=list)
+    view_offsets: Dict[str, Tuple[float, float]] = dataclasses.field(default_factory=dict)
+    history_undo: List[_UndoEntry] = dataclasses.field(default_factory=list)
+    history_redo: List[_UndoEntry] = dataclasses.field(default_factory=list)
     view_cache: Dict[tuple, ProjectedView] = dataclasses.field(default_factory=dict)
     cached_dims: Dict[tuple, Tuple[float, float, float]] = dataclasses.field(default_factory=dict)
     prefs: Dict[str, Any] = dataclasses.field(default_factory=dict)
@@ -4661,8 +4920,11 @@ class MainWindow(QMainWindow):
         self.current_layout: Optional[BlueprintLayout] = None
         self.rot_deg: List[int] = [0, 0, 0]
         self.custom_dims: List[CustomDimension] = []
-        self._dims_undo_stack: List[List[CustomDimension]] = []
-        self._dims_redo_stack: List[List[CustomDimension]] = []
+        self.view_offsets: Dict[str, Tuple[float, float]] = {}
+        self._history_undo: List[_UndoEntry] = []
+        self._history_redo: List[_UndoEntry] = []
+        self._last_undo_state: Optional[_UndoEntry] = None
+        self._applying_undo: bool = False
         self._pending_drag_snapshot: Optional[List[CustomDimension]] = None
 
         self._view_cache: Dict[tuple, ProjectedView] = {}
@@ -4694,6 +4956,7 @@ class MainWindow(QMainWindow):
         self._restore_ui_prefs()
         self._create_initial_tab()
         self._refresh_param_indicators()
+        self._reset_undo_history()
         self.apply_app_settings(self.app_settings, save=False, force=True)
 
         if initial_file and os.path.isfile(initial_file):
@@ -5777,6 +6040,14 @@ class MainWindow(QMainWindow):
         self.btn_radial.toggled.connect(self._on_radial_toggled)
         nav_bar.addWidget(self.btn_radial)
 
+        self.btn_move_views = QPushButton("Mover vistas")
+        self.btn_move_views.setObjectName("flatBtn")
+        self.btn_move_views.setCheckable(True)
+        self.btn_move_views.setChecked(False)
+        self.btn_move_views.setToolTip("Reubicar libremente Isométrica/Caballera/Corte A-A o el Bloque Ortográfico en grupo estilo Sims (2× clic = auto)")
+        self.btn_move_views.toggled.connect(self._on_move_views_toggled)
+        nav_bar.addWidget(self.btn_move_views)
+
         self.btn_cotas_panel = QPushButton("Cotas (0)")
         self.btn_cotas_panel.setObjectName("flatBtn")
         self.btn_cotas_panel.setCheckable(True)
@@ -5864,6 +6135,9 @@ class MainWindow(QMainWindow):
         self.canvas.measurements_changed.connect(self._on_measurements_changed)
         self.canvas.open_file_requested.connect(self._on_open_dialog)
         self.canvas.viewport_changed.connect(lambda z, px, py: self._on_viewport_sync(self.canvas, z, px, py))
+        self.canvas.view_offset_committed.connect(self._on_view_offset_committed)
+        self.canvas.view_offset_reset_requested.connect(self._on_view_offset_reset)
+        self.canvas.move_rejected.connect(lambda r: self._set_status(f"No se puede ubicar ahí: {r}"))
         self.compare_hsplit.addWidget(self.canvas)
 
         # Right side-by-side compare canvas (exact same top Y coordinate as left canvas!)
@@ -5948,11 +6222,11 @@ class MainWindow(QMainWindow):
 
         row_ur = QHBoxLayout()
         self.btn_undo_c = QPushButton("↶ Deshacer")
-        self.btn_undo_c.setToolTip("Deshacer último cambio de cota (Ctrl+Z)")
+        self.btn_undo_c.setToolTip("Deshacer último cambio (parámetros, vistas o cotas) (Ctrl+Z)")
         self.btn_undo_c.setEnabled(False)
         self.btn_undo_c.clicked.connect(self._on_undo_dim)
         self.btn_redo_c = QPushButton("↷ Rehacer")
-        self.btn_redo_c.setToolTip("Rehacer cambio de cota (Ctrl+Y)")
+        self.btn_redo_c.setToolTip("Rehacer último cambio (Ctrl+Y)")
         self.btn_redo_c.setEnabled(False)
         self.btn_redo_c.clicked.connect(self._on_redo_dim)
         row_ur.addWidget(self.btn_undo_c)
@@ -6136,12 +6410,14 @@ class MainWindow(QMainWindow):
 
     def _on_projection_param_changed(self, *_args):
         self._refresh_param_indicators()
+        self._record_undo_checkpoint("Cambio de proyección", coalesce_key="proj_param")
         self._schedule_projection()
 
     def _reset_single_rot(self, axis_i: int):
         self.rot_deg[axis_i] = 0
         self.lbl_rot_vals[axis_i].setText("0°")
         self._refresh_param_indicators()
+        self._record_undo_checkpoint(f"Restaurar rotación")
         self._schedule_projection()
 
     def _reset_single_param(self, key: str):
@@ -6150,6 +6426,7 @@ class MainWindow(QMainWindow):
             return
         b.setter(b.factory_val)
         self._refresh_param_indicators()
+        self._record_undo_checkpoint(f"Restaurar {b.display_name}")
         self._set_status(f"{b.display_name}: restaurado a valor de fábrica (↺).")
 
     def _reset_section_to_factory(self, section_key: str):
@@ -6180,6 +6457,7 @@ class MainWindow(QMainWindow):
             self._update_section_label()
         self._refresh_param_indicators()
         self._save_all_prefs()
+        self._record_undo_checkpoint(f"Restaurar sección")
         if self.model is not None and section_key not in ("views", "section", "style"):
             self._rebuild_layout_only(reset_view=False)
         else:
@@ -6263,9 +6541,11 @@ class MainWindow(QMainWindow):
         self.rot_deg = [0, 0, 0]
         for lbl in self.lbl_rot_vals:
             lbl.setText("0°")
+        self.view_offsets.clear()
         self._apply_prefs_dict(copy.deepcopy(FACTORY_PREFS), include_ui_flags=False)
         self._refresh_param_indicators()
         self._save_all_prefs()
+        self._record_undo_checkpoint("Restaurar todo a fábrica")
         if self.model is not None:
             self._schedule_projection()
             self._rebuild_layout_only(reset_view=False)
@@ -6317,6 +6597,7 @@ class MainWindow(QMainWindow):
             custom_dims=list(tab.custom_dims),
             dim_unit=dunit,
             dim_decimals=int(self.app_settings.get("dim_decimals", 2)),
+            view_offsets=dict(tab.view_offsets),
         )
 
     def _find_tab_by_id(self, tab_id: int) -> Optional[TabState]:
@@ -6370,8 +6651,9 @@ class MainWindow(QMainWindow):
         t.current_layout = self.current_layout
         t.rot_deg = list(self.rot_deg)
         t.custom_dims = self._snapshot_dims()
-        t.dims_undo_stack = [list(s) for s in self._dims_undo_stack]
-        t.dims_redo_stack = [list(s) for s in self._dims_redo_stack]
+        t.view_offsets = dict(self.view_offsets)
+        t.history_undo = [self._clone_undo_entry(e) for e in self._history_undo]
+        t.history_redo = [self._clone_undo_entry(e) for e in self._history_redo]
         t.view_cache = self._view_cache
         t.cached_dims = self._cached_dims
         t.prefs = self._collect_profile_prefs()
@@ -6401,8 +6683,9 @@ class MainWindow(QMainWindow):
             for i, lbl in enumerate(self.lbl_rot_vals):
                 lbl.setText(f"{self.rot_deg[i]}°")
             self.custom_dims = [dataclasses.replace(cd) for cd in t.custom_dims]
-            self._dims_undo_stack = [list(s) for s in t.dims_undo_stack]
-            self._dims_redo_stack = [list(s) for s in t.dims_redo_stack]
+            self.view_offsets = dict(t.view_offsets)
+            self._history_undo = [self._clone_undo_entry(e) for e in t.history_undo]
+            self._history_redo = [self._clone_undo_entry(e) for e in t.history_redo]
             self._view_cache = t.view_cache
             self._cached_dims = t.cached_dims
             self.title_block = dataclasses.replace(t.title_block)
@@ -6481,6 +6764,7 @@ class MainWindow(QMainWindow):
             self._refresh_metadata_hud()
             self._update_page_controls()
             self._refresh_param_indicators()
+            self._last_undo_state = self._capture_undo_state("Pestaña")
             if self.btn_compare.isChecked():
                 self._populate_compare_selector()
                 self._refresh_compare_view()
@@ -6548,8 +6832,9 @@ class MainWindow(QMainWindow):
                 current_layout=src.current_layout,
                 rot_deg=list(src.rot_deg),
                 custom_dims=[dataclasses.replace(cd) for cd in src.custom_dims],
-                dims_undo_stack=[],
-                dims_redo_stack=[],
+                view_offsets=dict(src.view_offsets),
+                history_undo=[],
+                history_redo=[],
                 view_cache=dict(src.view_cache),
                 cached_dims=dict(src.cached_dims),
                 prefs=copy.deepcopy(src.prefs),
@@ -6799,6 +7084,7 @@ class MainWindow(QMainWindow):
             "next_page": self._on_next_page,
             "tool_measure": lambda: self.btn_measure.toggle(),
             "tool_radial": lambda: self.btn_radial.toggle(),
+            "tool_move_views": lambda: self.btn_move_views.toggle(),
             "toggle_cotas": lambda: self.btn_cotas_panel.toggle(),
             "undo_dim": self._on_undo_dim,
             "redo_dim": self._on_redo_dim,
@@ -6853,6 +7139,8 @@ class MainWindow(QMainWindow):
         self.btn_hud.setToolTip(_fmt("Mostrar metadatos y coordenadas flotantes", "toggle_hud"))
         self.btn_measure.setToolTip(_fmt("Acotar (3 clics): P1 → P2 → posición (Ctrl=imán, Shift=0°/90°)", "tool_measure"))
         self.btn_radial.setToolTip(_fmt("Acotar Diámetro (Ø) o Radio (R) IRAM 4513", "tool_radial"))
+        if hasattr(self, "btn_move_views"):
+            self.btn_move_views.setToolTip(_fmt("Reubicar libremente Isométrica/Caballera/Corte A-A o Bloque Ortográfico (estilo Sims)", "tool_move_views"))
         self.btn_cotas_panel.setToolTip(_fmt("Mostrar u ocultar el panel derecho de cotas manuales", "toggle_cotas"))
         self.btn_compare.setToolTip(_fmt("Comparar lado a lado gráficos y mediciones con otra pestaña", "toggle_compare"))
         self.btn_collapse_sb.setToolTip(_fmt("Ocultar panel lateral", "toggle_sidebar"))
@@ -7057,6 +7345,8 @@ class MainWindow(QMainWindow):
         self.btn_hud.setText(_tr(lang, "hud"))
         self.btn_measure.setText(_tr(lang, "measure"))
         self.btn_radial.setText(_tr(lang, "radial"))
+        if hasattr(self, "btn_move_views"):
+            self.btn_move_views.setText(_tr(lang, "move_views"))
         self.btn_cotas_panel.setText(f"{_tr(lang, 'cotas')} ({len(self.custom_dims)})")
         self.btn_compare.setText(_tr(lang, "compare"))
         self.btn_prev_page.setText(_tr(lang, "prev"))
@@ -7260,6 +7550,7 @@ class MainWindow(QMainWindow):
             "prefs": copy.deepcopy(tab.prefs),
             "title_block": dataclasses.asdict(tab.title_block),
             "custom_dims": [dataclasses.asdict(cd) for cd in tab.custom_dims],
+            "view_offsets": {k: [float(v[0]), float(v[1])] for k, v in tab.view_offsets.items()},
             "view_state": {
                 "mosaic_mode": bool(tab.mosaic_mode),
                 "show_hud": bool(tab.show_hud),
@@ -7472,39 +7763,176 @@ class MainWindow(QMainWindow):
     def _snapshot_dims(self) -> List[CustomDimension]:
         return [dataclasses.replace(cd) for cd in self.custom_dims]
 
+    def _clone_undo_entry(self, e: _UndoEntry) -> _UndoEntry:
+        return _UndoEntry(
+            label=e.label,
+            prefs=copy.deepcopy(e.prefs),
+            rot_deg=list(e.rot_deg),
+            sec_ratio=float(e.sec_ratio),
+            parts_enabled=list(e.parts_enabled),
+            title_block=dataclasses.replace(e.title_block),
+            custom_dims=[dataclasses.replace(cd) for cd in e.custom_dims],
+            view_offsets={k: (float(v[0]), float(v[1])) for k, v in e.view_offsets.items()},
+            timestamp=float(e.timestamp),
+            coalesce_key=e.coalesce_key,
+        )
+
+    def _capture_undo_state(self, label: str = "", coalesce_key: str = "") -> _UndoEntry:
+        return _UndoEntry(
+            label=label or "Cambio",
+            prefs=self._collect_profile_prefs(),
+            rot_deg=list(self.rot_deg),
+            sec_ratio=round(float(self._sec_ratio), 5),
+            parts_enabled=[p.enabled for p in self.model.parts] if self.model is not None else [],
+            title_block=dataclasses.replace(self.title_block),
+            custom_dims=self._snapshot_dims(),
+            view_offsets={k: (float(v[0]), float(v[1])) for k, v in self.view_offsets.items()},
+            timestamp=time.monotonic(),
+            coalesce_key=coalesce_key,
+        )
+
+    def _undo_states_equal(self, a: _UndoEntry, b: _UndoEntry) -> bool:
+        return (
+            _values_equal(a.prefs, b.prefs)
+            and a.rot_deg == b.rot_deg
+            and abs(a.sec_ratio - b.sec_ratio) < 1e-4
+            and a.parts_enabled == b.parts_enabled
+            and a.title_block == b.title_block
+            and a.custom_dims == b.custom_dims
+            and _values_equal(a.view_offsets, b.view_offsets)
+        )
+
     def _update_dim_undo_buttons(self):
         if hasattr(self, "btn_undo_c"):
-            self.btn_undo_c.setEnabled(bool(self._dims_undo_stack))
+            self.btn_undo_c.setEnabled(bool(self._history_undo))
         if hasattr(self, "btn_redo_c"):
-            self.btn_redo_c.setEnabled(bool(self._dims_redo_stack))
+            self.btn_redo_c.setEnabled(bool(self._history_redo))
+
+    def _reset_undo_history(self):
+        self._history_undo.clear()
+        self._history_redo.clear()
+        self._last_undo_state = self._capture_undo_state("Inicio")
+        self._update_dim_undo_buttons()
+
+    def _record_undo_checkpoint(self, label: str, coalesce_key: str = ""):
+        if self._applying_undo or self._switching_tab or self._restoring_project_clean:
+            return
+        cur = self._capture_undo_state(label, coalesce_key)
+        if self._last_undo_state is None:
+            self._last_undo_state = cur
+            return
+        if self._undo_states_equal(self._last_undo_state, cur):
+            return
+        if not coalesce_key:
+            diff_keys = {
+                k for k in cur.prefs
+                if not _values_equal(self._last_undo_state.prefs.get(k), cur.prefs.get(k))
+            } - {"line_preset"}
+            if len(diff_keys) == 1:
+                dk = next(iter(diff_keys))
+                if dk in ("gap", "overlap", "cal_x", "cal_y", "grid_step", "vis_w", "hid_w", "dim_w", "dim_txt", "crease", "sec_pos"):
+                    coalesce_key = f"pref_{dk}"
+                    cur.coalesce_key = coalesce_key
+        if (
+            coalesce_key
+            and self._history_undo
+            and self._last_undo_state.coalesce_key == coalesce_key
+            and (cur.timestamp - self._last_undo_state.timestamp) <= 0.45
+        ):
+            # Merge rapid sequential adjustments (sliders/spinboxes) into one undo step
+            self._last_undo_state = cur
+        else:
+            prev_snap = self._clone_undo_entry(self._last_undo_state)
+            prev_snap.label = label
+            self._history_undo.append(prev_snap)
+            if len(self._history_undo) > 50:
+                self._history_undo.pop(0)
+            self._history_redo.clear()
+            self._last_undo_state = cur
+        self._update_dim_undo_buttons()
 
     def _push_dims_undo(self, snapshot: Optional[List[CustomDimension]] = None):
-        snap = snapshot if snapshot is not None else self._snapshot_dims()
-        self._dims_undo_stack.append(snap)
-        if len(self._dims_undo_stack) > 50:
-            self._dims_undo_stack.pop(0)
-        self._dims_redo_stack.clear()
-        self._update_dim_undo_buttons()
+        if self._applying_undo:
+            return
+        if snapshot is not None and self._last_undo_state is not None:
+            self._last_undo_state.custom_dims = [dataclasses.replace(cd) for cd in snapshot]
+        elif self._last_undo_state is None:
+            self._last_undo_state = self._capture_undo_state("Cotas")
+
+    def _restore_undo_state(self, target: _UndoEntry):
+        prev = self._last_undo_state or self._capture_undo_state()
+        need_proj = (
+            prev.prefs.get("views") != target.prefs.get("views")
+            or prev.prefs.get("up_axis") != target.prefs.get("up_axis")
+            or prev.prefs.get("units") != target.prefs.get("units")
+            or prev.prefs.get("crease") != target.prefs.get("crease")
+            or prev.prefs.get("show_hidden") != target.prefs.get("show_hidden")
+            or prev.rot_deg != target.rot_deg
+            or prev.parts_enabled != target.parts_enabled
+        )
+        need_sec = (
+            prev.prefs.get("sec_active") != target.prefs.get("sec_active")
+            or prev.prefs.get("sec_axis") != target.prefs.get("sec_axis")
+            or abs(prev.sec_ratio - target.sec_ratio) > 1e-4
+        )
+
+        self._applying_undo = True
+        try:
+            self.rot_deg = list(target.rot_deg)
+            for i, lbl in enumerate(self.lbl_rot_vals):
+                lbl.setText(f"{self.rot_deg[i]}°")
+            self.title_block = dataclasses.replace(target.title_block)
+            self._sec_ratio = float(target.sec_ratio)
+            self.custom_dims = [dataclasses.replace(cd) for cd in target.custom_dims]
+            self.view_offsets = {k: (float(v[0]), float(v[1])) for k, v in target.view_offsets.items()}
+            if self.model is not None and len(target.parts_enabled) == len(self.model.parts):
+                self._apply_tab_parts_mask(self.model, target.parts_enabled)
+                cur_t = self._active_tab()
+                if cur_t is not None:
+                    cur_t.parts_enabled = list(target.parts_enabled)
+                self.list_parts.blockSignals(True)
+                for i in range(self.list_parts.count()):
+                    self.list_parts.item(i).setCheckState(Qt.Checked if target.parts_enabled[i] else Qt.Unchecked)
+                self.list_parts.blockSignals(False)
+
+            self._apply_prefs_dict(copy.deepcopy(target.prefs), include_ui_flags=False)
+            self._last_undo_state = self._clone_undo_entry(target)
+            self._refresh_cotas_list()
+            self._refresh_param_indicators()
+            self._save_all_prefs()
+            if self.model is not None:
+                if need_proj:
+                    self._start_projection()
+                elif need_sec:
+                    self._refresh_section_view()
+                else:
+                    self._rebuild_layout_only(reset_view=False)
+            else:
+                self._save_active_tab_state()
+        finally:
+            self._applying_undo = False
 
     def _on_undo_dim(self):
-        if not self._dims_undo_stack:
+        if not self._history_undo:
             return
-        self._dims_redo_stack.append(self._snapshot_dims())
-        self.custom_dims = self._dims_undo_stack.pop()
-        self._refresh_cotas_list()
-        self._rebuild_layout_only(reset_view=False)
+        cur_state = self._clone_undo_entry(self._last_undo_state or self._capture_undo_state())
+        prev_state = self._history_undo.pop()
+        cur_state.label = prev_state.label
+        self._history_redo.append(cur_state)
+        self._restore_undo_state(prev_state)
         self._update_dim_undo_buttons()
-        self._set_status(f"Deshacer cota aplicado ({len(self._dims_undo_stack)} paso/s restantes).")
+        self._set_status(f"Deshacer ({prev_state.label}) — {len(self._history_undo)} paso/s restantes.")
 
     def _on_redo_dim(self):
-        if not self._dims_redo_stack:
+        if not self._history_redo:
             return
-        self._dims_undo_stack.append(self._snapshot_dims())
-        self.custom_dims = self._dims_redo_stack.pop()
-        self._refresh_cotas_list()
-        self._rebuild_layout_only(reset_view=False)
+        cur_state = self._clone_undo_entry(self._last_undo_state or self._capture_undo_state())
+        next_state = self._history_redo.pop()
+        cur_state.label = next_state.label
+        self._history_undo.append(cur_state)
+        self._restore_undo_state(next_state)
         self._update_dim_undo_buttons()
-        self._set_status("Rehacer cota aplicado.")
+        self._set_status(f"Rehacer ({next_state.label}).")
 
     def _on_cota_item_toggled(self, item: QListWidgetItem):
         idx = item.data(Qt.UserRole)
@@ -7513,7 +7941,7 @@ class MainWindow(QMainWindow):
             if self.custom_dims[idx].visible != new_vis:
                 self._push_dims_undo()
                 self.custom_dims[idx].visible = new_vis
-                self._rebuild_layout_only(reset_view=False)
+                self._rebuild_layout_only(reset_view=False, undo_label="Visibilidad de cota", undo_coalesce="")
 
     def _on_edit_selected_cota(self):
         row = self.list_cotas.currentRow()
@@ -7528,7 +7956,7 @@ class MainWindow(QMainWindow):
                 cd.unit = new_unit
                 cd.label = new_lbl
                 self._refresh_cotas_list()
-                self._rebuild_layout_only(reset_view=False)
+                self._rebuild_layout_only(reset_view=False, undo_label="Editar texto de cota", undo_coalesce="")
 
     def _on_delete_selected_cota(self):
         row = self.list_cotas.currentRow()
@@ -7537,14 +7965,16 @@ class MainWindow(QMainWindow):
         self._push_dims_undo()
         self.custom_dims.pop(row)
         self._refresh_cotas_list()
-        self._rebuild_layout_only(reset_view=False)
+        self._rebuild_layout_only(reset_view=False, undo_label="Borrar cota", undo_coalesce="")
         self._set_status("Cota eliminada (Ctrl+Z para deshacer).")
 
     def _on_measure_toggled(self, checked: bool):
-        if checked and self.btn_radial.isChecked():
-            self.btn_radial.blockSignals(True)
-            self.btn_radial.setChecked(False)
-            self.btn_radial.blockSignals(False)
+        if checked:
+            for other in (self.btn_radial, self.btn_move_views):
+                if other.isChecked():
+                    other.blockSignals(True)
+                    other.setChecked(False)
+                    other.blockSignals(False)
         self.canvas.set_measure_mode(checked)
         if checked:
             self._set_status("Acotar: Clic 1 (P1) → Clic 2 (P2) → Clic 3 (ubicar cota). Ctrl=imán, Shift=0°/90°, Esc=cancelar, Ctrl+Z=deshacer.")
@@ -7552,15 +7982,46 @@ class MainWindow(QMainWindow):
             self._set_status("Regla lineal desactivada.")
 
     def _on_radial_toggled(self, checked: bool):
-        if checked and self.btn_measure.isChecked():
-            self.btn_measure.blockSignals(True)
-            self.btn_measure.setChecked(False)
-            self.btn_measure.blockSignals(False)
+        if checked:
+            for other in (self.btn_measure, self.btn_move_views):
+                if other.isChecked():
+                    other.blockSignals(True)
+                    other.setChecked(False)
+                    other.blockSignals(False)
         self.canvas.set_radial_mode(checked)
         if checked:
             self._set_status("Acotar Ø / R (IRAM 4513): Clic 1 sobre círculo o arco → Clic 2 para ubicar (Clic der. Ø↔R, Esc=cancelar, Ctrl+Z=deshacer).")
         else:
             self._set_status("Herramienta Ø / R desactivada.")
+
+    def _on_move_views_toggled(self, checked: bool):
+        if checked:
+            for other in (self.btn_measure, self.btn_radial):
+                if other.isChecked():
+                    other.blockSignals(True)
+                    other.setChecked(False)
+                    other.blockSignals(False)
+        self.canvas.set_move_views_mode(checked)
+        if checked:
+            self._set_status(
+                "Mover vistas (estilo Sims): arrastrá Isométrica/Caballera/Corte o el Bloque Ortográfico (verde=válido, rojo=pisa, 2× clic/rueda=auto)."
+            )
+        else:
+            self._set_status("Modo Mover vistas desactivado.")
+
+    def _on_view_offset_committed(self, key: str, total_dx: float, total_dy: float):
+        self.view_offsets[key] = (round(float(total_dx), 2), round(float(total_dy), 2))
+        lbl = "Bloque Ortográfico" if key == "__ortho__" else key.upper()
+        self._rebuild_layout_only(reset_view=False, undo_label=f"Mover vista ({lbl})", undo_coalesce="")
+        self._set_status(f"{lbl} reubicada ({total_dx:+.1f}, {total_dy:+.1f} mm). Doble clic para posición automática.")
+
+    def _on_view_offset_reset(self, key: str):
+        if key not in self.view_offsets:
+            return
+        self.view_offsets.pop(key, None)
+        lbl = "Bloque Ortográfico" if key == "__ortho__" else key.upper()
+        self._rebuild_layout_only(reset_view=False, undo_label=f"Auto-ubicar ({lbl})", undo_coalesce="")
+        self._set_status(f"{lbl}: devuelta a posición automática según norma.")
 
     def _on_measurement_drag_started(self):
         self._pending_drag_snapshot = self._snapshot_dims()
@@ -7572,6 +8033,7 @@ class MainWindow(QMainWindow):
         self._refresh_cotas_list()
         self._save_active_tab_state()
         self._refresh_compare_view()
+        self._record_undo_checkpoint("Editar cota")
         self._set_status("Cota actualizada (Ctrl+Z para deshacer).")
 
     def _on_measurement_added(self, cd: CustomDimension):
@@ -7580,7 +8042,7 @@ class MainWindow(QMainWindow):
         self._refresh_cotas_list()
         if not self.btn_cotas_panel.isChecked():
             self.btn_cotas_panel.setChecked(True)
-        self._rebuild_layout_only(reset_view=False)
+        self._rebuild_layout_only(reset_view=False, undo_label="Agregar cota", undo_coalesce="")
         self._set_status(f"Cota agregada: {self._dim_default_text(cd)} ({len(self.custom_dims)} cota/s manuales).")
 
     def _on_clear_measurements(self):
@@ -7589,7 +8051,7 @@ class MainWindow(QMainWindow):
         self._push_dims_undo()
         self.custom_dims.clear()
         self._refresh_cotas_list()
-        self._rebuild_layout_only(reset_view=False)
+        self._rebuild_layout_only(reset_view=False, undo_label="Limpiar cotas", undo_coalesce="")
         self._set_status("Cotas manuales eliminadas (Ctrl+Z para deshacer).")
 
     def _on_hud_toggled(self, checked: bool):
@@ -7633,6 +8095,7 @@ class MainWindow(QMainWindow):
         self.rot_deg[axis_idx] = (self.rot_deg[axis_idx] + delta_deg) % 360
         self.lbl_rot_vals[axis_idx].setText(f"{self.rot_deg[axis_idx]}°")
         self._refresh_param_indicators()
+        self._record_undo_checkpoint("Rotación del modelo", coalesce_key="rot")
         self._schedule_projection()
 
     def _reset_rotation(self):
@@ -7640,6 +8103,7 @@ class MainWindow(QMainWindow):
         for lbl in self.lbl_rot_vals:
             lbl.setText("0°")
         self._refresh_param_indicators()
+        self._record_undo_checkpoint("Restaurar rotación")
         self._schedule_projection()
 
     def _section_axis_letter(self) -> str:
@@ -7671,12 +8135,14 @@ class MainWindow(QMainWindow):
     def _on_section_slider_changed(self, val: int):
         self._sec_ratio = max(0.01, min(0.99, val / 100.0))
         self._update_section_label()
+        self._record_undo_checkpoint("Posición Corte A-A", coalesce_key="sec_pos")
         if self.chk_section.isChecked():
             self._refresh_section_view()
 
     def _on_section_pct_changed(self, val: float):
         self._sec_ratio = max(0.01, min(0.99, val / 100.0))
         self._update_section_label()
+        self._record_undo_checkpoint("Posición Corte A-A", coalesce_key="sec_pos")
         if self.chk_section.isChecked():
             self._refresh_section_view()
 
@@ -7687,12 +8153,14 @@ class MainWindow(QMainWindow):
         if span > 0:
             self._sec_ratio = max(0.01, min(0.99, val / span))
             self._update_section_label()
+            self._record_undo_checkpoint("Posición Corte A-A", coalesce_key="sec_pos")
             if self.chk_section.isChecked():
                 self._refresh_section_view()
 
     def _on_section_changed(self):
         self._update_section_label()
         self._refresh_param_indicators()
+        self._record_undo_checkpoint("Corte / Sección A-A")
         self._refresh_section_view()
 
     def _refresh_section_view(self):
@@ -7830,6 +8298,9 @@ class MainWindow(QMainWindow):
         if self._is_operation_running():
             self._cancel_active_operation()
             return
+        if self.canvas.cancel_active_move_drag():
+            self._set_status("Movimiento de vista cancelado (Esc).")
+            return
         if self.canvas.cancel_active_measurement():
             self._set_status("Medición en curso cancelada (presioná Esc otra vez para salir del modo acotar).")
             return
@@ -7838,6 +8309,10 @@ class MainWindow(QMainWindow):
             self._set_status("Herramienta Acotar desactivada (Esc).")
         elif self.btn_radial.isChecked():
             self.btn_radial.setChecked(False)
+            self._set_status("Herramienta Ø / R desactivada (Esc).")
+        elif self.btn_move_views.isChecked():
+            self.btn_move_views.setChecked(False)
+            self._set_status("Herramienta Mover vistas desactivada (Esc).")
             self._set_status("Herramienta Ø / R desactivada (Esc).")
 
     def _on_open_dialog(self):
@@ -7946,8 +8421,9 @@ class MainWindow(QMainWindow):
         self.model = model
         self._view_cache.clear()
         self._cached_dims.clear()
-        self._dims_undo_stack.clear()
-        self._dims_redo_stack.clear()
+        self._history_undo.clear()
+        self._history_redo.clear()
+        self._last_undo_state = None
         self._pending_drag_snapshot = None
 
         if proj_restore is not None:
@@ -7999,6 +8475,12 @@ class MainWindow(QMainWindow):
                 for item in payload.get("custom_dims", [])
                 if isinstance(item, dict)
             ]
+            raw_vo = payload.get("view_offsets", {})
+            self.view_offsets = {
+                str(k): (float(v[0]), float(v[1]))
+                for k, v in raw_vo.items()
+                if isinstance(v, (list, tuple)) and len(v) >= 2
+            } if isinstance(raw_vo, dict) else {}
             if cur_tab is not None:
                 cur_tab.parts_enabled = [p.enabled for p in model.parts]
                 cur_tab.project_path = proj_path
@@ -8017,6 +8499,7 @@ class MainWindow(QMainWindow):
                 self._sync_tab_bar_geometry()
             self._just_loaded_model = True
             self.custom_dims.clear()
+            self.view_offsets.clear()
             self.rot_deg = [0, 0, 0]
             for lbl in self.lbl_rot_vals:
                 lbl.setText("0°")
@@ -8095,6 +8578,7 @@ class MainWindow(QMainWindow):
             cur = self._active_tab()
             if cur is not None and idx < len(cur.parts_enabled):
                 cur.parts_enabled[idx] = en
+            self._record_undo_checkpoint("Alternar pieza")
             self._schedule_projection()
 
     def _set_all_parts(self, enabled: bool):
@@ -8109,6 +8593,7 @@ class MainWindow(QMainWindow):
             if cur is not None and i < len(cur.parts_enabled):
                 cur.parts_enabled[i] = enabled
         self.list_parts.blockSignals(False)
+        self._record_undo_checkpoint("Piezas activas")
         self._schedule_projection()
 
     def _on_crease_changed(self, val: int):
@@ -8258,6 +8743,8 @@ class MainWindow(QMainWindow):
             self._refresh_section_view()
         else:
             self._rebuild_layout_only(reset_view=first_render)
+        if first_render:
+            self._reset_undo_history()
         has_views = bool(self.projected_views)
         self.btn_save.setEnabled(self.model is not None)
         self.btn_print.setEnabled(has_views)
@@ -8325,9 +8812,15 @@ class MainWindow(QMainWindow):
             custom_dims=list(self.custom_dims),
             dim_unit=self._current_dim_unit(),
             dim_decimals=int(self.app_settings.get("dim_decimals", 2)),
+            view_offsets=dict(self.view_offsets),
         )
 
-    def _rebuild_layout_only(self, reset_view: bool = False):
+    def _rebuild_layout_only(
+        self,
+        reset_view: bool = False,
+        undo_label: str = "Cambio de parámetro",
+        undo_coalesce: str = "",
+    ):
         self._refresh_param_indicators()
         self._mark_active_tab_dirty()
         if self.model is None or not self.projected_views:
@@ -8337,11 +8830,19 @@ class MainWindow(QMainWindow):
             self._refresh_metadata_hud()
             self._save_active_tab_state()
             self._refresh_compare_view()
+            if undo_label:
+                self._record_undo_checkpoint(undo_label, coalesce_key=undo_coalesce)
             return
 
         prev_layout = self.current_layout
+        was_just_loaded = self._just_loaded_model
         cfg = self._read_config()
         layout_data = compute_layout(self.projected_views, cfg, self.model_dims)
+        if layout_data.invalidated_offsets:
+            for k_inv in layout_data.invalidated_offsets:
+                self.view_offsets.pop(k_inv, None)
+            cfg.view_offsets = dict(self.view_offsets)
+            self._set_status("Vista(s) reacomodadas automáticamente al cambiar la lámina para evitar superposiciones.")
         if self._just_loaded_model:
             self._just_loaded_model = False
             guard = str(self.app_settings.get("large_model_guard", "auto"))
@@ -8402,6 +8903,10 @@ class MainWindow(QMainWindow):
         self._update_page_controls()
         self._save_active_tab_state()
         self._refresh_compare_view()
+        if was_just_loaded:
+            self._reset_undo_history()
+        elif undo_label:
+            self._record_undo_checkpoint(undo_label, coalesce_key=undo_coalesce)
 
     def _on_mosaic_toggled(self, checked: bool):
         lang = self.app_settings.get("language", "es")

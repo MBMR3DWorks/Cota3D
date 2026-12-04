@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from engine import ProjectedView
 
@@ -103,10 +103,12 @@ class BlueprintConfig:
     # Printer scale calibration compensation (100.0 = exact 1:1)
     cal_x_pct: float = 100.0
     cal_y_pct: float = 100.0
-    # Interactive user-stamped measurements
+    # Custom user measurements
     custom_dims: List[CustomDimension] = field(default_factory=list)
     dim_unit: str = "mm"           # Display unit for all dimensions: "mm", "cm", "m", "in"
     dim_decimals: int = 2          # Precision decimals for displayed dimensions (0..3)
+    # Manual Sims-style view offsets (canvas mm): "__ortho__" (rigid block) or secondary view name
+    view_offsets: Dict[str, Tuple[float, float]] = field(default_factory=dict)
 
 
 @dataclass
@@ -117,6 +119,8 @@ class PlacedView:
     w: float
     h: float
     scale: float
+    auto_x: float = 0.0
+    auto_y: float = 0.0
 
 
 @dataclass
@@ -151,10 +155,15 @@ class BlueprintLayout:
     canvas_w: float = 190.0
     canvas_h: float = 263.0
     model_dims_mm: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    invalidated_offsets: List[str] = field(default_factory=list)
 
     @property
     def is_mosaic(self) -> bool:
         return self.cols > 1 or self.rows > 1
+
+
+ORTHO_VIEWS: Tuple[str, ...] = ("front", "top", "bottom", "right", "left", "back")
+SECONDARY_VIEWS: Tuple[str, ...] = ("iso", "cavalier", "section")
 
 
 def _base_grid_slots(standard: str) -> Dict[str, Tuple[int, int]]:
@@ -178,14 +187,77 @@ def _base_grid_slots(standard: str) -> Dict[str, Tuple[int, int]]:
         }
 
 
+def _primary_aux_key(views: Dict[str, ProjectedView]) -> Optional[str]:
+    if "iso" in views:
+        return "iso"
+    if "cavalier" in views:
+        return "cavalier"
+    return None
+
+
+def _slot_creates_ortho_gap(
+    cand: Tuple[int, int],
+    ortho_cols: List[int],
+    ortho_rows: List[int],
+) -> bool:
+    """Prevent secondary views from opening phantom blank columns/rows inside active orthographic views."""
+    c, r = cand
+    if ortho_cols and (min(ortho_cols) < c < max(ortho_cols)) and (c not in ortho_cols):
+        return True
+    if ortho_rows and (min(ortho_rows) < r < max(ortho_rows)) and (r not in ortho_rows):
+        return True
+    return False
+
+
+def _pick_secondary_slot(
+    pref_order: List[Tuple[int, int]],
+    used_slots: set,
+    ortho_cols: List[int],
+    ortho_rows: List[int],
+    cur_cols: set,
+    cur_rows: set,
+    fallback: Tuple[int, int],
+) -> Tuple[int, int]:
+    """Choose best free quadrant without ever inserting gaps between orthographic views."""
+    valid = [
+        cand for cand in pref_order
+        if cand not in used_slots and not _slot_creates_ortho_gap(cand, ortho_cols, ortho_rows)
+    ]
+    # Tier 1: fits strictly inside already-active columns AND rows (zero new tracks!)
+    for cand in valid:
+        if cand[0] in cur_cols and cand[1] in cur_rows:
+            return cand
+    # Tier 2: any valid slot outside the ortho span
+    if valid:
+        return valid[0]
+    return fallback
+
+
 def _candidate_iso_slots(views: Dict[str, ProjectedView], standard: str) -> List[object]:
     base = _base_grid_slots(standard)
-    used = {base[k] for k in views if k in base}
+    ortho_items = [base[k] for k in ORTHO_VIEWS if k in views and k in base]
+    used = set(ortho_items)
+    ortho_cols = sorted({c for c, _ in ortho_items})
+    ortho_rows = sorted({r for _, r in ortho_items})
     if standard.upper() == "ANSI":
-        cands: List[object] = [(2, 0), "side_right", (2, 2), (0, 0), (0, 2)]
+        grid_cands: List[Tuple[int, int]] = [(2, 0), (2, 2), (0, 2), (0, 0), (3, 2), (3, 0)]
     else:
-        cands = [(0, 2), "side_right", (2, 2), (0, 0), (2, 0)]
-    return [c for c in cands if c == "side_right" or c not in used] or ["side_right"]
+        grid_cands = [(0, 2), (2, 2), (3, 2), (0, 0), (2, 0), (3, 0)]
+
+    in_track = [
+        c for c in grid_cands
+        if c not in used
+        and not _slot_creates_ortho_gap(c, ortho_cols, ortho_rows)
+        and (not ortho_cols or (c[0] in ortho_cols and c[1] in ortho_rows))
+    ]
+    out_track = [
+        c for c in grid_cands
+        if c not in used
+        and c not in in_track
+        and not _slot_creates_ortho_gap(c, ortho_cols, ortho_rows)
+    ]
+    ordered: List[object] = list(in_track) + ["side_right"] + list(out_track)
+    return ordered or ["side_right"]
 
 
 def _place_views_at_scale(
@@ -202,43 +274,55 @@ def _place_views_at_scale(
     if not views:
         return [], 0.0, 0.0
 
-    slots = _base_grid_slots(standard)
-    iso_side_right = (iso_slot == "side_right" and "iso" in views)
-    if "iso" in views and not iso_side_right:
-        slots["iso"] = iso_slot if isinstance(iso_slot, tuple) else (0, 2)
+    # --- Phase 1: Strictly pack aligned Orthographic views (ISO 1st-angle / ANSI 3rd-angle) ---
+    base = _base_grid_slots(standard)
+    slots: Dict[str, Tuple[int, int]] = {k: base[k] for k in ORTHO_VIEWS if k in views and k in base}
+    ortho_coords = list(slots.values())
+    ortho_cols = sorted({c for c, _ in ortho_coords})
+    ortho_rows = sorted({r for _, r in ortho_coords})
 
-    # Place "cavalier" (Caballera IRAM 4540) and "section" (Corte A-A) in unoccupied slots
-    if "cavalier" in views:
-        used_slots = {slots[k] for k in views if k in slots}
-        cav_cands = (
-            [(2, 2), (0, 2), (2, 0), (0, 0), (3, 1), (3, 2)]
-            if standard.upper() == "ISO"
-            else [(0, 2), (2, 2), (0, 0), (2, 0), (3, 1), (3, 0)]
-        )
-        for cand in cav_cands:
-            if cand not in used_slots:
-                slots["cavalier"] = cand
-                break
-        else:
-            slots["cavalier"] = (4, 0)
+    cur_cols = set(ortho_cols)
+    cur_rows = set(ortho_rows)
+    used_slots = set(ortho_coords)
 
-    # Place "section" (Corte A-A) in an unoccupied slot (or next column)
-    if "section" in views:
-        used_slots = {slots[k] for k in views if k in slots}
-        sec_cands = (
-            [(0, 2), (2, 2), (2, 0), (0, 0), (3, 1), (3, 2)]
-            if standard.upper() == "ISO"
-            else [(2, 2), (0, 2), (0, 0), (2, 0), (3, 1), (3, 0)]
+    # --- Phase 2: Place independent Secondary views (iso, cavalier, section) in free quadrants ---
+    prim_key = _primary_aux_key(views)
+    prim_side_right = (iso_slot == "side_right" and prim_key is not None)
+    if prim_key is not None and not prim_side_right:
+        prim_slot = iso_slot if isinstance(iso_slot, tuple) else (
+            (2, 0) if standard.upper() == "ANSI" else (0, 2)
         )
-        for cand in sec_cands:
-            if cand not in used_slots:
-                slots["section"] = cand
-                break
+        if _slot_creates_ortho_gap(prim_slot, ortho_cols, ortho_rows) or prim_slot in used_slots:
+            prim_order = [(2, 0), (0, 2), (2, 2), (0, 0), (3, 2), (3, 0)] if standard.upper() == "ANSI" else [(0, 2), (2, 2), (3, 2), (0, 0), (2, 0), (3, 0)]
+            prim_slot = _pick_secondary_slot(prim_order, used_slots, ortho_cols, ortho_rows, cur_cols, cur_rows, (4, 0))
+        slots[prim_key] = prim_slot
+        used_slots.add(prim_slot)
+        cur_cols.add(prim_slot[0])
+        cur_rows.add(prim_slot[1])
+
+    # Place remaining secondary views (e.g. cavalier alongside iso, and section)
+    sec_prefs = (
+        [(2, 2), (0, 2), (2, 0), (0, 0), (3, 2), (3, 0), (3, 1)]
+        if standard.upper() == "ANSI"
+        else [(0, 2), (2, 2), (3, 2), (2, 0), (0, 0), (3, 0), (3, 1)]
+    )
+    for idx_sec, skey in enumerate(("iso", "cavalier", "section")):
+        if skey not in views or skey == prim_key:
+            continue
+        if skey == "cavalier" and standard.upper() == "ISO" and (0, 2) in used_slots and (2, 2) not in used_slots and not _slot_creates_ortho_gap((2, 2), ortho_cols, ortho_rows):
+            # Symmetrical framing below Frontal when both Iso & Cavalier are active
+            chosen_slot = (2, 2)
         else:
-            slots["section"] = (4, 1)
+            chosen_slot = _pick_secondary_slot(
+                sec_prefs, used_slots, ortho_cols, ortho_rows, cur_cols, cur_rows, (4, min(2, idx_sec))
+            )
+        slots[skey] = chosen_slot
+        used_slots.add(chosen_slot)
+        cur_cols.add(chosen_slot[0])
+        cur_rows.add(chosen_slot[1])
 
     active_items = [(k, v, slots[k]) for k, v in views.items() if k in slots]
-    if not active_items and not iso_side_right:
+    if not active_items and not prim_side_right:
         return [], 0.0, 0.0
 
     cols = sorted({c for _, _, (c, r) in active_items})
@@ -271,7 +355,7 @@ def _place_views_at_scale(
     for k, v, (c, r) in active_items:
         vw = v.width * scale
         vh = v.height * scale
-        if k in ("iso", "cavalier", "section"):
+        if k in SECONDARY_VIEWS:
             px = col_x[c] + (col_w[c] - vw) * 0.5
             py = row_y[r] + (row_h[r] - vh) * 0.5
         else:
@@ -279,14 +363,14 @@ def _place_views_at_scale(
             py = row_y[r] + (row_h[r] - vh)
         placed.append(PlacedView(view=v, x=px, y=py, w=vw, h=vh, scale=scale))
 
-    if iso_side_right:
-        v_iso = views["iso"]
-        vw = v_iso.width * scale
-        vh = v_iso.height * scale
+    if prim_side_right and prim_key is not None:
+        v_aux = views[prim_key]
+        vw = v_aux.width * scale
+        vh = v_aux.height * scale
         px = (ortho_right + gap_mm) if cols else pad_left
         ortho_h = max(0.0, ortho_bottom - pad_top)
         py = pad_top + max(0.0, (ortho_h - vh) * 0.5)
-        placed.append(PlacedView(view=v_iso, x=px, y=py, w=vw, h=vh, scale=scale))
+        placed.append(PlacedView(view=v_aux, x=px, y=py, w=vw, h=vh, scale=scale))
         total_w = px + vw + pad_right
         total_h = max(total_h, py + vh + pad_bottom)
 
@@ -341,7 +425,7 @@ def _pick_best_placement(
     and maximize fit (e.g., placing Iso on the right side in Landscape so 4 views fit on 1 A4!).
     """
     iso_cands: List[Tuple[int, int] | None] = (
-        _candidate_iso_slots(views, config.standard) if "iso" in views else [None]
+        _candidate_iso_slots(views, config.standard) if _primary_aux_key(views) is not None else [None]
     )
 
     best_choice = (orientations[0], iso_cands[0], 1, 1)
@@ -380,7 +464,7 @@ def compute_layout(
     if config.scale <= 0.0 and views:
         # Exact binary-search Auto-Fit to 1 sheet (accounts for non-scaling gaps & pads!)
         iso_cands: List[object] = (
-            _candidate_iso_slots(views, config.standard) if "iso" in views else [None]
+            _candidate_iso_slots(views, config.standard) if _primary_aux_key(views) is not None else [None]
         )
         best_ori = orientations[0]
         best_iso = iso_cands[0]
@@ -439,6 +523,8 @@ def compute_layout(
     for pv in placed:
         pv.x += shift_x
         pv.y += shift_y
+        pv.auto_x = pv.x
+        pv.auto_y = pv.y
 
     tiles: List[SheetTile] = []
     idx = 1
@@ -461,7 +547,7 @@ def compute_layout(
             )
             idx += 1
 
-    return BlueprintLayout(
+    layout_obj = BlueprintLayout(
         placed_views=placed,
         tiles=tiles,
         effective_scale=eff_scale,
@@ -479,3 +565,138 @@ def compute_layout(
         canvas_h=canvas_h,
         model_dims_mm=model_dims_mm,
     )
+
+    if config.view_offsets:
+        ordered_keys = ["__ortho__"] + [k for k in config.view_offsets if k != "__ortho__"]
+        for ok_key in ordered_keys:
+            off = config.view_offsets.get(ok_key)
+            if not off or len(off) < 2:
+                continue
+            dx, dy = float(off[0]), float(off[1])
+            if abs(dx) < 1e-4 and abs(dy) < 1e-4:
+                continue
+            valid, _reason = validate_view_placement(
+                layout_obj, config, ok_key, dx, dy, config.custom_dims
+            )
+            if valid:
+                targets = (
+                    [pv for pv in layout_obj.placed_views if pv.view.name in ORTHO_VIEWS]
+                    if ok_key == "__ortho__"
+                    else [pv for pv in layout_obj.placed_views if pv.view.name == ok_key]
+                )
+                for pv in targets:
+                    pv.x += dx
+                    pv.y += dy
+            else:
+                layout_obj.invalidated_offsets.append(ok_key)
+
+    return layout_obj
+
+
+def view_clearance_rect(
+    pv: PlacedView,
+    cfg: BlueprintConfig,
+    custom_dims: Optional[List[CustomDimension]] = None,
+) -> Tuple[float, float, float, float]:
+    """Return full footprint (x0, y0, x1, y1) in canvas mm including label, auto-dims, and anchored custom dims."""
+    top_pad = 6.8 if cfg.show_labels else 1.5
+    has_auto_dims = bool(cfg.show_dimensions and pv.view.name not in ("iso", "cavalier"))
+    left_pad = 8.5 if has_auto_dims else 1.5
+    bot_pad = 8.5 if has_auto_dims else 1.5
+    right_pad = 2.0
+
+    # Account for Corte A-A cutting line extension & "A" markers
+    if cfg.section_enabled and pv.view.name in ("front", "top", "right", "left"):
+        left_pad = max(left_pad, 6.5)
+        right_pad = max(right_pad, 6.5)
+
+    x0 = pv.x - left_pad
+    y0 = pv.y - top_pad
+    x1 = pv.x + pv.w + right_pad
+    y1 = pv.y + pv.h + bot_pad
+
+    if custom_dims:
+        vname = pv.view.name
+        for cd in custom_dims:
+            if not getattr(cd, "visible", True) or getattr(cd, "view_name", "") != vname:
+                continue
+            x0 = min(x0, cd.x1 - 4.0, cd.x2 - 4.0)
+            x1 = max(x1, cd.x1 + 4.0, cd.x2 + 4.0)
+            y0 = min(y0, cd.y1 - 4.0, cd.y2 - 4.0)
+            y1 = max(y1, cd.y1 + 4.0, cd.y2 + 4.0)
+            off = float(getattr(cd, "offset_mm", 0.0) or 0.0)
+            if getattr(cd, "kind", "linear") == "linear" and abs(off) > 0.1:
+                dx = cd.x2 - cd.x1
+                dy = cd.y2 - cd.y1
+                ln = math.hypot(dx, dy)
+                if ln > 1e-6:
+                    nx, ny = -dy / ln, dx / ln
+                    x0 = min(x0, cd.x1 + nx * off - 4.0, cd.x2 + nx * off - 4.0)
+                    x1 = max(x1, cd.x1 + nx * off + 4.0, cd.x2 + nx * off + 4.0)
+                    y0 = min(y0, cd.y1 + ny * off - 4.0, cd.y2 + ny * off - 4.0)
+                    y1 = max(y1, cd.y1 + ny * off + 4.0, cd.y2 + ny * off + 4.0)
+
+    return x0, y0, x1, y1
+
+
+def validate_view_placement(
+    layout: BlueprintLayout,
+    cfg: BlueprintConfig,
+    target_key: str,
+    delta_dx: float,
+    delta_dy: float,
+    custom_dims: Optional[List[CustomDimension]] = None,
+) -> Tuple[bool, str]:
+    """
+    Sims-style real-time collision & margin validator.
+    Checks sheet bounds (without creating extra sheets), IRAM title block, 50mm bar, and other views + dims.
+    """
+    if not layout or not layout.placed_views:
+        return False, "Sin vistas activas"
+
+    moved_set = (
+        {pv.view.name for pv in layout.placed_views if pv.view.name in ORTHO_VIEWS}
+        if target_key == "__ortho__"
+        else {target_key}
+    )
+    moved_views = [pv for pv in layout.placed_views if pv.view.name in moved_set]
+    other_views = [pv for pv in layout.placed_views if pv.view.name not in moved_set]
+    if not moved_views:
+        return False, "Vista no disponible"
+
+    moved_rects = []
+    for pv in moved_views:
+        x0, y0, x1, y1 = view_clearance_rect(pv, cfg, custom_dims)
+        moved_rects.append((x0 + delta_dx, y0 + delta_dy, x1 + delta_dx, y1 + delta_dy))
+
+    # 1) Keep strictly inside assembled drawing area (no extra sheets allowed!)
+    for (x0, y0, x1, y1) in moved_rects:
+        if y1 > layout.canvas_h - 1.0:
+            return False, "Invade el rótulo técnico (IRAM 4508)" if not layout.is_mosaic else "Fuera del margen inferior"
+        if x0 < 1.0 or y0 < 1.0 or x1 > layout.canvas_w - 1.0:
+            return False, "Fuera de los márgenes de la hoja"
+        if layout.is_mosaic:
+            tb_w = min(185.0, layout.draw_w)
+            tb_x0 = layout.canvas_w - tb_w - 1.0
+            tb_y0 = layout.canvas_h - layout.title_h - 1.0
+            if x1 > tb_x0 and y1 > tb_y0:
+                return False, "Invade el rótulo técnico (IRAM 4508)"
+
+    # 2) Calibration bar guard (top-left of sheet A1)
+    if cfg.show_calibration:
+        cx0, cy0, cx1, cy1 = 2.5, 2.0, 125.0, 7.6
+        for (x0, y0, x1, y1) in moved_rects:
+            if min(x1, cx1) - max(x0, cx0) > 0.0 and min(y1, cy1) - max(y0, cy0) > 0.0:
+                return False, "Pisa la barra de calibración (50 mm)"
+
+    # 3) Collisions against stationary views (including their labels and custom dims)
+    gap_guard = 2.0
+    for opv in other_views:
+        ox0, oy0, ox1, oy1 = view_clearance_rect(opv, cfg, custom_dims)
+        for (mx0, my0, mx1, my1) in moved_rects:
+            ov_x = min(mx1, ox1) - max(mx0, ox0)
+            ov_y = min(my1, oy1) - max(my0, oy0)
+            if ov_x > -gap_guard and ov_y > -gap_guard:
+                return False, f"Se superpone con {opv.view.label}"
+
+    return True, "Posición válida"

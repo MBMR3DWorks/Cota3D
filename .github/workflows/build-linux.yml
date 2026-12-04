@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to attach Cota3D_v1.2.0_Linux_x64.tar.gz to (leave empty to only upload workflow artifact)"
+        description: "Release tag to attach Cota3D_v1.3.0_Linux_x64.tar.gz to (leave empty to only upload workflow artifact)"
         required: false
-        default: "v1.2.0"
+        default: "v1.3.0"
   push:
     branches:
       - main
@@ -41,25 +41,25 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Compile Cota3D_v1.2.0_Linux_x64.tar.gz
+      - name: Compile Cota3D_v1.3.0_Linux_x64.tar.gz
         run: |
           sed -i 's/\r$//' compilar_linux.sh instalar_linux.sh
           chmod +x compilar_linux.sh
           ./compilar_linux.sh
-          ls -lh release/Cota3D_v1.2.0_Linux_x64.tar.gz
+          ls -lh release/Cota3D_v1.3.0_Linux_x64.tar.gz
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Cota3D_v1.2.0_Linux_x64
-          path: release/Cota3D_v1.2.0_Linux_x64.tar.gz
+          name: Cota3D_v1.3.0_Linux_x64
+          path: release/Cota3D_v1.3.0_Linux_x64.tar.gz
 
       - name: Update GitHub Release asset
         if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' || github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.2.0' }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.3.0' }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release/Cota3D_v1.2.0_Linux_x64.tar.gz --clobber
+            gh release upload "$TAG" release/Cota3D_v1.3.0_Linux_x64.tar.gz --clobber
           fi
