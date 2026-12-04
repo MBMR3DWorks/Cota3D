@@ -178,7 +178,7 @@ def _strip_accents(text: str) -> str:
 
 
 FACTORY_PREFS: Dict[str, Any] = {
-    "views": {"top": True, "front": True, "right": True, "left": False, "bottom": False, "back": False, "iso": True},
+    "views": {"top": True, "front": True, "right": True, "left": False, "bottom": False, "back": False, "iso": True, "cavalier": False},
     "standard": 0,
     "scale": 0,
     "paper_name": "A4",
@@ -984,13 +984,13 @@ QPushButton#paramResetBtn {
     border: none;
     border-radius: 3px;
     padding: 0px;
-    font-size: 13px;
-    font-weight: 700;
-    color: #f97316;
+    min-width: 18px;
+    max-width: 18px;
+    min-height: 18px;
+    max-height: 18px;
 }
 QPushButton#paramResetBtn:hover {
     background-color: #2f333a;
-    color: #ffffff;
 }
 QPushButton#sectionHeader[paramState="default"] {
     color: #9ca3af;
@@ -1404,13 +1404,13 @@ QPushButton#paramResetBtn {
     border: none;
     border-radius: 3px;
     padding: 0px;
-    font-size: 13px;
-    font-weight: 700;
-    color: #ea580c;
+    min-width: 18px;
+    max-width: 18px;
+    min-height: 18px;
+    max-height: 18px;
 }
 QPushButton#paramResetBtn:hover {
     background-color: #e2e8f0;
-    color: #0f172a;
 }
 QPushButton#sectionHeader[paramState="default"] {
     color: #57606a;
@@ -1510,25 +1510,34 @@ QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit, QDateEdit {
 
 
 def _make_vector_icon(kind: str, color: str = "#d4d8e0", size: int = 16) -> QIcon:
-    """Render a crisp 2x HiDPI monochrome vector icon (never clipped by QSS padding)."""
+    """Render a crisp 2x HiDPI monochrome vector icon (scaled onto a 16x16 canonical canvas)."""
     icon = QIcon()
     for mode, col in ((QIcon.Normal, QColor(color)), (QIcon.Disabled, QColor(100, 116, 139, 115))):
-        px = int(size * 2)
+        px = max(20, int(size * 2))
         pm = QPixmap(px, px)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.Antialiasing, True)
-        p.scale(2.0, 2.0)
-        pen = QPen(col, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        sc = float(px) / 16.0
+        p.scale(sc, sc)
+        stroke_w = 1.85 if size <= 13 else 1.7
+        pen = QPen(col, stroke_w, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
         if kind == "search":
             p.drawEllipse(QPointF(6.8, 6.8), 4.1, 4.1)
             p.drawLine(QPointF(9.9, 9.9), QPointF(13.4, 13.4))
         elif kind == "reset":
-            p.drawArc(QRectF(3.2, 3.2, 9.6, 9.6), 45 * 16, 275 * 16)
-            p.drawLine(QPointF(5.2, 3.0), QPointF(3.0, 5.4))
-            p.drawLine(QPointF(5.2, 3.0), QPointF(6.9, 5.5))
+            cx, cy, rad_arc = 8.4, 8.2, 4.6
+            arc_rect = QRectF(cx - rad_arc, cy - rad_arc, 2.0 * rad_arc, 2.0 * rad_arc)
+            start_deg = 148.0
+            p.drawArc(arc_rect, int(round(start_deg * 16.0)), int(round(-295.0 * 16.0)))
+            th = math.radians(start_deg)
+            tip_x = cx + rad_arc * math.cos(th)
+            tip_y = cy - rad_arc * math.sin(th)
+            tip = QPointF(tip_x, tip_y)
+            p.drawLine(tip, QPointF(tip_x, tip_y - 2.9))
+            p.drawLine(tip, QPointF(tip_x + 2.9, tip_y))
         elif kind == "collapse_left":
             p.drawLine(QPointF(10.0, 3.5), QPointF(5.6, 8.0))
             p.drawLine(QPointF(5.6, 8.0), QPointF(10.0, 12.5))
@@ -1542,7 +1551,7 @@ def _make_vector_icon(kind: str, color: str = "#d4d8e0", size: int = 16) -> QIco
             p.drawLine(QPointF(4.2, 4.2), QPointF(11.8, 11.8))
             p.drawLine(QPointF(11.8, 4.2), QPointF(4.2, 11.8))
         p.end()
-        pm.setDevicePixelRatio(2.0)
+        pm.setDevicePixelRatio(float(px) / float(size))
         icon.addPixmap(pm, mode)
     return icon
 
@@ -1650,6 +1659,44 @@ class _MiddleClickResetFilter(QObject):
                         self._on_reset(f"{label}: restaurado a valor de fábrica (clic medio).")
                 return True  # Consume both press & release to avoid Linux X11/Wayland middle-paste
         return False
+
+
+# ---------------------------------------------------------------------------
+# Compact TabBar (+ button follows tabs dynamically without overlapping or locking)
+# ---------------------------------------------------------------------------
+
+class _CompactTabBar(QTabBar):
+    """QTabBar whose preferred sizeHint matches its open tabs while shrinking cleanly on overflow."""
+
+    def sizeHint(self) -> QSize:
+        n = self.count()
+        if n <= 0:
+            return QSize(40, 26)
+        # Qt's tabSizeHint(i) already includes QSS padding, close button, and margin-right
+        w = 2
+        h = 26
+        for i in range(n):
+            sh = self.tabSizeHint(i)
+            w += sh.width()
+            if sh.height() > h:
+                h = sh.height()
+        return QSize(max(44, w), h)
+
+    def minimumSizeHint(self) -> QSize:
+        sh = self.sizeHint()
+        return QSize(min(110, sh.width()), sh.height())
+
+    def tabInserted(self, index: int):
+        super().tabInserted(index)
+        self.updateGeometry()
+
+    def tabRemoved(self, index: int):
+        super().tabRemoved(index)
+        self.updateGeometry()
+
+    def setTabText(self, index: int, text: str):
+        super().setTabText(index, text)
+        self.updateGeometry()
 
 
 # ---------------------------------------------------------------------------
@@ -2852,9 +2899,9 @@ class AboutDialog(QDialog):
         _add_section_header("2. Panel Izquierdo de Propiedades (en orden de aparición)")
         _add_body(
             "Podés ocultar o mostrar este panel en cualquier momento con <b>Ctrl+B</b> o la flecha superior:<br>"
-            "• <b>Panel Izquierdo de Propiedades (indicadores de fábrica):</b> Cada parámetro cambiado respecto del valor de fábrica se marca en <b>naranja</b> con un botón <b>↺</b> clickeable para restaurarlo (o <b>↺</b> arriba en PROPIEDADES para restaurar todos a la vez).<br>"
+            "• <b>Panel Izquierdo de Propiedades (indicadores de fábrica):</b> Cada parámetro cambiado respecto del valor de fábrica se marca en <b>naranja</b> con un botón <b>↺</b> clickeable para restaurarlo, o <b>clic medio</b> en el encabezado de cualquier sección para restaurar esa sección entera (y <b>↺</b> arriba en PROPIEDADES para restaurar todo).<br>"
             "• <b>Piezas / Cuerpos del Modelo:</b> Muestra las dimensiones totales del modelo (<code>X × Y × Z mm</code>) y te deja tildar o destildar sólidos o sub-mallas individuales (<code>Todas</code> / <code>Ninguna</code>).<br>"
-            "• <b>Vistas Ortográficas:</b> Elegí la norma de proyección — <b>ISO (IRAM 4501 — 1er Diedro)</b> o <b>ANSI (3er Diedro)</b> — y activá/desactivá las vistas <i>Frente</i>, <i>Planta</i>, <i>Perfil Der.</i>, <i>Perfil Izq.</i>, <i>Inferior</i>, <i>Posterior</i> e <i>Isométrica</i>.<br>"
+            "• <b>Vistas Ortográficas:</b> Elegí la norma de proyección — <b>ISO (IRAM 4501 — 1er Diedro)</b> o <b>ANSI (3er Diedro)</b> — y activá/desactivá las vistas <i>Frente</i>, <i>Planta</i>, <i>Perfil Der.</i>, <i>Perfil Izq.</i>, <i>Inferior</i>, <i>Posterior</i>, <i>Isométrica</i> y <i>Caballera (45° — IRAM 4540)</i>.<br>"
             "• <b>Rotación del Modelo (±90°):</b> Girá la orientación inicial en pasos exactos de -90° / +90° sobre los ejes <b>X</b>, <b>Y</b> o <b>Z</b>, o volvé a <b>Reset 0°</b>.<br>"
             "• <b>Corte / Sección (A-A):</b> Generá un plano de corte automático en vivo (<b>Plano Z Horizontal</b>, <b>Plano X Transversal</b> o <b>Plano Y Longitudinal</b>) "
             "y definí su posición exacta con el deslizador o escribiendo el valor en <b>%</b> o <b>mm</b>.<br>"
@@ -4680,10 +4727,18 @@ class MainWindow(QMainWindow):
 
     def _register_default_resets(self):
         rf = self._reset_filter
-        default_views = {"top": True, "front": True, "right": True, "left": False, "bottom": False, "back": False, "iso": True}
+        default_views = FACTORY_PREFS["views"]
         for key, cb in self.chk_views.items():
             d_val = default_views.get(key, False)
             rf.register(cb, f"Vista {cb.text()}", lambda w=cb, v=d_val: w.setChecked(v))
+
+        for skey, sec in self.sections.items():
+            sec.btn_header.setToolTip("Clic izquierdo: expandir / colapsar sección")
+            rf.register(
+                sec.btn_header,
+                f"Sección «{sec._title}»",
+                lambda k=skey: self._reset_section_to_factory(k),
+            )
 
         rf.register(self.cmb_standard, "Norma de proyección", lambda: self.cmb_standard.setCurrentIndex(0))
         for axis_i, axis_lbl in enumerate(("Rotación X", "Rotación Y", "Rotación Z")):
@@ -5153,6 +5208,7 @@ class MainWindow(QMainWindow):
             ("bottom", "Inferior", False, 2, 0),
             ("back", "Posterior", False, 2, 1),
             ("iso", "Isométrica", True, 3, 0),
+            ("cavalier", "Caballera (45°)", False, 3, 1),
         ]
         for key, label, checked, r, c in view_defs:
             cb = QCheckBox(label)
@@ -5643,11 +5699,13 @@ class MainWindow(QMainWindow):
         tab_strip_lay.setContentsMargins(8, 4, 8, 0)
         tab_strip_lay.setSpacing(0)
 
-        self.tab_bar = QTabBar()
+        self.tab_bar = _CompactTabBar()
         self.tab_bar.setObjectName("workspaceTabBar")
         self.tab_bar.setTabsClosable(True)
         self.tab_bar.setMovable(True)
         self.tab_bar.setExpanding(False)
+        self.tab_bar.setUsesScrollButtons(True)
+        self.tab_bar.setElideMode(Qt.ElideRight)
         self.tab_bar.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         self.tab_bar.setDocumentMode(True)
         self.tab_bar.setDrawBase(False)
@@ -5972,10 +6030,13 @@ class MainWindow(QMainWindow):
             pass
 
     def _make_reset_btn(self, key: str, display_name: str) -> QPushButton:
-        btn = QPushButton("↺")
+        btn = QPushButton("")
         btn.setObjectName("paramResetBtn")
         btn.setProperty("paramState", "default")
-        btn.setFixedSize(16, 16)
+        btn.setFixedSize(18, 18)
+        btn.setIconSize(QSize(13, 13))
+        col_reset = "#ea580c" if getattr(self, "ui_light_mode", False) else "#f97316"
+        btn.setIcon(_make_vector_icon("reset", col_reset, 13))
         btn.setCursor(Qt.PointingHandCursor)
         sp = btn.sizePolicy()
         sp.setRetainSizeWhenHidden(True)
@@ -6090,6 +6151,39 @@ class MainWindow(QMainWindow):
         b.setter(b.factory_val)
         self._refresh_param_indicators()
         self._set_status(f"{b.display_name}: restaurado a valor de fábrica (↺).")
+
+    def _reset_section_to_factory(self, section_key: str):
+        """Reset all parameters belonging to a collapsible section back to factory defaults."""
+        if section_key == "parts":
+            if self.model is not None:
+                self._set_all_parts(True)
+            self._refresh_param_indicators()
+            return
+        if section_key == "rotation":
+            self.rot_deg = [0, 0, 0]
+            for lbl in self.lbl_rot_vals:
+                lbl.setText("0°")
+            self._refresh_param_indicators()
+            self._save_all_prefs()
+            if self.model is not None:
+                self._schedule_projection()
+            else:
+                self._save_active_tab_state()
+            return
+
+        bindings = [b for b in self._param_bindings if b.section_key == section_key]
+        for b in bindings:
+            if not _values_equal(b.getter(), b.factory_val):
+                b.setter(b.factory_val)
+        if section_key == "section":
+            self._sec_ratio = 0.5
+            self._update_section_label()
+        self._refresh_param_indicators()
+        self._save_all_prefs()
+        if self.model is not None and section_key not in ("views", "section", "style"):
+            self._rebuild_layout_only(reset_view=False)
+        else:
+            self._save_active_tab_state()
 
     def _refresh_param_indicators(self):
         if not self._param_bindings:
@@ -6598,7 +6692,7 @@ class MainWindow(QMainWindow):
     def _build_param_search_catalog(self) -> List[Tuple[str, str, str, QWidget, str]]:
         sec_titles = {k: sec._title for k, sec in self.sections.items()}
         kw_map = {
-            "views": "ortograficas frente planta perfil iso ansi iram diedro",
+            "views": "ortograficas frente planta perfil iso caballera 45 perspectiva iram diedro ansi",
             "page": "escala papel a4 a3 hoja tiling solape separacion impresora regla calibracion",
             "section": "corte seccion plano x y z porcentaje mm",
             "title_block": "rotulo iram 4508 formato autor proyecto fecha",
@@ -6915,6 +7009,13 @@ class MainWindow(QMainWindow):
             self.btn_close_cmp.setIcon(_make_vector_icon("close", col, 13))
         if hasattr(self, "btn_close_cotas"):
             self.btn_close_cotas.setIcon(_make_vector_icon("collapse_right", col, 15))
+        orange_reset = _make_vector_icon("reset", "#ea580c" if self.ui_light_mode else "#f97316", 13)
+        for b in getattr(self, "_param_bindings", ()):
+            if b.reset_btn is not None:
+                b.reset_btn.setIcon(orange_reset)
+        for rb in getattr(self, "_rot_reset_btns", ()):
+            if rb is not None:
+                rb.setIcon(orange_reset)
 
     def _apply_ui_theme(self):
         app = QApplication.instance()
@@ -7102,23 +7203,16 @@ class MainWindow(QMainWindow):
         return written
 
     def _sync_tab_bar_geometry(self):
-        """Clamp QTabBar width to its actual tabs so '+' hugs the last tab with zero phantom gap."""
+        """Refresh compact tab bar sizeHint and match '+' button height without clamping maxWidth."""
         if not hasattr(self, "tab_bar") or not hasattr(self, "btn_new_tab"):
             return
-        self.tab_bar.setMaximumWidth(16777215)
         self.tab_bar.updateGeometry()
         n = self.tab_bar.count()
-        if n <= 0:
-            self.btn_new_tab.setFixedSize(30, 26)
-            return
-        r_last = self.tab_bar.tabRect(n - 1)
-        if r_last.width() > 0:
-            exact_w = max(40, r_last.right() + 4)
-            tab_h = max(25, r_last.height())
-        else:
-            exact_w = max(40, sum(self.tab_bar.tabSizeHint(i).width() for i in range(n)) + 4)
-            tab_h = max(25, self.tab_bar.tabSizeHint(0).height())
-        self.tab_bar.setMaximumWidth(exact_w)
+        tab_h = max(25, self.tab_bar.sizeHint().height())
+        if n > 0:
+            r0 = self.tab_bar.tabRect(0)
+            if r0.height() > 0:
+                tab_h = max(25, r0.height())
         self.btn_new_tab.setFixedSize(30, tab_h)
 
     def _update_tab_title_display(self, idx: int):

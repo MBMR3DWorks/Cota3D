@@ -53,7 +53,7 @@ Ideal para:
   - **Mallas 3D de alto rendimiento:** `.STL` (binario/ASCII), `.OBJ`, `.3MF`, `.GLB` / `.GLTF` y `.KN5` (*Assetto Corsa*), con motor NumPy vectorizado multi-núcleo capaz de proyectar mallas de **900k+ triángulos** en segundos, filtro de ángulo de aristas editable (`°` + slider) y selector de piezas individuales.
 - **Proyecciones ortográficas reales y alineadas:**
   - Norma **ISO (1er Diedro / IRAM 4501)** y **ANSI (3er Diedro)** con su **símbolo oficial de proyección** dibujado en vector dentro del rótulo.
-  - Planta, Frente, Perfiles (Derecho/Izquierdo), Inferior, Posterior e Isométrica.
+  - Planta, Frente, Perfiles (Derecho/Izquierdo), Inferior, Posterior, Isométrica y **Caballera (45° — IRAM 4540)**.
   - Rotación rápida **`±90°` en X, Y, Z**, selector de eje vertical (`Z-up` / `Y-up`) y conversión de unidades de archivo (`mm`, `cm`, `m`, `in`).
 - **Acotación técnica completa (Norma IRAM 4513):**
   - **Lineal en 3 clics (`Acotar`):** `Clic 1 (P1)` → `Clic 2 (P2)` → `Clic 3` para ubicar la cota afuera de la pieza con líneas auxiliares finas y flechas rellenas 4:1, manteniendo `Ctrl` para **OSNAP** (centros `⊙`, vértices `□`, aristas `◇`) y `Shift` para traba ortogonal `0°/90°`.
@@ -76,7 +76,7 @@ Ideal para:
   - **6 secciones especializadas:** *General e Interfaz* (idioma **Español / English**, tema Oscuro / Claro / **Seguir al sistema**, **modo compacto**, autoguardado, confirmaciones y memoria de sesión), *Usabilidad y Lienzo* (sensibilidad de zoom, invertir rueda, botón de paneo, toggles de rueda lateral/clic medio, radio e imán OSNAP siempre activo, precisión de `0` a `3` decimales en cotas), *Atajos de teclado*, *Predeterminados de trabajo* (norma, papel, unidad, calibración fija, autor y encabezado), *Rendimiento y 3D* (calidad de vista previa, caché LRU de hojas, suavizado rápido y umbrales de modelos grandes/mallas) y *Diagnóstico y Respaldo* (nivel/tamaño/retención de logs y exportar/importar `config.json`).
 - **Indicadores de parámetros modificados, buscador e íconos vectoriales:**
   - **Buscador de propiedades tipo Orca Slicer (`Ctrl+F`):** filtrá cualquier parámetro por nombre o palabra clave sin importar tildes; al elegirlo, expande su bloque, hace scroll automático y parpadea para ubicarlo al instante.
-  - Íconos vectoriales HiDPI nítidos en encabezados y barra superior, cada parámetro cambiado respecto al valor de fábrica en **naranja** junto a **`↺`**, protección de rueda lateral y **clic medio** de fábrica.
+  - Íconos vectoriales HiDPI nítidos en encabezados y cada parámetro modificado en **naranja** junto a su flecha de restaurar, **clic medio en el encabezado de cualquier sección** para restaurar toda la sección entera a valores de fábrica, más protección de rueda lateral.
 - **Atajos de teclado de fábrica y personalizables:**
   - **29 acciones mapeables** (abrir, guardar `Ctrl+S` / `Ctrl+Shift+S`, imprimir, exportar PDF/PNG/SVG, zoom `Ctrl++` / `Ctrl+-` / `Ctrl+0`, ajustar vista, nueva/duplicar/cerrar pestaña, comparar, acotar, buscar, Ajustes `Ctrl+,`, tema y más) editables en vivo desde **Ajustes (`⚙`) → Atajos de teclado** con buscador en vivo, detección de conflictos y guardado automático.
 - **Espacio de trabajo Multitab y Modo Comparar alineado:**

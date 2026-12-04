@@ -42,11 +42,15 @@ try:
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
     from OCP.BRepBndLib import BRepBndLib
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_Transform
+    from OCP.BRepBuilderAPI import (
+        BRepBuilderAPI_GTransform,
+        BRepBuilderAPI_MakeFace,
+        BRepBuilderAPI_Transform,
+    )
     from OCP.BRepLib import BRepLib
     from OCP.BRepTools import BRepTools
     from OCP.GCPnts import GCPnts_QuasiUniformDeflection
-    from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf
+    from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_GTrsf, gp_Pln, gp_Pnt, gp_Trsf
     from OCP.HLRAlgo import HLRAlgo_Projector
     from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
     from OCP.IFSelect import IFSelect_RetDone
@@ -69,6 +73,10 @@ except Exception:
     except Exception:
         CAD_BACKEND = "none"
 
+
+CAVALIER_K = 0.5 * math.sqrt(0.5)  # IRAM 4540: 45 deg receding axis, 1:2 (0.5) depth reduction
+_CAVALIER_VIEW_DIR = np.array([CAVALIER_K, -1.0, CAVALIER_K], dtype=np.float64)
+_CAVALIER_VIEW_DIR /= float(np.linalg.norm(_CAVALIER_VIEW_DIR))
 
 VIEW_BASIS: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {
     "front": (
@@ -106,6 +114,11 @@ VIEW_BASIS: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {
         np.array([1.0, 1.0, 0.0]) / math.sqrt(2.0),
         np.array([-1.0, 1.0, 2.0]) / math.sqrt(6.0),
     ),
+    "cavalier": (
+        _CAVALIER_VIEW_DIR,
+        np.array([1.0, 0.0, 0.0]),
+        np.array([0.0, 0.0, 1.0]),
+    ),
 }
 
 SECTION_BASIS: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {
@@ -122,6 +135,7 @@ VIEW_LABELS_ES: Dict[str, str] = {
     "left": "PERFIL IZQ. (LEFT)",
     "back": "POSTERIOR (BACK)",
     "iso": "ISOMÉTRICA (ISO)",
+    "cavalier": "CABALLERA (IRAM 4540)",
 }
 
 
@@ -985,6 +999,15 @@ def _project_cad_view_ocp(
         for s in shapes:
             builder.Add(comp, s)
 
+        if view_name == "cavalier":
+            # Oblique Cavalier (IRAM 4540): x' = x + k*y, z' = z + k*y, then orthographic front HLR
+            gt = gp_GTrsf()
+            gt.SetValue(1, 2, CAVALIER_K)
+            gt.SetValue(3, 2, CAVALIER_K)
+            comp = BRepBuilderAPI_GTransform(comp, gt, True).Shape()
+            view_dir = np.array([0.0, -1.0, 0.0])
+            right_ax = np.array([1.0, 0.0, 0.0])
+
         # Project using gp_Ax2(origin, Z=view_dir, X=right_ax) -> Y automatically equals up_ax!
         ax2 = gp_Ax2(
             gp_Pnt(0.0, 0.0, 0.0),
@@ -1055,12 +1078,20 @@ def _project_cad_view_freecad(
     view_dir, right_ax, up_ax = VIEW_BASIS[view_name]
     compound = shapes[0] if len(shapes) == 1 else Part.makeCompound(shapes)
 
-    rot_mat = Matrix(
-        right_ax[0], right_ax[1], right_ax[2], 0.0,
-        up_ax[0],    up_ax[1],    up_ax[2],    0.0,
-        view_dir[0], view_dir[1], view_dir[2], 0.0,
-        0.0,         0.0,         0.0,         1.0,
-    )
+    if view_name == "cavalier":
+        rot_mat = Matrix(
+            1.0, CAVALIER_K, 0.0, 0.0,
+            0.0, CAVALIER_K, 1.0, 0.0,
+            0.0, -1.0,       0.0, 0.0,
+            0.0, 0.0,        0.0, 1.0,
+        )
+    else:
+        rot_mat = Matrix(
+            right_ax[0], right_ax[1], right_ax[2], 0.0,
+            up_ax[0],    up_ax[1],    up_ax[2],    0.0,
+            view_dir[0], view_dir[1], view_dir[2], 0.0,
+            0.0,         0.0,         0.0,         1.0,
+        )
     local_shape = compound.transformed(rot_mat)
     bb = local_shape.BoundBox
 
@@ -1299,8 +1330,14 @@ def _project_mesh_arrays_view(
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> ProjectedView:
     view_dir, right_ax, up_ax = VIEW_BASIS[view_name]
-    basis = np.vstack([right_ax, up_ax, view_dir])
-    v_local = _mat3_mul_pts(verts, basis)
+    if view_name == "cavalier":
+        v_local = np.empty_like(verts)
+        v_local[:, 0] = verts[:, 0] + CAVALIER_K * verts[:, 1]
+        v_local[:, 1] = verts[:, 2] + CAVALIER_K * verts[:, 1]
+        v_local[:, 2] = -verts[:, 1]
+    else:
+        basis = np.vstack([right_ax, up_ax, view_dir])
+        v_local = _mat3_mul_pts(verts, basis)
 
     if cancel_check and cancel_check():
         raise ProjectionCancelled()
@@ -1351,8 +1388,14 @@ def _project_mesh_view(
     verts = np.vstack(v_list)
     faces = np.vstack(f_list)
 
-    basis = np.vstack([right_ax, up_ax, view_dir])
-    v_local = _mat3_mul_pts(verts, basis)
+    if view_name == "cavalier":
+        v_local = np.empty_like(verts)
+        v_local[:, 0] = verts[:, 0] + CAVALIER_K * verts[:, 1]
+        v_local[:, 1] = verts[:, 2] + CAVALIER_K * verts[:, 1]
+        v_local[:, 2] = -verts[:, 1]
+    else:
+        basis = np.vstack([right_ax, up_ax, view_dir])
+        v_local = _mat3_mul_pts(verts, basis)
 
     if cancel_check and cancel_check():
         raise ProjectionCancelled()

@@ -207,6 +207,21 @@ def _place_views_at_scale(
     if "iso" in views and not iso_side_right:
         slots["iso"] = iso_slot if isinstance(iso_slot, tuple) else (0, 2)
 
+    # Place "cavalier" (Caballera IRAM 4540) and "section" (Corte A-A) in unoccupied slots
+    if "cavalier" in views:
+        used_slots = {slots[k] for k in views if k in slots}
+        cav_cands = (
+            [(2, 2), (0, 2), (2, 0), (0, 0), (3, 1), (3, 2)]
+            if standard.upper() == "ISO"
+            else [(0, 2), (2, 2), (0, 0), (2, 0), (3, 1), (3, 0)]
+        )
+        for cand in cav_cands:
+            if cand not in used_slots:
+                slots["cavalier"] = cand
+                break
+        else:
+            slots["cavalier"] = (4, 0)
+
     # Place "section" (Corte A-A) in an unoccupied slot (or next column)
     if "section" in views:
         used_slots = {slots[k] for k in views if k in slots}
@@ -256,7 +271,7 @@ def _place_views_at_scale(
     for k, v, (c, r) in active_items:
         vw = v.width * scale
         vh = v.height * scale
-        if k in ("iso", "section"):
+        if k in ("iso", "cavalier", "section"):
             px = col_x[c] + (col_w[c] - vw) * 0.5
             py = row_y[r] + (row_h[r] - vh) * 0.5
         else:

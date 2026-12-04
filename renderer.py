@@ -339,7 +339,7 @@ def _draw_placed_view(
             box_h=6.0,
         )
 
-    if cfg.show_dimensions and v.name != "iso":
+    if cfg.show_dimensions and v.name not in ("iso", "cavalier"):
         if v.width > 0.05:
             _draw_arrow_dim(
                 p,

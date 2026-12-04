@@ -13,9 +13,11 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
   - **Autoguardado por pestaña** configurable desde *Ajustes → General e Interfaz* (activar/desactivar, intervalo `1–60 min`, respaldos en `autosave/` y opción de actualizar también el `.cota3d` ya guardado).
 - **Ajustes instantáneos por diferencia (Delta-Only Apply):**
   - `apply_app_settings()` ahora detecta exactamente qué opción cambió y actualiza **solo** ese subsistema, evitando reconstruir hojas de estilo Qt ni limpiar caché de manera innecesaria.
-- **UX de Pestañas e Íconos Vectoriales HiDPI:**
-  - Botón **`+`** estilo navegador ubicado pegado inmediatamente al lado de las pestañas abiertas (con `⧉ Duplicar` a la derecha).
-  - Íconos vectoriales monocromo nítidos en **2× HiDPI** (`Buscar`, `Restaurar`, `Colapsar panel`, `+`, `Cerrar`) con estilos dedicados sin padding que eliminan por completo el recorte anterior.
+- **Vista Caballera (IRAM 4540) + UX de Panel y Pestañas:**
+  - Nueva proyección **Caballera (`45°`, reducción `0.5`)** tanto para sólidos CAD (`OCP`/`FreeCAD`) como para mallas 3D (`.STL`/`.OBJ`/`.3MF`/`.GLB`/`.KN5`), ubicable junto a *Isométrica* y *Corte A-A*.
+  - Botón **`+`** en barra compacta dinámica (`_CompactTabBar`): acompaña automáticamente al ancho real de las pestañas (con *eliding* limpio en nombres largos y desplazamiento en overflow) sin bloquear ni superponerse jamás a ninguna pestaña abierta.
+  - Íconos vectoriales monocromo nítidos en **2× HiDPI** (`Buscar`, `Restaurar`, flechas y botones `↺` naranja de cada parámetro sin depender de glifos del sistema ni recorte por padding).
+  - **Clic medio en encabezado de sección:** hacer clic con la rueda sobre el título de cualquier bloque del panel lateral restaura **toda esa sección** a valores de fábrica sin colapsarla.
   - **29 acciones** personalizables en *Ajustes → Atajos de teclado* (sumando `Guardar proyecto` `Ctrl+S` y `Guardar como...` `Ctrl+Shift+S`).
 
 ### Artefactos incluidos (`release/v1.2.0/`)
