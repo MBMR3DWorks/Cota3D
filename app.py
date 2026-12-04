@@ -19,6 +19,7 @@ import math
 import sys
 import threading
 import traceback
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -55,6 +56,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QInputDialog,
+    QKeySequenceEdit,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -131,6 +133,41 @@ else:
     ASSETS_DIR = os.path.join(APP_DIR, "assets")
     LOGO_PNG_PATH = os.path.join(ASSETS_DIR, "logo_256.png")
 APP_VERSION = "1.0.1"
+HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
+    ("open_file", "Archivo", "Abrir modelo 3D", "Ctrl+O"),
+    ("print_plan", "Archivo", "Imprimir plano 1:1", "Ctrl+P"),
+    ("export_pdf", "Archivo", "Exportar PDF vectorial 1:1", "Ctrl+E"),
+    ("export_png300", "Archivo", "Exportar PNG 300 DPI", "Ctrl+Shift+E"),
+    ("export_svg", "Archivo", "Exportar SVG (hoja actual)", ""),
+    ("new_tab", "Pestañas y Comparar", "Nueva pestaña vacía", "Ctrl+T"),
+    ("dup_tab", "Pestañas y Comparar", "Duplicar pestaña actual", "Ctrl+Shift+T"),
+    ("close_tab", "Pestañas y Comparar", "Cerrar pestaña actual", "Ctrl+W"),
+    ("toggle_compare", "Pestañas y Comparar", "Activar/desactivar Comparar", "Ctrl+M"),
+    ("zoom_in", "Vista y Lienzo", "Acercar zoom", "Ctrl++"),
+    ("zoom_out", "Vista y Lienzo", "Alejar zoom", "Ctrl+-"),
+    ("fit_view", "Vista y Lienzo", "Ajustar vista al plano", "Ctrl+0"),
+    ("toggle_mosaic", "Vista y Lienzo", "Alternar Mosaico / Hoja individual", "Ctrl+Shift+M"),
+    ("toggle_hud", "Vista y Lienzo", "Mostrar/ocultar Info / Coords", "Ctrl+I"),
+    ("prev_page", "Vista y Lienzo", "Hoja anterior (vista individual)", "PgUp"),
+    ("next_page", "Vista y Lienzo", "Hoja siguiente (vista individual)", "PgDown"),
+    ("tool_measure", "Acotación", "Herramienta Acotar (3 clics)", "Ctrl+D"),
+    ("tool_radial", "Acotación", "Herramienta Ø / R (IRAM 4513)", "Ctrl+R"),
+    ("toggle_cotas", "Acotación", "Mostrar/ocultar panel Cotas Manuales", "Ctrl+L"),
+    ("undo_dim", "Acotación", "Deshacer cambio de cota", "Ctrl+Z"),
+    ("redo_dim", "Acotación", "Rehacer cota", "Ctrl+Y"),
+    ("search_params", "Interfaz", "Buscar propiedad en panel lateral", "Ctrl+F"),
+    ("toggle_sidebar", "Interfaz", "Mostrar/ocultar panel lateral", "Ctrl+B"),
+    ("reset_all_params", "Interfaz", "Restaurar todos los parámetros a fábrica", ""),
+    ("toggle_theme", "Interfaz", "Alternar tema claro / oscuro", "Ctrl+Shift+L"),
+    ("open_help", "Interfaz", "Abrir Ayuda y Acerca de Cota3D", "F1"),
+]
+
+
+def _strip_accents(text: str) -> str:
+    nfd = unicodedata.normalize("NFD", str(text or ""))
+    return "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn").lower()
+
+
 FACTORY_PREFS: Dict[str, Any] = {
     "views": {"top": True, "front": True, "right": True, "left": False, "bottom": False, "back": False, "iso": True},
     "standard": 0,
@@ -683,6 +720,13 @@ QPushButton#sectionHeader[paramState="modified"]:checked {
     color: #f97316;
     font-weight: 700;
 }
+QLabel[paramFlash="on"], QCheckBox[paramFlash="on"], QPushButton[paramFlash="on"] {
+    background-color: #f97316;
+    color: #ffffff;
+    border-radius: 3px;
+    padding: 1px 4px;
+    font-weight: 700;
+}
 QFrame#tabStripBar {
     background-color: #181a1d;
     border: none;
@@ -1070,6 +1114,13 @@ QPushButton#sectionHeader[paramState="modified"]:checked {
     color: #ea580c;
     font-weight: 700;
 }
+QLabel[paramFlash="on"], QCheckBox[paramFlash="on"], QPushButton[paramFlash="on"] {
+    background-color: #ea580c;
+    color: #ffffff;
+    border-radius: 3px;
+    padding: 1px 4px;
+    font-weight: 700;
+}
 QFrame#tabStripBar {
     background-color: #eef1f5;
     border: none;
@@ -1279,6 +1330,13 @@ class CollapsibleSection(QFrame):
 
     def is_expanded(self) -> bool:
         return self.btn_header.isChecked()
+
+    def set_expanded(self, expanded: bool):
+        changed = (bool(expanded) != self.btn_header.isChecked())
+        self.btn_header.setChecked(bool(expanded))
+        self._apply_state(bool(expanded))
+        if changed:
+            self.toggled.emit(self.key, bool(expanded))
 
 
 # ---------------------------------------------------------------------------
@@ -1513,6 +1571,130 @@ class EditDimensionDialog(QDialog):
 
 
 # ---------------------------------------------------------------------------
+# Sidebar Property Search & Hotkey Editor Dialogs
+# ---------------------------------------------------------------------------
+
+class ParamSearchDialog(QDialog):
+    """Orca Slicer-style quick property search popup for sidebar controls."""
+
+    def __init__(self, items: List[Tuple[str, str, str, QWidget, str]], parent=None):
+        super().__init__(parent)
+        self._items = items
+        self.selected_entry: Optional[Tuple[str, str, QWidget]] = None
+        self.setWindowTitle("Buscar propiedad")
+        self.resize(470, 390)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(8)
+
+        lbl_hint = QLabel("Escribí el nombre o palabra clave del parámetro y hacé clic para ir directo a él:")
+        lbl_hint.setWordWrap(True)
+        lbl_hint.setStyleSheet("color: #8b949e; font-size: 11px;")
+        lay.addWidget(lbl_hint)
+
+        self.ed_query = QLineEdit()
+        self.ed_query.setPlaceholderText("Ej: escala, solape, grosor, ángulo, corte, grilla, rótulo...")
+        self.ed_query.textChanged.connect(self._apply_filter)
+        self.ed_query.returnPressed.connect(self._accept_current)
+        self.ed_query.installEventFilter(self)
+        lay.addWidget(self.ed_query)
+
+        self.list_results = QListWidget()
+        self.list_results.itemClicked.connect(lambda _it: self._accept_current())
+        self.list_results.itemActivated.connect(lambda _it: self._accept_current())
+        lay.addWidget(self.list_results, 1)
+
+        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btns.button(QDialogButtonBox.Ok).setText("Ir a parámetro")
+        btns.button(QDialogButtonBox.Cancel).setText("Cerrar")
+        btns.accepted.connect(self._accept_current)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+
+        self._apply_filter("")
+        self.ed_query.setFocus()
+
+    def eventFilter(self, obj: QObject, ev: QEvent) -> bool:
+        if obj is self.ed_query and ev.type() == QEvent.KeyPress:
+            key = ev.key()
+            if key in (Qt.Key_Down, Qt.Key_Up) and self.list_results.count() > 0:
+                row = self.list_results.currentRow()
+                nxt = (row + 1 if key == Qt.Key_Down else row - 1) % self.list_results.count()
+                self.list_results.setCurrentRow(nxt)
+                return True
+        return super().eventFilter(obj, ev)
+
+    def _apply_filter(self, txt: str):
+        q = _strip_accents(txt.strip())
+        self.list_results.clear()
+        for idx, (skey, stitle, pname, target_w, kw) in enumerate(self._items):
+            haystack = _strip_accents(f"{stitle} {pname} {kw}")
+            if not q or all(tok in haystack for tok in q.split()):
+                it = QListWidgetItem(f"{stitle}  ›  {pname}")
+                it.setData(Qt.UserRole, idx)
+                self.list_results.addItem(it)
+        if self.list_results.count() > 0:
+            self.list_results.setCurrentRow(0)
+
+    def _accept_current(self):
+        it = self.list_results.currentItem()
+        if it is None:
+            return
+        idx = it.data(Qt.UserRole)
+        if 0 <= idx < len(self._items):
+            skey, _stitle, pname, target_w, _kw = self._items[idx]
+            self.selected_entry = (skey, pname, target_w)
+            self.accept()
+
+
+class _EditHotkeyDialog(QDialog):
+    """Capture a custom key combination for any Cota3D action."""
+
+    def __init__(self, action_label: str, current_seq: str, default_seq: str, parent=None):
+        super().__init__(parent)
+        self._default_seq = default_seq
+        self.result_seq = current_seq
+        self.setWindowTitle("Editar atajo de teclado")
+        self.setFixedWidth(380)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        lbl = QLabel(f"Acción: <b>{action_label}</b>")
+        lbl.setWordWrap(True)
+        lay.addWidget(lbl)
+
+        self.seq_edit = QKeySequenceEdit(QKeySequence(current_seq) if current_seq else QKeySequence())
+        lay.addWidget(self.seq_edit)
+
+        lbl_def = QLabel(f"Valor de fábrica: <code>{default_seq or '(Sin asignar)'}</code>")
+        lbl_def.setStyleSheet("color: #8b949e; font-size: 11px;")
+        lay.addWidget(lbl_def)
+
+        row_tools = QHBoxLayout()
+        btn_clr = QPushButton("Sin asignar")
+        btn_clr.clicked.connect(lambda: self.seq_edit.setKeySequence(QKeySequence()))
+        btn_def = QPushButton("↺ Usar de fábrica")
+        btn_def.clicked.connect(lambda: self.seq_edit.setKeySequence(QKeySequence(self._default_seq) if self._default_seq else QKeySequence()))
+        row_tools.addWidget(btn_clr)
+        row_tools.addWidget(btn_def)
+        lay.addLayout(row_tools)
+
+        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btns.button(QDialogButtonBox.Ok).setText("Guardar atajo")
+        btns.button(QDialogButtonBox.Cancel).setText("Cancelar")
+        btns.accepted.connect(self._on_ok)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+        self.seq_edit.setFocus()
+
+    def _on_ok(self):
+        self.result_seq = self.seq_edit.keySequence().toString(QKeySequence.PortableText)
+        self.accept()
+
+
+# ---------------------------------------------------------------------------
 # Help Center & About Dialog ("Ayuda y Acerca de Cota3D")
 # ---------------------------------------------------------------------------
 
@@ -1610,13 +1792,15 @@ class AboutDialog(QDialog):
         _add_section_header("3. Barra del Lienzo, Pestañas, Comparativa y Acotación (IRAM 4513)")
         _add_body(
             "• <b>Pestañas de proyecto (Ctrl+T / ⧉ Duplicar):</b> Trabajá en múltiples planos o variantes dentro de la misma ventana. Duplicar una pestaña comparte el modelo 3D en memoria sin volver a cargarlo ni consumir RAM adicional.<br>"
-            "• <b>Comparar:</b> Abre la vista dividida lado a lado entre la pestaña activa (A) y otra pestaña (B) con <b>zoom y paneo sincronizados</b> más una tabla comparativa en tiempo real con diferencias (Δ mm y %) de dimensiones y cotas manuales.<br>"
+            "• <b>Comparar:</b> Abre la vista dividida lado a lado alineada entre la pestaña activa (A) y otra pestaña (B) con <b>zoom y paneo sincronizados</b> más una tabla comparativa en tiempo real con diferencias (Δ mm y %) de dimensiones y cotas manuales.<br>"
+            "• <b>Lupa 🔍 (Buscar propiedad) y Atajos Editables:</b> Hacé clic en la lupa de <i>PROPIEDADES</i> (o presioná <b>Ctrl+F</b>) para saltar al instante a cualquier parámetro con resaltado intermitente, y personalizá todos los atajos desde la pestaña <i>Atajos y Controles</i>.<br>"
             "• <b>Navegación y vista:</b> <b>Ajustar vista</b> encuadra el plano completo; <b>Vista: Mosaico / Hoja individual</b> alterna entre ver todas las hojas o recorrer una por una con <b>&lt; Anterior</b> / <b>Siguiente &gt;</b>.<br>"
             "• <b>Info / Coords:</b> Activa el visor flotante con datos del modelo (archivo, formato, piezas activas, triángulos/vértices, BBox, escala) y coordenadas en tiempo real del cursor (<i>Hoja</i>, <i>Global</i> y <i>Relativa</i> desde el último clic).<br>"
             "• <b>Acotar (3 clics):</b> <b>Clic 1 (P1)</b> → <b>Clic 2 (P2)</b> → <b>Clic 3</b> para ubicar la línea de cota afuera. Mantené <b>Ctrl</b> para imán OSNAP (centro, vértice o arista) y <b>Shift</b> para restringir a 0° / 90°. Clic derecho reinicia la cota actual.<br>"
             "• <b>Ø / R (IRAM 4513):</b> Pasá el mouse sobre cualquier círculo o esquina redondeada para resaltarlo; <b>Clic 1</b> fija el arco/agujero y <b>Clic 2</b> ubica el brazo de lectura. <b>Clic derecho</b> antes del 2do clic alterna entre diámetro (<b>Ø</b>) y radio (<b>R</b>).<br>"
             "• <b>Cancelar sin salir con Esc:</b> Mientras medís con <i>Acotar</i> o <i>Ø / R</i>, el <b>1er Esc</b> cancela la cota en curso y el <b>2do Esc</b> sale de la herramienta. Además, el doble clic en el lienzo queda deshabilitado mientras acotás para que no pierdas el zoom ni el foco."
         )
+        _add_help_img("help_comparar.png")
         _add_help_img("help_acotar.png")
 
         _add_section_header("4. Panel Derecho «Cotas Manuales» y Edición Directa")
@@ -1638,7 +1822,7 @@ class AboutDialog(QDialog):
         scroll_guide.setWidget(guide_w)
         self.tabs.addTab(scroll_guide, "Guía completa")
 
-        # ---- Tab 2: Atajos y Controles ----
+        # ---- Tab 2: Atajos y Controles (editor de hotkeys + controles del mouse) ----
         scroll_keys = QScrollArea()
         scroll_keys.setWidgetResizable(True)
         keys_w = QWidget()
@@ -1646,19 +1830,49 @@ class AboutDialog(QDialog):
         k_lay.setContentsMargins(16, 14, 16, 14)
         k_lay.setSpacing(10)
 
+        lbl_hk_hdr = QLabel("<b>Atajos de teclado personalizables</b> — Hacé doble clic sobre cualquier acción para editar su combinación de teclas (o usá los botones de abajo):")
+        lbl_hk_hdr.setWordWrap(True)
+        lbl_hk_hdr.setStyleSheet("font-size: 11.5px;")
+        k_lay.addWidget(lbl_hk_hdr)
+
+        self.tbl_hotkeys = QTableWidget(0, 4)
+        self.tbl_hotkeys.setHorizontalHeaderLabels(["Categoría", "Acción", "Atajo actual", "Fábrica"])
+        self.tbl_hotkeys.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl_hotkeys.setSelectionBehavior(QTableWidget.SelectRows)
+        self.tbl_hotkeys.setSelectionMode(QTableWidget.SingleSelection)
+        self.tbl_hotkeys.verticalHeader().setVisible(False)
+        self.tbl_hotkeys.verticalHeader().setDefaultSectionSize(23)
+        self.tbl_hotkeys.setMinimumHeight(250)
+        hk_hdr = self.tbl_hotkeys.horizontalHeader()
+        hk_hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hk_hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        hk_hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hk_hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.tbl_hotkeys.cellDoubleClicked.connect(lambda _r, _c: self._on_edit_selected_hotkey())
+        k_lay.addWidget(self.tbl_hotkeys, 1)
+
+        row_hk_btns = QHBoxLayout()
+        btn_hk_edit = QPushButton("Editar atajo...")
+        btn_hk_edit.clicked.connect(self._on_edit_selected_hotkey)
+        btn_hk_clear = QPushButton("Quitar atajo")
+        btn_hk_clear.clicked.connect(self._on_clear_selected_hotkey)
+        btn_hk_reset_one = QPushButton("↺ Restaurar seleccionado")
+        btn_hk_reset_one.clicked.connect(self._on_reset_selected_hotkey)
+        btn_hk_reset_all = QPushButton("↺ Restaurar todos a fábrica")
+        btn_hk_reset_all.clicked.connect(self._on_reset_all_hotkeys)
+        row_hk_btns.addWidget(btn_hk_edit)
+        row_hk_btns.addWidget(btn_hk_clear)
+        row_hk_btns.addWidget(btn_hk_reset_one)
+        row_hk_btns.addStretch(1)
+        row_hk_btns.addWidget(btn_hk_reset_all)
+        k_lay.addLayout(row_hk_btns)
+        self._refresh_hotkeys_table()
+
         lbl_keys = QLabel(
-            "<h3>Atajos de teclado</h3>"
+            "<h3>Controles fijos del mouse y modificadores</h3>"
             "<table cellspacing='6' cellpadding='5' width='100%'>"
-            "<tr><td><b>Esc</b></td><td>Cancela carga/proyección en curso; si estás midiendo, cancela la cota actual (2do Esc sale de la herramienta).</td></tr>"
-            "<tr><td><b>Ctrl + Z</b></td><td>Deshacer último cambio en cotas manuales (hasta 50 pasos).</td></tr>"
-            "<tr><td><b>Ctrl + Y</b> / <b>Ctrl + Shift + Z</b></td><td>Rehacer cota deshecha.</td></tr>"
-            "<tr><td><b>Supr (Delete)</b></td><td>Borrar la cota seleccionada en la lista <i>Cotas Manuales</i>.</td></tr>"
-            "<tr><td><b>Ctrl + P</b></td><td>Imprimir plano directamente en escala real 1:1.</td></tr>"
-            "<tr><td><b>Ctrl + T</b></td><td>Abrir una nueva pestaña de trabajo en el lienzo.</td></tr>"
-            "<tr><td><b>Ctrl + B</b></td><td>Mostrar u ocultar el panel lateral izquierdo de propiedades.</td></tr>"
-            "</table><br>"
-            "<h3>Controles del mouse y modificadores</h3>"
-            "<table cellspacing='6' cellpadding='5' width='100%'>"
+            "<tr><td><b>Esc</b></td><td>Cancela carga/proyección en curso o medición activa (2do Esc sale de Acotar / Ø-R).</td></tr>"
+            "<tr><td><b>Supr (Delete)</b></td><td>Borra la cota seleccionada en la lista <i>Cotas Manuales</i>.</td></tr>"
             "<tr><td><b>Rueda del mouse</b></td><td>Zoom centrado en la posición del cursor.</td></tr>"
             "<tr><td><b>Clic izquierdo + arrastrar</b></td><td>Desplazar el lienzo (paneo) o mover grips azules/verdes de una cota.</td></tr>"
             "<tr><td><b>Doble clic en el lienzo</b></td><td>Ajustar plano completo en pantalla (desactivado mientras acotás para no perder foco).</td></tr>"
@@ -1676,7 +1890,6 @@ class AboutDialog(QDialog):
         lbl_keys.setTextFormat(Qt.RichText)
         lbl_keys.setStyleSheet("font-size: 11.5px; line-height: 1.45;")
         k_lay.addWidget(lbl_keys)
-        k_lay.addStretch(1)
         scroll_keys.setWidget(keys_w)
         self.tabs.addTab(scroll_keys, "Atajos y Controles")
 
@@ -1828,6 +2041,104 @@ class AboutDialog(QDialog):
             cfg["log_level"] = new_lvl
             save_app_config(cfg)
         self._refresh_log_ui_state()
+
+    def _get_hotkeys_map(self) -> Dict[str, str]:
+        p = self.parent()
+        if p is not None and hasattr(p, "_hotkeys"):
+            return dict(p._hotkeys)
+        cfg = load_app_config()
+        raw = cfg.get("hotkeys", {}) if isinstance(cfg.get("hotkeys"), dict) else {}
+        return {aid: str(raw.get(aid, dseq)) for aid, _c, _l, dseq in HOTKEY_DEFS}
+
+    def _apply_hotkey_update(self, action_id: str, new_seq: str):
+        p = self.parent()
+        if p is not None and hasattr(p, "set_hotkey"):
+            p.set_hotkey(action_id, new_seq)
+        else:
+            cfg = load_app_config()
+            hk = cfg.get("hotkeys", {}) if isinstance(cfg.get("hotkeys"), dict) else {}
+            hk[action_id] = new_seq
+            cfg["hotkeys"] = hk
+            save_app_config(cfg)
+        self._refresh_hotkeys_table()
+
+    def _refresh_hotkeys_table(self):
+        if not hasattr(self, "tbl_hotkeys"):
+            return
+        cur_map = self._get_hotkeys_map()
+        self.tbl_hotkeys.setRowCount(len(HOTKEY_DEFS))
+        for r, (aid, cat, label, dseq) in enumerate(HOTKEY_DEFS):
+            cur_s = cur_map.get(aid, dseq)
+            it_cat = QTableWidgetItem(cat)
+            it_act = QTableWidgetItem(label)
+            it_act.setData(Qt.UserRole, aid)
+            it_cur = QTableWidgetItem(cur_s or "—")
+            it_def = QTableWidgetItem(dseq or "—")
+            it_cur.setTextAlignment(Qt.AlignCenter)
+            it_def.setTextAlignment(Qt.AlignCenter)
+            if cur_s != dseq:
+                it_cur.setForeground(QColor(249, 115, 22))
+                f = it_cur.font()
+                f.setBold(True)
+                it_cur.setFont(f)
+            self.tbl_hotkeys.setItem(r, 0, it_cat)
+            self.tbl_hotkeys.setItem(r, 1, it_act)
+            self.tbl_hotkeys.setItem(r, 2, it_cur)
+            self.tbl_hotkeys.setItem(r, 3, it_def)
+
+    def _selected_hotkey_row(self) -> Optional[Tuple[str, str, str]]:
+        row = self.tbl_hotkeys.currentRow()
+        if not (0 <= row < len(HOTKEY_DEFS)):
+            return None
+        aid, _cat, label, dseq = HOTKEY_DEFS[row]
+        return aid, label, dseq
+
+    def _on_edit_selected_hotkey(self):
+        sel = self._selected_hotkey_row()
+        if sel is None:
+            return
+        aid, label, dseq = sel
+        cur_map = self._get_hotkeys_map()
+        dlg = _EditHotkeyDialog(label, cur_map.get(aid, dseq), dseq, self)
+        if dlg.exec() == QDialog.Accepted:
+            new_seq = dlg.result_seq
+            if new_seq:
+                norm_new = QKeySequence(new_seq).toString(QKeySequence.PortableText)
+                conflict = next(
+                    ((o_id, o_lbl) for o_id, _c, o_lbl, o_def in HOTKEY_DEFS if o_id != aid and cur_map.get(o_id, o_def) == norm_new),
+                    None,
+                )
+                if conflict is not None:
+                    ans = QMessageBox.question(
+                        self, "Atajo ya asignado",
+                        f"La combinación «{norm_new}» ya está asignada a «{conflict[1]}».\n¿Reasignarla a «{label}»?",
+                        QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+                    )
+                    if ans != QMessageBox.Yes:
+                        return
+                    self._apply_hotkey_update(conflict[0], "")
+                new_seq = norm_new
+            self._apply_hotkey_update(aid, new_seq)
+
+    def _on_clear_selected_hotkey(self):
+        sel = self._selected_hotkey_row()
+        if sel is not None:
+            self._apply_hotkey_update(sel[0], "")
+
+    def _on_reset_selected_hotkey(self):
+        sel = self._selected_hotkey_row()
+        if sel is not None:
+            self._apply_hotkey_update(sel[0], sel[2])
+
+    def _on_reset_all_hotkeys(self):
+        p = self.parent()
+        if p is not None and hasattr(p, "reset_all_hotkeys"):
+            p.reset_all_hotkeys()
+        else:
+            cfg = load_app_config()
+            cfg["hotkeys"] = {aid: dseq for aid, _c, _l, dseq in HOTKEY_DEFS}
+            save_app_config(cfg)
+        self._refresh_hotkeys_table()
 
     def _on_open_logs_dir(self):
         os.makedirs(LOG_DIR, exist_ok=True)
@@ -2543,6 +2854,19 @@ class BlueprintCanvas(QWidget):
         self.zoom = min(avail_w / max(sw, 1.0), avail_h / max(sh, 1.0))
         self.pan_x = (self.width() - sw * self.zoom) * 0.5
         self.pan_y = (self.height() - sh * self.zoom) * 0.5
+        self._need_fit = False
+        self.update()
+        self._emit_viewport()
+
+    def zoom_by(self, factor: float):
+        if self.layout_data is None:
+            return
+        old_zoom = max(self.zoom, 1e-6)
+        new_zoom = max(0.15, min(30.0, old_zoom * factor))
+        cx, cy = self.width() * 0.5, self.height() * 0.5
+        self.pan_x = cx - (cx - self.pan_x) * (new_zoom / old_zoom)
+        self.pan_y = cy - (cy - self.pan_y) * (new_zoom / old_zoom)
+        self.zoom = new_zoom
         self._need_fit = False
         self.update()
         self._emit_viewport()
@@ -3269,6 +3593,15 @@ class MainWindow(QMainWindow):
         self._rot_reset_btns: List[QPushButton] = []
         self._rot_name_labels: List[QLabel] = []
 
+        raw_hk = self.app_cfg.get("hotkeys", {}) if isinstance(self.app_cfg.get("hotkeys"), dict) else {}
+        self._hotkeys: Dict[str, str] = {aid: str(raw_hk.get(aid, dseq)) for aid, _c, _l, dseq in HOTKEY_DEFS}
+        self._hotkey_shortcuts: List[QShortcut] = []
+        self._flash_target: Optional[QWidget] = None
+        self._flash_step: int = 0
+        self._flash_timer = QTimer(self)
+        self._flash_timer.setInterval(160)
+        self._flash_timer.timeout.connect(self._on_flash_tick)
+
         self._tabs: List[TabState] = []
         self._active_tab_idx: int = 0
         self._next_tab_id: int = 1
@@ -3309,6 +3642,7 @@ class MainWindow(QMainWindow):
         self._proj_debounce.timeout.connect(self._start_projection)
 
         self._build_ui()
+        self._apply_hotkeys()
         self._restore_ui_prefs()
         self._create_initial_tab()
         self._refresh_param_indicators()
@@ -3513,6 +3847,7 @@ class MainWindow(QMainWindow):
         if not self.isMaximized():
             self.app_cfg["window_size"] = [self.width(), self.height()]
         self.app_cfg["sections_expanded"] = {k: sec.is_expanded() for k, sec in self.sections.items()}
+        self.app_cfg["hotkeys"] = dict(self._hotkeys)
         p = self._collect_profile_prefs()
         p["show_hud"] = self.btn_hud.isChecked()
         p["mosaic_mode"] = self.btn_mode_mosaic.isChecked()
@@ -3603,7 +3938,6 @@ class MainWindow(QMainWindow):
         # Direct Native Print Button
         self.btn_print = QPushButton("Imprimir")
         self.btn_print.setEnabled(False)
-        self.btn_print.setShortcut("Ctrl+P")
         self.btn_print.setToolTip("Imprimir directamente en escala exacta 1:1 (Ctrl+P)")
         self.btn_print.clicked.connect(self._on_print_dialog)
         top_bar.addWidget(self.btn_print)
@@ -3694,6 +4028,14 @@ class MainWindow(QMainWindow):
         lbl_sb.setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.8px; color: #7c8594;")
         sb_hdr_lay.addWidget(lbl_sb, 1)
 
+        self.btn_search_params = QPushButton("🔍")
+        self.btn_search_params.setObjectName("flatBtn")
+        self.btn_search_params.setFixedSize(24, 24)
+        self.btn_search_params.setToolTip("Buscar propiedad en el panel (Ctrl+F)")
+        self.btn_search_params.setCursor(Qt.PointingHandCursor)
+        self.btn_search_params.clicked.connect(self._on_search_params)
+        sb_hdr_lay.addWidget(self.btn_search_params)
+
         self.btn_reset_all_params = QPushButton("↺")
         self.btn_reset_all_params.setObjectName("flatBtn")
         self.btn_reset_all_params.setFixedSize(24, 24)
@@ -3706,7 +4048,6 @@ class MainWindow(QMainWindow):
         self.btn_collapse_sb = QPushButton("‹")
         self.btn_collapse_sb.setObjectName("flatBtn")
         self.btn_collapse_sb.setFixedSize(26, 24)
-        self.btn_collapse_sb.setShortcut("Ctrl+B")
         self.btn_collapse_sb.setToolTip("Ocultar panel lateral (Ctrl+B)")
         self.btn_collapse_sb.setCursor(Qt.PointingHandCursor)
         self.btn_collapse_sb.clicked.connect(self._toggle_sidebar)
@@ -3989,9 +4330,9 @@ class MainWindow(QMainWindow):
             FACTORY_PREFS["cal_y"],
         )
 
-        btn_cal_help = QPushButton("Calibrar con regla (50 mm)...")
-        btn_cal_help.clicked.connect(self._on_calibrate_printer)
-        lay_page.addWidget(btn_cal_help, 8, 0, 1, 2)
+        self.btn_cal_help = QPushButton("Calibrar con regla (50 mm)...")
+        self.btn_cal_help.clicked.connect(self._on_calibrate_printer)
+        lay_page.addWidget(self.btn_cal_help, 8, 0, 1, 2)
         sec_page.content_layout.addLayout(lay_page)
 
         # 6) Title Block IRAM 4508 (Collapsible)
@@ -4230,7 +4571,6 @@ class MainWindow(QMainWindow):
             + ctrl_container.findChildren(QSlider)
         ):
             self._reset_filter.block_wheel(w_blk)
-        self._reset_filter.block_wheel(self.cmb_compare_tab) if hasattr(self, "cmb_compare_tab") else None
         self._register_default_resets()
         scroll.setWidget(ctrl_container)
         splitter.addWidget(self.sidebar_panel)
@@ -4264,7 +4604,6 @@ class MainWindow(QMainWindow):
         self.btn_new_tab = QPushButton("+")
         self.btn_new_tab.setObjectName("flatBtn")
         self.btn_new_tab.setFixedSize(26, 24)
-        self.btn_new_tab.setShortcut("Ctrl+T")
         self.btn_new_tab.setToolTip("Nueva pestaña vacía (Ctrl+T)")
         self.btn_new_tab.clicked.connect(self._on_new_tab)
         tab_strip_lay.addWidget(self.btn_new_tab)
@@ -4355,6 +4694,43 @@ class MainWindow(QMainWindow):
 
         right_lay.addWidget(nav_frame)
 
+        # Full-width aligned Compare header bar (placed ABOVE both canvases so plans align at identical Y)
+        self.compare_header_bar = QFrame()
+        self.compare_header_bar.setObjectName("compareHeaderBar")
+        cmp_hdr_lay = QHBoxLayout(self.compare_header_bar)
+        cmp_hdr_lay.setContentsMargins(10, 4, 10, 4)
+        cmp_hdr_lay.setSpacing(8)
+
+        self.lbl_compare_a = QLabel("A: Plano 1")
+        self.lbl_compare_a.setStyleSheet("font-weight: 700; color: #3b82f6; padding-right: 4px;")
+        cmp_hdr_lay.addWidget(self.lbl_compare_a)
+        cmp_hdr_lay.addWidget(QLabel("↔   Comparar con B:"))
+
+        self.cmb_compare_tab = QComboBox()
+        self.cmb_compare_tab.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_compare_tab.setMinimumContentsLength(14)
+        self.cmb_compare_tab.currentIndexChanged.connect(lambda _=0: self._refresh_compare_view())
+        cmp_hdr_lay.addWidget(self.cmb_compare_tab, 1)
+
+        self.chk_sync_view = QCheckBox("Sincronizar zoom/paneo")
+        self.chk_sync_view.setChecked(True)
+        cmp_hdr_lay.addWidget(self.chk_sync_view)
+
+        btn_fit_both = QPushButton("Alinear ambos")
+        btn_fit_both.setObjectName("flatBtn")
+        btn_fit_both.setToolTip("Ajustar vista y alinear exactamente ambos planos A y B")
+        btn_fit_both.clicked.connect(self._on_fit_both_compare)
+        cmp_hdr_lay.addWidget(btn_fit_both)
+
+        btn_close_cmp = QPushButton("✕")
+        btn_close_cmp.setObjectName("flatBtn")
+        btn_close_cmp.setFixedSize(22, 22)
+        btn_close_cmp.setToolTip("Cerrar vista comparativa")
+        btn_close_cmp.clicked.connect(lambda: self.btn_compare.setChecked(False))
+        cmp_hdr_lay.addWidget(btn_close_cmp)
+        self.compare_header_bar.hide()
+        right_lay.addWidget(self.compare_header_bar)
+
         self.workspace_vsplit = QSplitter(Qt.Vertical)
         self.workspace_vsplit.setHandleWidth(2)
 
@@ -4369,44 +4745,12 @@ class MainWindow(QMainWindow):
         self.canvas.viewport_changed.connect(lambda z, px, py: self._on_viewport_sync(self.canvas, z, px, py))
         self.compare_hsplit.addWidget(self.canvas)
 
-        # Right side-by-side compare canvas pane
-        self.compare_pane = QWidget()
-        cmp_lay = QVBoxLayout(self.compare_pane)
-        cmp_lay.setContentsMargins(0, 0, 0, 0)
-        cmp_lay.setSpacing(0)
-
-        cmp_hdr = QFrame()
-        cmp_hdr.setObjectName("compareHeaderBar")
-        cmp_hdr_lay = QHBoxLayout(cmp_hdr)
-        cmp_hdr_lay.setContentsMargins(8, 4, 8, 4)
-        cmp_hdr_lay.setSpacing(6)
-        cmp_hdr_lay.addWidget(QLabel("Comparar con (B):"))
-
-        self.cmb_compare_tab = QComboBox()
-        self.cmb_compare_tab.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.cmb_compare_tab.setMinimumContentsLength(12)
-        self.cmb_compare_tab.currentIndexChanged.connect(lambda _=0: self._refresh_compare_view())
-        cmp_hdr_lay.addWidget(self.cmb_compare_tab, 1)
-
-        self.chk_sync_view = QCheckBox("Sincronizar zoom/paneo")
-        self.chk_sync_view.setChecked(True)
-        cmp_hdr_lay.addWidget(self.chk_sync_view)
-
-        btn_close_cmp = QPushButton("✕")
-        btn_close_cmp.setObjectName("flatBtn")
-        btn_close_cmp.setFixedSize(22, 22)
-        btn_close_cmp.setToolTip("Cerrar vista comparativa")
-        btn_close_cmp.clicked.connect(lambda: self.btn_compare.setChecked(False))
-        cmp_hdr_lay.addWidget(btn_close_cmp)
-        cmp_lay.addWidget(cmp_hdr)
-
+        # Right side-by-side compare canvas (exact same top Y coordinate as left canvas!)
         self.compare_canvas = BlueprintCanvas()
         self.compare_canvas.read_only = True
         self.compare_canvas.viewport_changed.connect(lambda z, px, py: self._on_viewport_sync(self.compare_canvas, z, px, py))
-        cmp_lay.addWidget(self.compare_canvas, 1)
-
-        self.compare_pane.hide()
-        self.compare_hsplit.addWidget(self.compare_pane)
+        self.compare_canvas.hide()
+        self.compare_hsplit.addWidget(self.compare_canvas)
         self.compare_hsplit.setSizes([1, 1])
         self.workspace_vsplit.addWidget(self.compare_hsplit)
 
@@ -4507,11 +4851,7 @@ class MainWindow(QMainWindow):
         cotas_inner.addWidget(btn_clear_all_c)
         cotas_lay.addLayout(cotas_inner, 1)
 
-        # Global Undo/Redo shortcuts for custom dimensions + Delete (Supr) in list
-        self.sc_undo = QShortcut(QKeySequence("Ctrl+Z"), self)
-        self.sc_undo.activated.connect(self._on_undo_dim)
-        self.sc_redo = QShortcut(QKeySequence("Ctrl+Y"), self)
-        self.sc_redo.activated.connect(self._on_redo_dim)
+        # Fixed list Delete + Cancel Esc (all other customizable shortcuts managed by _apply_hotkeys)
         self.sc_redo_alt = QShortcut(QKeySequence("Ctrl+Shift+Z"), self)
         self.sc_redo_alt.activated.connect(self._on_redo_dim)
         self.sc_del_cota = QShortcut(QKeySequence(Qt.Key_Delete), self.list_cotas)
@@ -5127,15 +5467,219 @@ class MainWindow(QMainWindow):
     def _on_toggle_compare(self, checked: bool):
         if checked and len(self._tabs) < 2:
             self._on_duplicate_tab(switch_to_new=False)
-        self.compare_pane.setVisible(checked)
+        self.compare_header_bar.setVisible(checked)
+        self.compare_canvas.setVisible(checked)
         self.compare_summary_frame.setVisible(checked)
         if checked:
             self._populate_compare_selector()
             self._refresh_compare_view()
-            self.compare_hsplit.setSizes([1, 1])
-            self._set_status("Modo Comparar activo: analizá diferencias gráficas y de medición entre pestañas.")
+            w_tot = max(400, self.compare_hsplit.width())
+            self.compare_hsplit.setSizes([w_tot // 2, w_tot - w_tot // 2])
+            QTimer.singleShot(25, self._sync_compare_after_layout)
+            self._set_status("Modo Comparar activo: ambos planos alineados horizontal y verticalmente.")
         else:
             self._set_status("Modo Comparar desactivado.")
+
+    def _sync_compare_after_layout(self):
+        if not self.btn_compare.isChecked():
+            return
+        w_tot = max(400, self.compare_hsplit.width())
+        self.compare_hsplit.setSizes([w_tot // 2, w_tot - w_tot // 2])
+        if self.chk_sync_view.isChecked() and self.canvas.layout_data is not None and self.compare_canvas.layout_data is not None:
+            self.canvas.fit_view()
+
+    def _on_fit_both_compare(self):
+        self._refresh_compare_view()
+        self._syncing_vp = True
+        try:
+            if self.canvas.layout_data is not None:
+                self.canvas.fit_view()
+            if self.compare_canvas.layout_data is not None:
+                self.compare_canvas.fit_view()
+        finally:
+            self._syncing_vp = False
+
+    # ------------------------------------------------------------------
+    # Orca-style Property Search (🔍 + auto-expand + scroll + blink)
+    # ------------------------------------------------------------------
+
+    def _build_param_search_catalog(self) -> List[Tuple[str, str, str, QWidget, str]]:
+        sec_titles = {k: sec._title for k, sec in self.sections.items()}
+        kw_map = {
+            "views": "ortograficas frente planta perfil iso ansi iram diedro",
+            "page": "escala papel a4 a3 hoja tiling solape separacion impresora regla calibracion",
+            "section": "corte seccion plano x y z porcentaje mm",
+            "title_block": "rotulo iram 4508 formato autor proyecto fecha",
+            "lines": "grosores iram 4502 aristas visibles ocultas cota texto espesor",
+            "style": "tema blueprint blanco oscuro grilla cotas unidad mm cm in eje vertical malla angulo facetas",
+        }
+        items: List[Tuple[str, str, str, QWidget, str]] = []
+        items.append(("parts", sec_titles.get("parts", "Piezas / Cuerpos"), "Piezas / Cuerpos y Dimensiones", self.lbl_dims, "piezas cuerpos dimensiones solidos"))
+        for b in self._param_bindings:
+            extra = kw_map.get(b.section_key, "")
+            items.append((b.section_key, sec_titles.get(b.section_key, b.section_key), b.display_name, b.label_widget, extra))
+        for i, lbl in enumerate(self._rot_name_labels):
+            ax = ("X", "Y", "Z")[i]
+            items.append(("rotation", sec_titles.get("rotation", "Rotación"), f"Rotación Eje {ax} (±90°)", lbl, "rotacion girar 90 grados eje"))
+        items.append(("page", sec_titles.get("page", "Escala, Hoja y Auto-Tiling"), "Calibrar con regla (50 mm)...", self.btn_cal_help, "regla calibrar impresora 50mm"))
+        items.append(("title_block", sec_titles.get("title_block", "Rótulo Técnico"), "Editar datos del rótulo...", self.btn_edit_tb, "rotulo encabezado autor institucion fecha calendario"))
+        return items
+
+    def _on_search_params(self):
+        if not self.sidebar_visible:
+            self._toggle_sidebar()
+        dlg = ParamSearchDialog(self._build_param_search_catalog(), self)
+        if dlg.exec() == QDialog.Accepted and dlg.selected_entry is not None:
+            skey, pname, target_w = dlg.selected_entry
+            self._focus_and_flash_param(skey, target_w, pname)
+
+    def _focus_and_flash_param(self, section_key: str, target_w: QWidget, display_name: str):
+        if not self.sidebar_visible:
+            self._toggle_sidebar()
+        sec = self.sections.get(section_key)
+        if sec is not None and not sec.is_expanded():
+            sec.set_expanded(True)
+        QApplication.processEvents()
+        self.sidebar_scroll.ensureWidgetVisible(target_w, 20, 48)
+        self._start_flash_widget(target_w)
+        self._set_status(f"Parámetro ubicado: «{display_name}».")
+
+    def _start_flash_widget(self, widget: QWidget):
+        self._flash_timer.stop()
+        if self._flash_target is not None:
+            self._flash_target.setProperty("paramFlash", "off")
+            self._repolish(self._flash_target)
+        self._flash_target = widget
+        self._flash_step = 0
+        widget.setProperty("paramFlash", "on")
+        self._repolish(widget)
+        self._flash_timer.start()
+
+    def _on_flash_tick(self):
+        w = self._flash_target
+        if w is None:
+            self._flash_timer.stop()
+            return
+        self._flash_step += 1
+        if self._flash_step >= 6:
+            self._flash_timer.stop()
+            w.setProperty("paramFlash", "off")
+            self._repolish(w)
+            self._flash_target = None
+            self._refresh_param_indicators()
+            return
+        on = (self._flash_step % 2 == 0)
+        w.setProperty("paramFlash", "on" if on else "off")
+        self._repolish(w)
+
+    # ------------------------------------------------------------------
+    # Customizable Hotkeys Engine
+    # ------------------------------------------------------------------
+
+    def _on_zoom_in(self):
+        self.canvas.zoom_by(1.2)
+
+    def _on_zoom_out(self):
+        self.canvas.zoom_by(1.0 / 1.2)
+
+    def _make_hotkey_callback(self, fn):
+        def _cb():
+            fw = QApplication.focusWidget()
+            if isinstance(fw, (QLineEdit, QSpinBox, QDoubleSpinBox, QDateEdit, QKeySequenceEdit)):
+                # Only guard unmodified single-key presses while editing text/numbers
+                return
+            fn()
+        return _cb
+
+    def _hotkey_actions_map(self) -> Dict[str, Any]:
+        return {
+            "open_file": self._on_open_dialog,
+            "print_plan": self._on_print_dialog,
+            "export_pdf": self._on_export_pdf,
+            "export_png300": lambda: self._on_export_png(300),
+            "export_svg": self._on_export_svg,
+            "new_tab": self._on_new_tab,
+            "dup_tab": lambda: self._on_duplicate_tab(switch_to_new=True),
+            "close_tab": lambda: self._on_close_tab(self._active_tab_idx),
+            "toggle_compare": lambda: self.btn_compare.toggle(),
+            "zoom_in": self._on_zoom_in,
+            "zoom_out": self._on_zoom_out,
+            "fit_view": lambda: self.canvas.fit_view(),
+            "toggle_mosaic": lambda: self.btn_mode_mosaic.toggle(),
+            "toggle_hud": lambda: self.btn_hud.toggle(),
+            "prev_page": self._on_prev_page,
+            "next_page": self._on_next_page,
+            "tool_measure": lambda: self.btn_measure.toggle(),
+            "tool_radial": lambda: self.btn_radial.toggle(),
+            "toggle_cotas": lambda: self.btn_cotas_panel.toggle(),
+            "undo_dim": self._on_undo_dim,
+            "redo_dim": self._on_redo_dim,
+            "search_params": self._on_search_params,
+            "toggle_sidebar": self._toggle_sidebar,
+            "reset_all_params": self._on_reset_all_to_factory,
+            "toggle_theme": self._toggle_ui_theme,
+            "open_help": self._on_about,
+        }
+
+    def _apply_hotkeys(self):
+        for sc in self._hotkey_shortcuts:
+            try:
+                sc.setEnabled(False)
+                sc.deleteLater()
+            except Exception:
+                pass
+        self._hotkey_shortcuts.clear()
+
+        actions = self._hotkey_actions_map()
+        for aid, _cat, _lbl, dseq in HOTKEY_DEFS:
+            seq = self._hotkeys.get(aid, dseq).strip()
+            fn = actions.get(aid)
+            if not seq or fn is None:
+                continue
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.setContext(Qt.WindowShortcut)
+            has_mod = any(m in seq for m in ("Ctrl", "Alt", "Shift", "Meta")) or seq.startswith("F") or seq in ("PgUp", "PgDown", "Home", "End")
+            sc.activated.connect(fn if has_mod else self._make_hotkey_callback(fn))
+            self._hotkey_shortcuts.append(sc)
+            if aid == "zoom_in" and seq == "Ctrl++":
+                sc_eq = QShortcut(QKeySequence("Ctrl+="), self)
+                sc_eq.setContext(Qt.WindowShortcut)
+                sc_eq.activated.connect(fn)
+                self._hotkey_shortcuts.append(sc_eq)
+        self._update_hotkey_tooltips()
+
+    def _update_hotkey_tooltips(self):
+        hk = self._hotkeys
+        def _fmt(base: str, aid: str) -> str:
+            s = hk.get(aid, "")
+            return f"{base} ({s})" if s else base
+        self.btn_open.setToolTip(_fmt("Abrir modelo 3D (.STEP, .STL, .OBJ, .3MF, .GLB, .KN5)", "open_file"))
+        self.btn_print.setToolTip(_fmt("Imprimir directamente en escala exacta 1:1", "print_plan"))
+        self.btn_new_tab.setToolTip(_fmt("Nueva pestaña vacía", "new_tab"))
+        self.btn_dup_tab.setToolTip(_fmt("Duplicar pestaña actual (comparte el modelo 3D sin RAM extra)", "dup_tab"))
+        self.btn_fit.setToolTip(_fmt("Ajustar plano completo en pantalla", "fit_view"))
+        self.btn_mode_mosaic.setToolTip(_fmt("Alternar entre vista Mosaico completo y Hoja individual", "toggle_mosaic"))
+        self.btn_hud.setToolTip(_fmt("Mostrar metadatos y coordenadas flotantes", "toggle_hud"))
+        self.btn_measure.setToolTip(_fmt("Acotar (3 clics): P1 → P2 → posición (Ctrl=imán, Shift=0°/90°)", "tool_measure"))
+        self.btn_radial.setToolTip(_fmt("Acotar Diámetro (Ø) o Radio (R) IRAM 4513", "tool_radial"))
+        self.btn_cotas_panel.setToolTip(_fmt("Mostrar u ocultar el panel derecho de cotas manuales", "toggle_cotas"))
+        self.btn_compare.setToolTip(_fmt("Comparar lado a lado gráficos y mediciones con otra pestaña", "toggle_compare"))
+        self.btn_collapse_sb.setToolTip(_fmt("Ocultar panel lateral", "toggle_sidebar"))
+        self.btn_edge_expand.setToolTip(_fmt("Mostrar panel lateral", "toggle_sidebar"))
+        self.btn_search_params.setToolTip(_fmt("Buscar propiedad en el panel lateral", "search_params"))
+        self.btn_reset_all_params.setToolTip(_fmt("Restaurar todos los parámetros a valores de fábrica", "reset_all_params"))
+        self.btn_about.setToolTip(_fmt("Ayuda, atajos editables y Acerca de Cota3D", "open_help"))
+
+    def set_hotkey(self, action_id: str, seq: str):
+        self._hotkeys[action_id] = QKeySequence(seq).toString(QKeySequence.PortableText) if seq.strip() else ""
+        self._apply_hotkeys()
+        self._save_all_prefs()
+
+    def reset_all_hotkeys(self):
+        self._hotkeys = {aid: dseq for aid, _c, _l, dseq in HOTKEY_DEFS}
+        self._apply_hotkeys()
+        self._save_all_prefs()
+        self._set_status("Todos los atajos restaurados a valores de fábrica.")
 
     def _populate_compare_selector(self):
         cur_sel_id = self.cmb_compare_tab.currentData()
@@ -5165,6 +5709,8 @@ class MainWindow(QMainWindow):
             return
         self._save_active_tab_state()
         tab_a = self._active_tab()
+        if hasattr(self, "lbl_compare_a"):
+            self.lbl_compare_a.setText(f"A: {tab_a.title if tab_a else '—'}")
         cmp_id = self.cmb_compare_tab.currentData()
         tab_b = self._find_tab_by_id(int(cmp_id)) if cmp_id is not None else None
 

@@ -7,13 +7,18 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 ## [v1.0.1] — 2026-12-04
 
 ### Novedades principales
-- **Indicadores de parámetros modificados (referencia visual a fábrica):**
+- **Indicadores de parámetros modificados y buscador tipo Orca Slicer:**
+  - **Buscador de propiedades (`🔍` / `Ctrl+F`):** popup rápido con filtrado sin tildes; al seleccionar un parámetro, expande automáticamente su bloque colapsable, scrollea hasta el control y lo hace parpadear para ubicarlo al instante.
   - Cada parámetro cambiado respecto del valor de fábrica en el panel lateral izquierdo se marca en **naranja** junto con un botón **`↺` clickeable** para restaurarlo individualmente (además de botón **`↺`** superior en *PROPIEDADES* para restaurar todo a fábrica al instante).
   - Indicador **`●`** en el título de secciones colapsables con parámetros modificados.
-- **Espacio de trabajo Multitab y Modo Comparar:**
+- **Atajos de teclado de fábrica y personalizables (`Atajos y Controles`):**
+  - **26 acciones mapeables** (abrir `Ctrl+O`, imprimir `Ctrl+P`, exportar PDF/PNG/SVG, zoom por teclado `Ctrl++` / `Ctrl+-`, ajustar vista `Ctrl+0`, nueva/duplicar/cerrar pestaña, alternar Modo Comparar, herramientas de acotación, buscador `Ctrl+F`, tema y más).
+  - Editor interactivo dentro de **Ayuda (`?`) → Atajos y Controles** con `QKeySequenceEdit`, detección de conflictos, limpieza individual, restauración por acción o global a fábrica y persistencia en `config.json`.
+- **Espacio de trabajo Multitab y Modo Comparar alineado:**
   - Barra de pestañas arriba del lienzo (`+` / `Ctrl+T` nueva pestaña, `⧉ Duplicar` compartiendo el mismo `LoadedModel` en memoria sin consumir RAM extra, doble clic para renombrar, reordenamiento y cierre).
-  - Botón **Comparar** para abrir vista dividida lado a lado entre la pestaña activa (**A**) y otra pestaña (**B**), con **zoom y paneo sincronizados** más tabla comparativa en vivo con dimensiones globales (`X`, `Y`, `Z`), escala/papel y cotas manuales con diferencia exacta (**`Δ`** y **`%`**).
-- **Mejoras UX, Diagnóstico y Packaging:**
+  - Botón **Comparar** con barra superior única (`CompararHeaderBar`) por encima de ambos lienzos para que **Pestaña A y Pestaña B queden exactamente alineadas en altura (`Y`) y tamaño**, con botón **`Alinear ambos`**, **zoom y paneo sincronizados** más tabla comparativa en vivo con dimensiones globales (`X`, `Y`, `Z`), escala/papel y cotas manuales con diferencia exacta (**`Δ`** y **`%`**).
+- **Guía de Ayuda, UX, Diagnóstico y Packaging:**
+  - **Capturas de la Guía de Ayuda y documentación regeneradas** (`help_interfaz.png`, `help_comparar.png`, `help_acotar.png`, `help_corte.png`, `screenshot_01_step_dark_iram.jpg`, `screenshot_05_about_guide.png`).
   - **Clic medio (rueda)** sobre cualquier parámetro del panel lateral para restaurarlo a su valor de fábrica.
   - **Protección de rueda del mouse** en combos, spinboxes y sliders del panel lateral para scrollear sin alterar valores por accidente.
   - **Nivel de log configurable** (`OFF`, `ERROR`, `WARNING`, `INFO`, `DEBUG`) desde *Acerca de*, con archivos de sesión rotativos por tamaño (`512 KB`) y retención máxima de `10` logs dentro de la carpeta `logs/`.

@@ -64,12 +64,15 @@ Ideal para:
   - **Rótulo técnico editable** (Compacto `14 mm` o IRAM 4508 `22 mm`) con memoria automática entre sesiones, grosores IRAM 4502 configurables y calibración fina de impresora (`X%` / `Y%`).
   - **Exportación e Impresión directa (`Ctrl+P`):** **PDF Vectorial 1:1** (600 DPI), **PNG 300 / 150 DPI** y **SVG Vectorial**.
   - Interfaz moderna con **Modo Oscuro / Modo Claro**, panel lateral colapsable (`Ctrl+B`), HUD flotante (`Info / Coords`), recuadro inicial clickeable y guía rápida integrada (`?`).
-- **Indicadores de parámetros modificados y protección UX:**
+- **Indicadores de parámetros modificados, buscador y protección UX:**
+  - **Buscador de propiedades tipo Orca Slicer (`🔍` / `Ctrl+F`):** filtrá cualquier parámetro por nombre o palabra clave sin importar tildes; al elegirlo, expande su bloque, hace scroll automático y parpadea para ubicarlo al instante.
   - Cada parámetro cambiado respecto al valor de fábrica se marca en **naranja** junto a un botón **`↺` clickeable** para restaurarlo (y botón **`↺`** arriba de *Propiedades* para restaurar todo a fábrica de una vez).
   - Protección de rueda del mouse en el panel lateral y **clic medio** sobre cualquier control para restaurarlo a fábrica.
-- **Espacio de trabajo Multitab y Modo Comparar:**
+- **Atajos de teclado de fábrica y personalizables:**
+  - **26 acciones mapeables** (abrir, imprimir, exportar PDF/PNG/SVG, zoom `Ctrl++` / `Ctrl+-` / `Ctrl+0`, ajustar vista, nueva/duplicar/cerrar pestaña, comparar, acotar, buscar, tema y más) editables en vivo desde **Ayuda (`?`) → Atajos y Controles** con detección de conflictos y guardado automático.
+- **Espacio de trabajo Multitab y Modo Comparar alineado:**
   - Múltiples pestañas dentro del mismo proyecto (`+` `Ctrl+T`, `⧉ Duplicar` compartiendo el modelo 3D sin duplicar RAM, doble clic para renombrar).
-  - **Comparar lado a lado** entre cualquier par de pestañas con **zoom y paneo sincronizados** más tabla en vivo con diferencias (`Δ mm` y `%`) de dimensiones y cotas manuales.
+  - **Comparar lado a lado** con barra superior única (`A vs B`), **planos A y B perfectamente alineados horizontal y verticalmente** (`Alinear ambos`), **zoom y paneo sincronizados** más tabla en vivo con diferencias (`Δ mm` y `%`) de dimensiones y cotas manuales.
 
 ---
 
