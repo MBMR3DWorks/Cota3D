@@ -15,7 +15,7 @@ fi
 
 "$VENV/bin/pyinstaller" --noconfirm --clean "Cota3D.spec"
 
-# Incluir script instalar_icono.sh dentro de la carpeta portable para crear el acceso directo con logo MBMR
+# Incluir script instalar_icono.sh dentro de la carpeta portable para crear el acceso directo con logo MBMR 3D Works
 cat > "dist/Cota3D/instalar_icono.sh" << 'EOF'
 #!/usr/bin/env bash
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,7 +39,7 @@ for desk in "$HOME/Desktop" "$HOME/Escritorio"; do
     fi
 done
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-echo "Listo! Acceso directo Cota3D con ícono MBMR creado en el Menú y Escritorio."
+echo "Listo! Acceso directo Cota3D con ícono MBMR 3D Works creado en el Menú y Escritorio."
 EOF
 chmod +x "dist/Cota3D/instalar_icono.sh"
 

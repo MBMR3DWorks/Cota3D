@@ -1071,7 +1071,7 @@ class TitleBlockDialog(QDialog):
         form.addRow("Formato de rótulo:", self.cmb_style)
 
         self.ed_header = QLineEdit(tb.header)
-        self.ed_header.setPlaceholderText('Ej: E.E.S.T. Nº4 "ING. EMILIO MITRE" o MBMR DESIGN')
+        self.ed_header.setPlaceholderText('Ej: E.E.S.T. Nº4 "ING. EMILIO MITRE" o MBMR 3D Works')
         form.addRow("Encabezado / Institución:", self.ed_header)
 
         self.ed_author = QLineEdit(tb.author)
@@ -1519,8 +1519,13 @@ class AboutDialog(QDialog):
 
         lbl_cred = QLabel(
             "<b>Créditos</b><br>"
-            "Idea original, diseño de producto y dirección técnica: <b>MBMR</b><br>"
-            "Arquitectura, desarrollo e ingeniería de software: <b>Gemini (Antigravity)</b>"
+            "Idea original, diseño de producto, pruebas y dirección técnica: "
+            "<b>MBMR 3D Works (Rodrigo Gelso)</b><br>"
+            "Arquitectura, desarrollo e ingeniería de software: <b>Gemini (Antigravity)</b><br>"
+            "<span style='color: #8c96a6; font-size: 10.5px;'>"
+            "Motor 3D/HLR multipieza (CAD + mallas), acotación interactiva OSNAP, "
+            "exportación vectorial 1:1 (PDF/SVG/PNG/impresión), interfaz multiplataforma "
+            "y compilación automatizada para Windows, Linux y macOS.</span>"
         )
         lbl_cred.setAlignment(Qt.AlignCenter)
         lbl_cred.setWordWrap(True)

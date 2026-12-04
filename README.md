@@ -128,7 +128,7 @@ chmod +x compilar_macos.sh
 
 ## Créditos
 
-- **Idea original, diseño de producto y dirección técnica:** **MBMR**
-- **Arquitectura, desarrollo e ingeniería de software:** **Gemini (Antigravity)**
+- **Idea original, diseño de producto, pruebas y dirección técnica:** **MBMR 3D Works (Rodrigo Gelso)**
+- **Arquitectura, desarrollo e ingeniería de software:** **Gemini (Antigravity)** — diseño e implementación del motor de proyección 3D/HLR multipieza (CAD y mallas), sistema interactivo de acotación con OSNAP, exportación vectorial 1:1 e impresión multi-hoja, interfaz de usuario PySide6, sistema de logs/diagnóstico y pipelines de compilación multiplataforma (Windows, Linux y macOS).
 
 Publicado bajo licencia **MIT**.

@@ -2,7 +2,7 @@
 
 #define MyAppName "Cota3D"
 #define MyAppVersion "1.0"
-#define MyAppPublisher "MBMR"
+#define MyAppPublisher "MBMR 3D Works (Rodrigo Gelso)"
 #define MyAppExeName "Cota3D.exe"
 
 [Setup]
