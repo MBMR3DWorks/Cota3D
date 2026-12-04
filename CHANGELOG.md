@@ -1,0 +1,55 @@
+# Changelog — Cota3D
+
+Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Linux** y **macOS** (*MBMR 3D Works (Rodrigo Gelso)* + *Gemini (Antigravity)*).
+
+---
+
+## [v1.0.1] — 2026-12-04
+
+### Novedades principales
+- **Indicadores de parámetros y Perfiles guardables (estilo Orca Slicer):**
+  - Barra de **Perfiles** en el panel lateral izquierdo (`Guardar`, `+ Nuevo`, `↺ Perfil`, `🗑`) persistida en `config.json`.
+  - Resaltado automático en cada parámetro del panel lateral:
+    - **Naranja (`modified`)** + botón **`↺` clickeable** al modificarse respecto al perfil activo.
+    - **Negrita (`saved`)** + botón **`↺` discreto** cuando el valor distinto de fábrica ya quedó guardado en el perfil activo (volver a fábrica con otro clic en `↺` o clic medio en el control).
+  - Indicadores por sección colapsable (`●` con cambios pendientes / `•` con overrides guardados).
+- **Espacio de trabajo Multitab y Modo Comparar:**
+  - Barra de pestañas arriba del lienzo (`+` / `Ctrl+T` nueva pestaña, `⧉ Duplicar` compartiendo el mismo `LoadedModel` en memoria sin consumir RAM extra, doble clic para renombrar, reordenamiento y cierre).
+  - Botón **Comparar** para abrir vista dividida lado a lado entre la pestaña activa (**A**) y otra pestaña (**B**), con **zoom y paneo sincronizados** más tabla comparativa en vivo con dimensiones globales (`X`, `Y`, `Z`), escala/papel y cotas manuales con diferencia exacta (**`Δ`** y **`%`**).
+- **Mejoras UX, Diagnóstico y Packaging:**
+  - **Clic medio (rueda)** sobre cualquier parámetro del panel lateral para restaurarlo a su valor de fábrica.
+  - **Protección de rueda del mouse** en combos, spinboxes y sliders del panel lateral para scrollear sin alterar valores por accidente.
+  - **Nivel de log configurable** (`OFF`, `ERROR`, `WARNING`, `INFO`, `DEBUG`) desde *Acerca de*, con archivos de sesión rotativos por tamaño (`512 KB`) y retención máxima de `10` logs dentro de la carpeta `logs/`.
+  - Ventana **Acerca de** maximizable (botón maximizar + size grip).
+  - Mensajes de error claros al intentar abrir archivos `.KN5` cifrados a nivel binario o con estructura no estándar.
+  - Créditos y metadata actualizados a **MBMR 3D Works (Rodrigo Gelso)** con detalle técnico de **Gemini (Antigravity)**.
+
+### Artefactos incluidos (`release/v1.0.1/`)
+- `Instalar_Cota3D_v1.0.1.exe` *(Instalador Windows x64)*
+- `Cota3D_v1.0.1_Portable_Win64.zip` *(Portable Windows x64)*
+- `Cota3D_v1.0.1_Linux_x64.tar.gz` *(Portable Linux x64)*
+- `Cota3D_v1.0.1_Linux_Kit.zip` *(Código fuente + instalador para Linux)*
+- `Cota3D_v1.0.1_macOS_AppleSilicon.dmg` *(macOS M1/M2/M3/M4)*
+- `Cota3D_v1.0.1_macOS_Intel.dmg` *(macOS x86_64)*
+- `RELEASE_NOTES.md` y `SHA256SUMS.txt`
+
+---
+
+## [v1.0.0] — 2026-12-03
+
+### Lanzamiento inicial
+- Conversión directa de modelos **CAD** (`.STEP`, `.STP`, `.IGES`, `.IGS`, `.BREP`) vía OpenCASCADE (`cadquery-ocp`) y **mallas 3D** (`.STL`, `.OBJ`, `.3MF`, `.GLB`/`.GLTF`, `.KN5`, `.PLY`) a planos ortográficos a **escala real 1:1**.
+- Vistas ortográficas **ISO (IRAM 4501 — 1er Diedro)** y **ANSI (3er Diedro)** con símbolo vectorial oficial en rótulo, rotación `±90°`, selección individual de piezas y **Corte / Sección `A-A`** interactivo (`%` / `mm`).
+- Sistema completo de acotación técnica **IRAM 4513**: acotación lineal en 3 clics con **OSNAP (`Ctrl`)** y traba ortogonal (`Shift`), **Diámetros (`Ø`) y Radios (`R`)**, grips editables, unidades por cota (`mm`/`cm`/`m`/`in`) y historial `Ctrl+Z`/`Ctrl+Y`.
+- Auto-tiling multi-hoja (`A5` a `A0`, `Carta`, `Oficio`, `Tabloide`) con solape, marcas de registro, barra de calibración `50 mm` y calibración fina de impresora (`X%`/`Y%`).
+- Rótulo editable **IRAM 4508** (Compacto o Técnico con selector de calendario), grosores **IRAM 4502**, exportación vectorial **PDF 1:1**, **SVG**, **PNG** (150/300 DPI) e impresión directa (`Ctrl+P`).
+- Cancelación segura con `Esc`, barra de progreso animada y soporte multiplataforma (**Windows**, **Linux**, **macOS Intel & Apple Silicon**).
+
+### Artefactos incluidos (`release/v1.0.0/`)
+- `Instalar_Cota3D_v1.0.exe`
+- `Cota3D_v1.0_Portable_Win64.zip`
+- `Cota3D_v1.0_Linux_x64.tar.gz`
+- `Cota3D_v1.0_Linux_Kit.zip`
+- `Cota3D_v1.0_macOS_AppleSilicon.dmg`
+- `Cota3D_v1.0_macOS_Intel.dmg`
+- `RELEASE_NOTES.md` y `SHA256SUMS.txt`
