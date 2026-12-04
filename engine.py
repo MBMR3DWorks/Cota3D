@@ -685,6 +685,8 @@ def _load_kn5_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = 
     def read_fmt(fmt: str):
         nonlocal pos
         sz = struct.calcsize(fmt)
+        if pos < 0 or pos + sz > len(data):
+            raise ValueError("Este archivo .KN5 está cifrado a nivel binario o tiene una estructura no estándar y no puede abrirse.")
         vals = struct.unpack_from(fmt, data, pos)
         pos += sz
         return vals
@@ -694,6 +696,8 @@ def _load_kn5_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = 
         (slen,) = read_fmt("<i")
         if slen <= 0:
             return ""
+        if pos + slen > len(data):
+            raise ValueError("Este archivo .KN5 está cifrado a nivel binario o tiene una estructura no estándar y no puede abrirse.")
         s = data[pos : pos + slen].decode("utf-8", errors="replace")
         pos += slen
         return s
@@ -707,15 +711,21 @@ def _load_kn5_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = 
         read_fmt("<i")
 
     (n_tex,) = read_fmt("<i")
+    if n_tex < 0 or n_tex > 100000:
+        raise ValueError("Este archivo .KN5 está cifrado a nivel binario o tiene una estructura no estándar y no puede abrirse.")
     for ti in range(n_tex):
         if (ti & 63) == 0:
             _check_cancel(cancel_check)
         read_fmt("<i")
         read_str()
         (tlen,) = read_fmt("<i")
-        pos += max(0, tlen)
+        if tlen < 0 or pos + tlen > len(data):
+            raise ValueError("Este archivo .KN5 está cifrado a nivel binario o tiene una estructura no estándar y no puede abrirse.")
+        pos += tlen
 
     (n_mat,) = read_fmt("<i")
+    if n_mat < 0 or n_mat > 100000:
+        raise ValueError("Este archivo .KN5 está cifrado a nivel binario o tiene una estructura no estándar y no puede abrirse.")
     for mi in range(n_mat):
         if (mi & 63) == 0:
             _check_cancel(cancel_check)
@@ -758,6 +768,8 @@ def _load_kn5_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = 
                     pos += 64
             (n_verts,) = read_fmt("<i")
             v_stride = 44 if node_class == 2 else 76
+            if n_verts < 0 or pos + n_verts * v_stride > len(data):
+                raise ValueError("Este archivo .KN5 está cifrado a nivel binario o tiene una estructura no estándar y no puede abrirse.")
             if n_verts > 0:
                 raw_v = np.frombuffer(data, dtype=np.uint8, count=n_verts * v_stride, offset=pos).reshape(n_verts, v_stride)
                 verts = raw_v[:, :12].copy().view(np.float32).reshape(n_verts, 3).astype(np.float64)
@@ -766,6 +778,8 @@ def _load_kn5_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = 
                 verts = np.zeros((0, 3), dtype=np.float64)
 
             (n_idx,) = read_fmt("<i")
+            if n_idx < 0 or pos + n_idx * 2 > len(data):
+                raise ValueError("Este archivo .KN5 está cifrado a nivel binario o tiene una estructura no estándar y no puede abrirse.")
             if n_idx > 0:
                 idx = np.frombuffer(data, dtype=np.uint16, count=n_idx, offset=pos).astype(np.int32)
                 pos += n_idx * 2

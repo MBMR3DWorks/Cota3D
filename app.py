@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from PySide6.QtCore import QDate, QEvent, QPointF, QRectF, Qt, QThread, QTimer, QUrl, QtMsgType, Signal, qInstallMessageHandler
+from PySide6.QtCore import QDate, QEvent, QObject, QPointF, QRectF, Qt, QThread, QTimer, QUrl, QtMsgType, Signal, qInstallMessageHandler
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -833,6 +833,45 @@ def title_block_from_dict(d: Dict[str, Any]) -> TitleBlockData:
 
 
 # ---------------------------------------------------------------------------
+# Middle-Click Factory Default Reset Filter
+# ---------------------------------------------------------------------------
+
+class _MiddleClickResetFilter(QObject):
+    """Intercepts middle-click on sidebar controls to restore their factory default cleanly."""
+
+    def __init__(self, parent=None, on_reset=None):
+        super().__init__(parent)
+        self._targets: Dict[QObject, Tuple[str, Any]] = {}
+        self._on_reset = on_reset
+
+    def register(self, widget: QWidget, label: str, reset_fn) -> None:
+        entry = (label, reset_fn)
+        self._targets[widget] = entry
+        widget.installEventFilter(self)
+        if hasattr(widget, "lineEdit"):
+            le = widget.lineEdit()
+            if le is not None:
+                self._targets[le] = entry
+                le.installEventFilter(self)
+        tip = (widget.toolTip() or "").strip()
+        hint = "Clic medio (rueda): restaurar valor de fábrica"
+        if hint not in tip:
+            widget.setToolTip(f"{tip}\n{hint}" if tip else hint)
+
+    def eventFilter(self, obj: QObject, ev: QEvent) -> bool:
+        etype = ev.type()
+        if etype in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease) and obj in self._targets:
+            if getattr(ev, "button", lambda: None)() == Qt.MiddleButton:
+                if etype == QEvent.MouseButtonPress:
+                    label, reset_fn = self._targets[obj]
+                    reset_fn()
+                    if self._on_reset is not None:
+                        self._on_reset(f"{label}: restaurado a valor de fábrica (clic medio).")
+                return True  # Consume both press & release to avoid Linux X11/Wayland middle-paste
+        return False
+
+
+# ---------------------------------------------------------------------------
 # Collapsible Section Widget (remembers expanded/collapsed state)
 # ---------------------------------------------------------------------------
 
@@ -1247,6 +1286,7 @@ class AboutDialog(QDialog):
             "<tr><td><b>Mantener Shift (en Acotar)</b></td><td>Restringe el segundo punto estrictamente a horizontal (0°) o vertical (90°).</td></tr>"
             "<tr><td><b>Clic derecho (en Ø / R)</b></td><td>Alterna el prefijo entre diámetro (<b>Ø</b>) y radio (<b>R</b>) antes de fijar el brazo.</td></tr>"
             "<tr><td><b>Clic derecho (en Acotar 3 clics)</b></td><td>Reinicia los clics de la medición lineal actual.</td></tr>"
+            "<tr><td><b>Clic medio (rueda) sobre un parámetro</b></td><td>Restaura ese control del panel lateral a su valor de fábrica.</td></tr>"
             "<tr><td><b>Doble clic en cota de la lista</b></td><td>Abre el editor para cambiar unidad (<code>mm/cm/m/in</code>) o texto personalizado.</td></tr>"
             "</table>"
         )
@@ -2767,6 +2807,58 @@ class MainWindow(QMainWindow):
                 self._pending_start_proj = False
                 QTimer.singleShot(0, self._start_projection)
 
+    def _register_default_resets(self):
+        rf = self._reset_filter
+        default_views = {"top": True, "front": True, "right": True, "left": False, "bottom": False, "back": False, "iso": True}
+        for key, cb in self.chk_views.items():
+            d_val = default_views.get(key, False)
+            rf.register(cb, f"Vista {cb.text()}", lambda w=cb, v=d_val: w.setChecked(v))
+
+        rf.register(self.cmb_standard, "Norma de proyección", lambda: self.cmb_standard.setCurrentIndex(0))
+        for axis_i, axis_lbl in enumerate(("Rotación X", "Rotación Y", "Rotación Z")):
+            def _reset_one_rot(i=axis_i):
+                self.rot_deg[i] = 0
+                self.lbl_rot_vals[i].setText("0°")
+                self._schedule_projection()
+            rf.register(self.lbl_rot_vals[axis_i], axis_lbl, _reset_one_rot)
+
+        rf.register(self.chk_section, "Activar Corte A-A", lambda: self.chk_section.setChecked(False))
+        rf.register(self.cmb_sec_axis, "Plano de corte", lambda: self.cmb_sec_axis.setCurrentIndex(0))
+        for w_sec in (self.spn_sec_pct, self.spn_sec_mm, self.sld_sec_pos):
+            rf.register(w_sec, "Posición de corte", lambda: self._on_section_pct_changed(50.0))
+
+        rf.register(self.cmb_scale, "Escala", lambda: self.cmb_scale.setCurrentIndex(0))
+        rf.register(self.cmb_paper, "Papel", lambda: self.cmb_paper.setCurrentText("A4"))
+        rf.register(self.cmb_orient, "Orientación", lambda: self.cmb_orient.setCurrentIndex(0))
+        rf.register(self.chk_autotile, "Auto-tiling multi-hoja", lambda: self.chk_autotile.setChecked(True))
+        rf.register(self.spn_overlap, "Solape", lambda: self.spn_overlap.setValue(10.0))
+        rf.register(self.spn_gap, "Separación entre vistas", lambda: self.spn_gap.setValue(18.0))
+        rf.register(self.spn_cal_x, "Calibración impresora X", lambda: self.spn_cal_x.setValue(100.0))
+        rf.register(self.spn_cal_y, "Calibración impresora Y", lambda: self.spn_cal_y.setValue(100.0))
+
+        rf.register(self.cmb_tb_style, "Formato de rótulo", lambda: self.cmb_tb_style.setCurrentIndex(0))
+
+        def _reset_line_preset():
+            self.cmb_line_preset.setCurrentIndex(0)
+            self._on_line_preset_changed(0)
+        rf.register(self.cmb_line_preset, "Preset de grosores IRAM", _reset_line_preset)
+        rf.register(self.spn_vis_w, "Aristas visibles", lambda: self.spn_vis_w.setValue(0.35))
+        rf.register(self.spn_hid_w, "Aristas ocultas", lambda: self.spn_hid_w.setValue(0.18))
+        rf.register(self.spn_dim_w, "Líneas de cota", lambda: self.spn_dim_w.setValue(0.22))
+        rf.register(self.spn_dim_txt, "Tamaño texto cota", lambda: self.spn_dim_txt.setValue(2.6))
+
+        rf.register(self.cmb_theme, "Tema del plano", lambda: self.cmb_theme.setCurrentIndex(0))
+        rf.register(self.chk_hidden, "Líneas ocultas punteadas", lambda: self.chk_hidden.setChecked(True))
+        rf.register(self.chk_grid, "Mostrar grilla técnica", lambda: self.chk_grid.setChecked(True))
+        rf.register(self.spn_grid_step, "Paso de grilla", lambda: self.spn_grid_step.setValue(10.0))
+        rf.register(self.chk_dims, "Cotas generales automáticas", lambda: self.chk_dims.setChecked(True))
+        rf.register(self.cmb_dim_unit, "Unidad de cotas", lambda: self.cmb_dim_unit.setCurrentIndex(0))
+        rf.register(self.chk_cal, "Barra de calibración 50 mm", lambda: self.chk_cal.setChecked(True))
+        rf.register(self.cmb_up, "Eje vertical", lambda: self.cmb_up.setCurrentIndex(0))
+        rf.register(self.cmb_units, "Unidades del archivo", lambda: self.cmb_units.setCurrentIndex(0))
+        for w_cr in (self.spn_crease, self.sld_crease):
+            rf.register(w_cr, "Ángulo aristas malla", lambda: self.spn_crease.setValue(25))
+
     def _save_all_prefs(self):
         self.app_cfg["title_block"] = dataclasses.asdict(self.title_block)
         self.app_cfg["ui_light_mode"] = self.ui_light_mode
@@ -3407,6 +3499,8 @@ class MainWindow(QMainWindow):
         for spn in ctrl_container.findChildren(QDoubleSpinBox) + ctrl_container.findChildren(QSpinBox):
             spn.setMinimumWidth(68)
             spn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._reset_filter = _MiddleClickResetFilter(self, self._set_status)
+        self._register_default_resets()
         scroll.setWidget(ctrl_container)
         splitter.addWidget(self.sidebar_panel)
 
