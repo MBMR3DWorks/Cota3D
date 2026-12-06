@@ -88,7 +88,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from engine import LoadedModel, ProjectedView, ProjectionCancelled, load_model, project_model, project_section
+from engine import (
+    LoadedModel,
+    ProjectedView,
+    ProjectionCancelled,
+    fit_and_validate_circle,
+    load_model,
+    project_model,
+    project_section,
+)
 from layout import (
     BlueprintConfig,
     BlueprintLayout,
@@ -3508,8 +3516,9 @@ class BlueprintCanvas(QWidget):
         self._snap_pts: Optional[np.ndarray] = None       # (N, 2) edge/vertex snap points in canvas mm
         self._snap_segs: Optional[np.ndarray] = None      # (K, 4) [x1, y1, x2, y2] edge segments in canvas mm
         self._snap_centers: Optional[np.ndarray] = None   # (M, 2) circle/hole center snap points in canvas mm
-        self._snap_circles: Optional[np.ndarray] = None   # (C, 4) [cx, cy, r_canvas, is_full] detected circles/arcs
+        self._snap_circles: Optional[np.ndarray] = None   # (C, 7) [cx, cy, r_canvas, is_full, is_hidden, a_start, a_sweep]
         self._hover_circle: Optional[Tuple[float, float, float, bool]] = None
+        self._hover_arc: Optional[Tuple[float, float]] = None
         self._radial_active: Optional[Tuple[float, float, float, str]] = None  # (cx, cy, r_canvas, "diameter"|"radius")
         self._radial_cur_canvas: Optional[Tuple[float, float]] = None
         self._active_snap_screen: Optional[QPointF] = None
@@ -3556,6 +3565,7 @@ class BlueprintCanvas(QWidget):
             self._hover_move_key = ""
             self._radial_active = None
             self._hover_circle = None
+            self._hover_arc = None
             self._ensure_snap_cache()
         self._reset_measure_clicks()
         self._active_snap_screen = None
@@ -3578,6 +3588,7 @@ class BlueprintCanvas(QWidget):
             self._ensure_snap_cache()
         self._radial_active = None
         self._hover_circle = None
+        self._hover_arc = None
         self._radial_cur_canvas = None
         self._active_snap_screen = None
         self._active_snap_kind = ""
@@ -3592,6 +3603,7 @@ class BlueprintCanvas(QWidget):
             self._reset_measure_clicks()
             self._radial_active = None
             self._hover_circle = None
+            self._hover_arc = None
             self._active_snap_screen = None
             self._active_snap_kind = ""
         self._selected_move_keys = []
@@ -3653,12 +3665,38 @@ class BlueprintCanvas(QWidget):
         pts_list = []
         segs_list = []
         centers_list = []
-        circles_list = []
+        circ_ded: Dict[Tuple[int, int, int], Tuple[float, float, float, bool, bool, float, float]] = {}
+        show_hid = bool(getattr(self.config, "show_hidden", True))
+
         for pv in self.layout_data.placed_views:
             v = pv.view
             s = pv.scale
             vis = v.visible_lines
             step = max(1, len(vis) // 15000) if len(vis) > 15000 else 1
+            is_proj_3d = v.name in ("iso", "cavalier")
+
+            det_circles = getattr(v, "detected_circles", None) or []
+            if not is_proj_3d and det_circles:
+                for (cx_m, cy_m, r_m, is_full, is_hid, a_start_m, a_sweep_m) in det_circles:
+                    if is_hid and not show_hid:
+                        continue
+                    r_c = r_m * s
+                    if r_c < 0.12 or r_c > 1500.0:
+                        continue
+                    ccx = pv.x + (cx_m - v.xmin) * s
+                    ccy = pv.y + (v.ymax - cy_m) * s
+                    if is_full:
+                        a_start_c, a_sweep_c = 0.0, 2.0 * math.pi
+                        if not is_hid:
+                            centers_list.append([ccx, ccy])
+                    else:
+                        a_start_c, a_sweep_c = -(a_start_m + a_sweep_m), a_sweep_m
+                    dk = (int(round(ccx * 10.0)), int(round(ccy * 10.0)), int(round(r_c * 10.0)))
+                    prev = circ_ded.get(dk)
+                    cand = (ccx, ccy, r_c, bool(is_full), bool(is_hid), a_start_c, a_sweep_c)
+                    if prev is None or (not cand[4], cand[3], cand[6]) > (not prev[4], prev[3], prev[6]):
+                        circ_ded[dk] = cand
+
             for poly in vis[::step]:
                 if len(poly) < 2:
                     continue
@@ -3668,45 +3706,31 @@ class BlueprintCanvas(QWidget):
                 # Store line segments for edge-snapping
                 seg_arr = np.column_stack([cx[:-1], cy[:-1], cx[1:], cy[1:]])
                 segs_list.append(seg_arr)
-                if len(poly) >= 4:
-                    d_close = math.hypot(cx[0] - cx[-1], cy[0] - cy[-1])
-                    w_b = float(cx.max() - cx.min())
-                    h_b = float(cy.max() - cy.min())
-                    if max(w_b, h_b) >= 0.4 and min(w_b, h_b) >= 0.15:
-                        # Algebraic Kasa circle fit (works on both CAD .STEP curves/4-5pt fillets and .STL/.OBJ polygons!)
-                        xm = float(cx.mean())
-                        ym = float(cy.mean())
-                        x0 = cx - xm
-                        y0 = cy - ym
-                        A = np.column_stack([2.0 * x0, 2.0 * y0, np.ones_like(x0)])
-                        rhs = x0 * x0 + y0 * y0
-                        try:
-                            sol, _, rank, _ = np.linalg.lstsq(A, rhs, rcond=None)
-                            if rank == 3:
-                                a, b, c_val = float(sol[0]), float(sol[1]), float(sol[2])
-                                r2 = c_val + a * a + b * b
-                                if r2 > 0.12:
-                                    r_fit = math.sqrt(r2)
-                                    if 0.35 <= r_fit <= 450.0:
-                                        ccx = xm + a
-                                        ccy = ym + b
-                                        dists = np.hypot(cx - ccx, cy - ccy)
-                                        max_err = float(np.max(np.abs(dists - r_fit)))
-                                        if max_err <= max(0.08, r_fit * 0.045):
-                                            angs = np.sort(np.arctan2(cy - ccy, cx - ccx))
-                                            gaps = np.diff(angs)
-                                            wrap_gap = float(2.0 * math.pi - (angs[-1] - angs[0]))
-                                            max_gap = max(float(gaps.max()) if len(gaps) else 2.0 * math.pi, wrap_gap)
-                                            sweep_rad = 2.0 * math.pi - max_gap
-                                            if sweep_rad >= math.radians(32.0):
-                                                is_full = 1.0 if (d_close < max(0.4, r_fit * 0.14) or sweep_rad > math.radians(300.0)) else 0.0
-                                                circles_list.append([ccx, ccy, r_fit, is_full])
-                                                if is_full > 0.5:
-                                                    centers_list.append([ccx, ccy])
-                        except Exception:
-                            pass
-                    if len(poly) >= 6 and d_close < 0.5 and w_b > 0.6 and h_b > 0.6 and 0.80 <= (w_b / h_b) <= 1.25:
-                        centers_list.append([0.5 * (cx.min() + cx.max()), 0.5 * (cy.min() + cy.max())])
+                if not is_proj_3d and not det_circles and len(poly) >= 4:
+                    d_close_m = math.hypot(float(poly[0, 0] - poly[-1, 0]), float(poly[0, 1] - poly[-1, 1]))
+                    fit = fit_and_validate_circle(poly, is_closed=(d_close_m < 0.05))
+                    if fit is not None:
+                        cx_m, cy_m, r_m, is_full, a_start_m, a_sweep_m = fit
+                        r_c = r_m * s
+                        if 0.12 <= r_c <= 1500.0:
+                            ccx = pv.x + (cx_m - v.xmin) * s
+                            ccy = pv.y + (v.ymax - cy_m) * s
+                            if is_full:
+                                a_start_c, a_sweep_c = 0.0, 2.0 * math.pi
+                                centers_list.append([ccx, ccy])
+                            else:
+                                a_start_c, a_sweep_c = -(a_start_m + a_sweep_m), a_sweep_m
+                            dk = (int(round(ccx * 10.0)), int(round(ccy * 10.0)), int(round(r_c * 10.0)))
+                            prev = circ_ded.get(dk)
+                            cand = (ccx, ccy, r_c, bool(is_full), False, a_start_c, a_sweep_c)
+                            if prev is None or (cand[3], cand[6]) > (prev[3], prev[6]):
+                                circ_ded[dk] = cand
+                    else:
+                        d_close = math.hypot(cx[0] - cx[-1], cy[0] - cy[-1])
+                        w_b = float(cx.max() - cx.min())
+                        h_b = float(cy.max() - cy.min())
+                        if len(poly) >= 6 and d_close < 0.5 and w_b > 0.6 and h_b > 0.6 and 0.80 <= (w_b / h_b) <= 1.25:
+                            centers_list.append([0.5 * (cx.min() + cx.max()), 0.5 * (cy.min() + cy.max())])
 
         if pts_list:
             all_p = np.vstack(pts_list)
@@ -3731,26 +3755,52 @@ class BlueprintCanvas(QWidget):
             _, uidx = np.unique(qc[:, 0] * 1000000 + qc[:, 1], return_index=True)
             self._snap_centers = c_arr[uidx]
 
-        if circles_list:
-            circ_arr = np.array(circles_list, dtype=np.float64)
-            q = np.round(circ_arr[:, :3] * 10.0).astype(np.int64)
-            keys = q[:, 0] * 100000000 + q[:, 1] * 10000 + q[:, 2]
-            _, uidx = np.unique(keys, return_index=True)
-            self._snap_circles = circ_arr[uidx]
+        if circ_ded:
+            self._snap_circles = np.array(
+                [
+                    [cx, cy, rc, 1.0 if full else 0.0, 1.0 if hid else 0.0, ast, asw]
+                    for (cx, cy, rc, full, hid, ast, asw) in circ_ded.values()
+                ],
+                dtype=np.float64,
+            )
 
     def _hit_test_circle(self, gx: float, gy: float) -> Optional[Tuple[float, float, float, bool]]:
         """Find nearest detected circle/arc rim (or center) within pointer tolerance."""
         self._ensure_snap_cache()
         if self._snap_circles is None or len(self._snap_circles) == 0:
+            self._hover_arc = None
             return None
-        tol_mm = max(1.8, 14.0 / max(self.zoom, 0.2))
-        d_center = np.hypot(self._snap_circles[:, 0] - gx, self._snap_circles[:, 1] - gy)
-        d_rim = np.abs(d_center - self._snap_circles[:, 2])
-        score = np.minimum(d_rim, d_center * 1.15)
+        tol_mm = max(0.6, float(self.osnap_radius_px) / max(self.zoom, 0.2))
+        cxs = self._snap_circles[:, 0]
+        cys = self._snap_circles[:, 1]
+        rs = self._snap_circles[:, 2]
+        fulls = self._snap_circles[:, 3] > 0.5
+        hids = self._snap_circles[:, 4]
+        asts = self._snap_circles[:, 5]
+        asws = self._snap_circles[:, 6]
+
+        d_center = np.hypot(cxs - gx, cys - gy)
+        d_rim = np.abs(d_center - rs)
+
+        # For full circles, allow hovering rim or center; for partial arcs, restrict to the actual arc span + endpoints
+        full_score = np.minimum(d_rim, d_center * 1.15)
+        ang = np.arctan2(gy - cys, gx - cxs)
+        rel = (ang - asts) % (2.0 * math.pi)
+        on_arc = (rel <= asws + 0.25) | (rel >= 2.0 * math.pi - 0.25)
+        p1x = cxs + rs * np.cos(asts)
+        p1y = cys + rs * np.sin(asts)
+        p2x = cxs + rs * np.cos(asts + asws)
+        p2y = cys + rs * np.sin(asts + asws)
+        d_end = np.minimum(np.hypot(gx - p1x, gy - p1y), np.hypot(gx - p2x, gy - p2y))
+        arc_score = np.where(on_arc, d_rim, d_end)
+
+        score = np.where(fulls, full_score, arc_score) + 0.35 * hids + 0.0005 * rs
         idx = int(np.argmin(score))
         if score[idx] <= tol_mm:
             row = self._snap_circles[idx]
+            self._hover_arc = (float(row[5]), float(row[6]))
             return float(row[0]), float(row[1]), float(row[2]), bool(row[3] > 0.5)
+        self._hover_arc = None
         return None
 
     def _canvas_mm_to_screen(self, gx: float, gy: float) -> Optional[QPointF]:
@@ -3875,6 +3925,8 @@ class BlueprintCanvas(QWidget):
         self._snap_segs = None
         self._snap_centers = None
         self._snap_circles = None
+        self._hover_circle = None
+        self._hover_arc = None
         self._snap_dirty = bool(layout_data)
         if layout_data and self._drop_hover:
             self._drop_hover = False
@@ -4421,6 +4473,7 @@ class BlueprintCanvas(QWidget):
                         need_upd = True
             elif self._hover_circle is not None:
                 self._hover_circle = None
+                self._hover_arc = None
                 need_upd = True
         if self.measure_mode and self.layout_data is not None:
             pt = self._screen_to_canvas_mm(pos)
@@ -4762,9 +4815,21 @@ class BlueprintCanvas(QWidget):
                 sc = self._canvas_mm_to_screen(cx, cy)
                 r_px = r_c * self.zoom
                 if sc is not None:
-                    p.setPen(QPen(QColor(56, 189, 248), 2.2, Qt.SolidLine))
-                    p.setBrush(QColor(56, 189, 248, 28))
-                    p.drawEllipse(sc, r_px, r_px)
+                    if not is_full and self._hover_arc is not None:
+                        a_start_c, a_sweep_c = self._hover_arc
+                        arc_rect = QRectF(sc.x() - r_px, sc.y() - r_px, 2.0 * r_px, 2.0 * r_px)
+                        p.setPen(QPen(QColor(56, 189, 248, 70), 1.2, Qt.DashLine))
+                        p.setBrush(Qt.NoBrush)
+                        p.drawEllipse(sc, r_px, r_px)
+                        p.setPen(QPen(QColor(56, 189, 248), 2.5, Qt.SolidLine, Qt.RoundCap))
+                        qt_start = int(round(math.degrees(-a_start_c - a_sweep_c) * 16.0))
+                        qt_span = int(round(math.degrees(a_sweep_c) * 16.0))
+                        p.drawArc(arc_rect, qt_start, qt_span)
+                    else:
+                        p.setPen(QPen(QColor(56, 189, 248), 2.2, Qt.SolidLine))
+                        p.setBrush(QColor(56, 189, 248, 28))
+                        p.drawEllipse(sc, r_px, r_px)
+                    p.setPen(QPen(QColor(56, 189, 248), 1.8, Qt.SolidLine))
                     p.drawLine(QPointF(sc.x() - 6, sc.y()), QPointF(sc.x() + 6, sc.y()))
                     p.drawLine(QPointF(sc.x(), sc.y() - 6), QPointF(sc.x(), sc.y() + 6))
                     val_mm = (2.0 * r_c if is_full else r_c) / s_eff

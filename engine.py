@@ -26,6 +26,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -163,6 +164,9 @@ class ProjectedView:
     xmax: float = 0.0
     ymin: float = 0.0
     ymax: float = 0.0
+    # Detected circles & arcs in raw 2D model-view coords:
+    # (cx, cy, r, is_full, is_hidden, a_start_rad_ccw, a_sweep_rad)
+    detected_circles: List[Tuple[float, float, float, bool, bool, float, float]] = field(default_factory=list)
     _cached_vis_path: object = field(default=None, repr=False, compare=False)
     _cached_hid_path: object = field(default=None, repr=False, compare=False)
 
@@ -1197,14 +1201,481 @@ def _extract_mesh_candidate_edges(
     return np.column_stack([u_s[keep], v_s[keep]])
 
 
+def _circumcircle_3pts(
+    p1: np.ndarray,
+    p2: np.ndarray,
+    p3: np.ndarray,
+) -> Optional[Tuple[float, float, float]]:
+    """Exact 2D circumcircle through three points; rejects nearly collinear triples."""
+    ax, ay = float(p1[0]), float(p1[1])
+    bx, by = float(p2[0]), float(p2[1])
+    cx, cy = float(p3[0]), float(p3[1])
+    d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-10:
+        return None
+    a2 = ax * ax + ay * ay
+    b2 = bx * bx + by * by
+    c2 = cx * cx + cy * cy
+    ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d
+    uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d
+    r = math.hypot(ax - ux, ay - uy)
+    if not (0.15 <= r <= 5000.0):
+        return None
+    return ux, uy, r
+
+
+def fit_and_validate_circle(
+    pts: np.ndarray,
+    is_closed: bool = False,
+) -> Optional[Tuple[float, float, float, bool, float, float]]:
+    """
+    Algebraic Kåsa circle fit + monotone angular sweep validator.
+    Works on both analytical CAD curves and CAD/Blender polygonal tessellations
+    while strictly rejecting polygons (<8 sides like hex nuts), organic splines, and corners.
+    Returns (cx, cy, r, is_full, a_start_rad_ccw, a_sweep_rad) or None.
+    """
+    n = len(pts)
+    if n < 4:
+        return None
+    xm = float(pts[:, 0].mean())
+    ym = float(pts[:, 1].mean())
+    x0 = pts[:, 0] - xm
+    y0 = pts[:, 1] - ym
+    A = np.column_stack([2.0 * x0, 2.0 * y0, np.ones_like(x0)])
+    sol, _, rank, _ = np.linalg.lstsq(A, x0 * x0 + y0 * y0, rcond=None)
+    if rank < 3:
+        return None
+    a, b, c_val = float(sol[0]), float(sol[1]), float(sol[2])
+    r2 = c_val + a * a + b * b
+    if r2 <= 0.02:
+        return None
+    r = math.sqrt(r2)
+    if not (0.15 <= r <= 5000.0):
+        return None
+    cx = xm + a
+    cy = ym + b
+    dists = np.hypot(pts[:, 0] - cx, pts[:, 1] - cy)
+    errs = np.abs(dists - r)
+    max_err = float(errs.max())
+    rms_err = float(np.sqrt(np.mean(errs * errs)))
+    if max_err > min(0.08, max(0.015, r * 0.008)):
+        return None
+    if rms_err > min(0.04, max(0.008, r * 0.004)):
+        return None
+
+    angs = np.arctan2(pts[:, 1] - cy, pts[:, 0] - cx)
+    angs_seq = np.append(angs, angs[0]) if is_closed else angs
+    dth = np.diff(angs_seq)
+    dth = (dth + math.pi) % (2.0 * math.pi) - math.pi
+    abs_dth = np.abs(dth)
+    if np.any(abs_dth > math.radians(48.0)):
+        return None
+    sig = dth[abs_dth > 1e-4]
+    if len(sig) < 3:
+        return None
+    if not (np.all(sig > 0.0) or np.all(sig < 0.0)):
+        return None
+    sweep = float(np.sum(abs_dth))
+    if n < 8 and sweep < math.radians(35.0):
+        return None
+    if sweep < math.radians(28.0):
+        return None
+    is_full = bool((is_closed or sweep >= math.radians(315.0)) and n >= 8)
+    if is_closed and not is_full:
+        return None
+    if is_full:
+        a_start, a_sweep = 0.0, 2.0 * math.pi
+    else:
+        a_start = float(angs[0] if sig[0] > 0.0 else angs[-1])
+        a_sweep = min(2.0 * math.pi, sweep)
+    return cx, cy, r, is_full, a_start, a_sweep
+
+
+def _simplify_collinear_2d(
+    pts: np.ndarray,
+    edge_vis: Optional[np.ndarray] = None,
+    is_closed: bool = False,
+    max_perp: float = 1e-3,
+    max_sin: float = 2e-3,
+) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """Collapse collinear mid-face pass-through vertices (e.g. diagonal edges from mesh slicing)."""
+    n = len(pts)
+    if n < 3:
+        return pts, edge_vis
+    res_pts = [pts[0]]
+    res_vis: Optional[List[bool]] = [] if edge_vis is not None and len(edge_vis) >= n - 1 else None
+    last_vis = bool(edge_vis[0]) if res_vis is not None else True
+
+    for i in range(1, n):
+        cur_p = pts[i]
+        next_p = pts[(i + 1) % n] if (i == n - 1 and is_closed) else (pts[i + 1] if i < n - 1 else None)
+        next_v = bool(edge_vis[i]) if (res_vis is not None and i < len(edge_vis)) else last_vis
+        drop = False
+        if next_p is not None and len(res_pts) >= 1:
+            a, b, c = res_pts[-1], cur_p, next_p
+            v1 = b - a
+            v2 = c - b
+            l1 = math.hypot(float(v1[0]), float(v1[1]))
+            l2 = math.hypot(float(v2[0]), float(v2[1]))
+            if l1 > 1e-6 and l2 > 1e-6:
+                cross = abs(float(v1[0] * v2[1] - v1[1] * v2[0]))
+                dot = float(v1[0] * v2[0] + v1[1] * v2[1])
+                if dot > 0.0 and (cross / (l1 * l2)) < max_sin:
+                    lc = math.hypot(float(c[0] - a[0]), float(c[1] - a[1]))
+                    if lc > 1e-9:
+                        perp = abs(float((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0]))) / lc
+                        if perp < max_perp:
+                            drop = True
+        if drop:
+            last_vis = last_vis or next_v
+        else:
+            if res_vis is not None:
+                res_vis.append(last_vis)
+            res_pts.append(cur_p)
+            last_vis = next_v
+
+    if is_closed and len(res_pts) >= 4:
+        # Also check whether index 0 itself was a collinear midpoint between res_pts[-1] and res_pts[1]
+        a, b, c = res_pts[-1], res_pts[0], res_pts[1]
+        v1, v2 = b - a, c - b
+        l1 = math.hypot(float(v1[0]), float(v1[1]))
+        l2 = math.hypot(float(v2[0]), float(v2[1]))
+        if l1 > 1e-6 and l2 > 1e-6:
+            cross = abs(float(v1[0] * v2[1] - v1[1] * v2[0]))
+            dot = float(v1[0] * v2[0] + v1[1] * v2[1])
+            if dot > 0.0 and (cross / (l1 * l2)) < max_sin:
+                lc = math.hypot(float(c[0] - a[0]), float(c[1] - a[1]))
+                if lc > 1e-9 and (abs(float((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0]))) / lc) < max_perp:
+                    res_pts.pop(0)
+                    if res_vis is not None and len(res_vis) >= 2:
+                        first_v = res_vis.pop(0)
+                        res_vis[-1] = bool(res_vis[-1] or first_v)
+
+    if res_vis is not None:
+        if is_closed and len(res_vis) < len(res_pts):
+            res_vis.append(last_vis)
+        ev_out: Optional[np.ndarray] = np.asarray(res_vis[: len(res_pts)], dtype=bool)
+    else:
+        ev_out = None
+    return np.asarray(res_pts, dtype=np.float64), ev_out
+
+
+def _extract_arcs_from_chain(
+    pts: np.ndarray,
+    is_closed: bool = False,
+    edge_vis: Optional[np.ndarray] = None,
+) -> List[Tuple[float, float, float, bool, float, float, float]]:
+    """
+    Extract exact circles or sub-arcs from an ordered 2D polyline chain.
+    Returns list of (cx, cy, r, is_full, a_start, a_sweep, vis_frac).
+    """
+    if len(pts) < 4:
+        return []
+    d = np.hypot(np.diff(pts[:, 0]), np.diff(pts[:, 1]))
+    keep = np.concatenate(([True], d > 1e-5))
+    pts_f = pts[keep]
+    ev_f = edge_vis[keep[1:]] if edge_vis is not None and len(edge_vis) == len(d) else None
+    if is_closed and len(pts_f) >= 2 and math.hypot(pts_f[0, 0] - pts_f[-1, 0], pts_f[0, 1] - pts_f[-1, 1]) < 1e-3:
+        pts_f = pts_f[:-1]
+    pts_f, ev_f = _simplify_collinear_2d(pts_f, edge_vis=ev_f, is_closed=is_closed)
+    n = len(pts_f)
+    if n < 4:
+        return []
+
+    whole = fit_and_validate_circle(pts_f, is_closed=is_closed)
+    if whole is not None:
+        v_frac = float(np.mean(ev_f)) if (ev_f is not None and len(ev_f) > 0) else 1.0
+        cx, cy, r, is_full, a_start, a_sweep = whole
+        return [(cx, cy, r, is_full, a_start, a_sweep, v_frac)]
+
+    found: List[Tuple[float, float, float, bool, float, float, float]] = []
+    if is_closed:
+        pad = min(6, n)
+        work = np.vstack([pts_f, pts_f[:pad]])
+        ev_w = np.concatenate([ev_f, ev_f[:pad]]) if (ev_f is not None and len(ev_f) >= pad) else ev_f
+    else:
+        work = pts_f
+        ev_w = ev_f
+    m = len(work)
+    i = 0
+    while i <= m - 4:
+        cc = _circumcircle_3pts(work[i], work[i + 1], work[i + 2])
+        if cc is None:
+            i += 1
+            continue
+        cx, cy, r = cc
+        tol = min(0.06, max(0.015, r * 0.008))
+        if abs(math.hypot(work[i + 3, 0] - cx, work[i + 3, 1] - cy) - r) > tol:
+            i += 1
+            continue
+        v0 = work[i + 1] - work[i]
+        v1 = work[i + 2] - work[i + 1]
+        v2 = work[i + 3] - work[i + 2]
+        c0 = v0[0] * v1[1] - v0[1] * v1[0]
+        c1 = v1[0] * v2[1] - v1[1] * v2[0]
+        if c0 * c1 <= 0.0:
+            i += 1
+            continue
+        sgn = 1.0 if c0 > 0.0 else -1.0
+        j = i + 4
+        cur_cx, cur_cy, cur_r = cx, cy, r
+        while j < m:
+            if is_closed and (j - i) >= n:
+                break
+            va = work[j - 1] - work[j - 2]
+            vb = work[j] - work[j - 1]
+            if (va[0] * vb[1] - va[1] * vb[0]) * sgn <= 0.0:
+                break
+            if abs(math.hypot(work[j, 0] - cur_cx, work[j, 1] - cur_cy) - cur_r) > min(0.08, max(0.02, cur_r * 0.012)):
+                break
+            j += 1
+            if (j - i) in (5, 8, 12, 20, 32):
+                f2 = fit_and_validate_circle(work[i:j], is_closed=False)
+                if f2 is not None:
+                    cur_cx, cur_cy, cur_r = f2[0], f2[1], f2[2]
+        res = fit_and_validate_circle(work[i:j], is_closed=False)
+        if res is not None:
+            if ev_w is not None and j - 1 <= len(ev_w) and (j - 1) > i:
+                v_frac = float(np.mean(ev_w[i : j - 1]))
+            else:
+                v_frac = 1.0
+            rx, ry, rr, rfull, r_as, r_sw = res
+            found.append((rx, ry, rr, rfull, r_as, r_sw, v_frac))
+            i = j - 1
+        else:
+            i += 1
+    return found
+
+
+def _chain_2d_segments_to_circles(
+    segs: List[np.ndarray],
+    edge_vis: Optional[np.ndarray] = None,
+    include_hidden: bool = False,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> List[Tuple[float, float, float, bool, bool, float, float]]:
+    """Chain disconnected 2D (2,2) segments and extract validated circles & arcs."""
+    if len(segs) < 4:
+        return []
+    arr = np.asarray(segs, dtype=np.float64)
+    if arr.ndim != 3 or arr.shape[1:] != (2, 2):
+        return []
+
+    p0 = np.round(arr[:, 0] * 1000.0).astype(np.int64)
+    p1 = np.round(arr[:, 1] * 1000.0).astype(np.int64)
+    adj: Dict[Tuple[int, int], List[Tuple[int, int, Tuple[int, int]]]] = defaultdict(list)
+    seen_e = set()
+    for i in range(len(arr)):
+        k0 = (int(p0[i, 0]), int(p0[i, 1]))
+        k1 = (int(p1[i, 0]), int(p1[i, 1]))
+        if k0 == k1:
+            continue
+        ek = (k0, k1) if k0 <= k1 else (k1, k0)
+        if ek in seen_e:
+            continue
+        seen_e.add(ek)
+        adj[k0].append((i, 0, k1))
+        adj[k1].append((i, 1, k0))
+
+    used = [False] * len(arr)
+    raw_circs: List[Tuple[float, float, float, bool, bool, float, float]] = []
+    keys = [k for k, v in adj.items() if len(v) != 2] + [k for k, v in adj.items() if len(v) == 2]
+    for step_k, start_k in enumerate(keys):
+        if (step_k & 1023) == 0:
+            _check_cancel(cancel_check)
+        for ei, end_idx, next_k in adj[start_k]:
+            if used[ei]:
+                continue
+            used[ei] = True
+            pts_list = [arr[ei, end_idx], arr[ei, 1 - end_idx]]
+            e_indices = [ei]
+            cur_k = next_k
+            while True:
+                cands = [(nei, nend, nnk) for (nei, nend, nnk) in adj[cur_k] if not used[nei]]
+                if not cands:
+                    break
+                if len(cands) == 1:
+                    nei, nend, nnk = cands[0]
+                else:
+                    vp = pts_list[-1] - pts_list[-2]
+                    npv = math.hypot(float(vp[0]), float(vp[1]))
+                    best = None
+                    best_dot = -2.0
+                    for cand in cands:
+                        vnext = arr[cand[0], 1 - cand[1]] - arr[cand[0], cand[1]]
+                        nnv = math.hypot(float(vnext[0]), float(vnext[1]))
+                        if npv > 1e-9 and nnv > 1e-9:
+                            dot = float(vp[0] * vnext[0] + vp[1] * vnext[1]) / (npv * nnv)
+                            if dot > best_dot:
+                                best_dot = dot
+                                best = cand
+                    if best is None or best_dot < 0.2:
+                        break
+                    nei, nend, nnk = best
+                used[nei] = True
+                pts_list.append(arr[nei, 1 - nend])
+                e_indices.append(nei)
+                cur_k = nnk
+                if cur_k == start_k:
+                    break
+            if len(pts_list) >= 4:
+                pts_arr = np.asarray(pts_list, dtype=np.float64)
+                ev_arr = edge_vis[e_indices] if edge_vis is not None else None
+                for cx, cy, r, is_full, a_start, a_sweep, v_frac in _extract_arcs_from_chain(
+                    pts_arr, is_closed=(cur_k == start_k), edge_vis=ev_arr
+                ):
+                    is_hid = v_frac < 0.35
+                    if is_hid and not include_hidden:
+                        continue
+                    raw_circs.append((cx, cy, r, is_full, is_hid, a_start, a_sweep))
+
+    ded: Dict[Tuple[int, int, int], Tuple[float, float, float, bool, bool, float, float]] = {}
+    for item in raw_circs:
+        cx, cy, r, is_full, is_hid, a_start, a_sweep = item
+        dk = (round(cx * 10.0), round(cy * 10.0), round(r * 10.0))
+        prev = ded.get(dk)
+        if prev is None or (not is_hid, is_full, a_sweep) > (not prev[4], prev[3], prev[6]):
+            ded[dk] = item
+    return list(ded.values())
+
+
+def _detect_mesh_circles_from_edges(
+    v_local: np.ndarray,
+    edges: np.ndarray,
+    edge_vis_mask: np.ndarray,
+    view_name: str,
+    include_hidden: bool = True,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> List[Tuple[float, float, float, bool, bool, float, float]]:
+    """
+    OrcaSlicer-style coplanar edge clustering + exact circle/arc recovery for polygonal meshes.
+    Clusters edges perpendicular to the projection axis by Z depth so overlapping faces at
+    different heights never interfere during polyline chaining.
+    """
+    if view_name in ("iso", "cavalier") or len(edges) < 4:
+        return []
+    _check_cancel(cancel_check)
+
+    ea = v_local[edges[:, 0]]
+    eb = v_local[edges[:, 1]]
+    coplanar = np.abs(ea[:, 2] - eb[:, 2]) < 0.03
+    if not np.any(coplanar):
+        return []
+    e_cop = edges[coplanar]
+    vis_cop = edge_vis_mask[coplanar]
+    if len(e_cop) < 4 or len(e_cop) > 90000:
+        return []
+
+    z_mid = 0.5 * (v_local[e_cop[:, 0], 2] + v_local[e_cop[:, 1], 2])
+    z_ord = np.argsort(z_mid, kind="mergesort")
+    z_s = z_mid[z_ord]
+    breaks = np.nonzero(np.diff(z_s) > 0.04)[0] + 1
+    starts = np.concatenate(([0], breaks))
+    ends = np.concatenate((breaks, [len(z_s)]))
+
+    raw_circs: List[Tuple[float, float, float, bool, bool, float, float]] = []
+    for c_i, (s_idx, e_idx) in enumerate(zip(starts, ends)):
+        if (e_idx - s_idx) < 4:
+            continue
+        if (c_i & 63) == 0:
+            _check_cancel(cancel_check)
+        grp = z_ord[s_idx:e_idx]
+        sub_edges = e_cop[grp]
+        sub_vis = vis_cop[grp]
+        p0_2d = v_local[sub_edges[:, 0], :2]
+        p1_2d = v_local[sub_edges[:, 1], :2]
+        k0_arr = np.round(p0_2d * 1000.0).astype(np.int64)
+        k1_arr = np.round(p1_2d * 1000.0).astype(np.int64)
+
+        adj: Dict[Tuple[int, int], List[Tuple[int, int, Tuple[int, int]]]] = defaultdict(list)
+        seen_e = set()
+        for li in range(len(sub_edges)):
+            k0 = (int(k0_arr[li, 0]), int(k0_arr[li, 1]))
+            k1 = (int(k1_arr[li, 0]), int(k1_arr[li, 1]))
+            if k0 == k1:
+                continue
+            ek = (k0, k1) if k0 <= k1 else (k1, k0)
+            if ek in seen_e:
+                continue
+            seen_e.add(ek)
+            adj[k0].append((li, 0, k1))
+            adj[k1].append((li, 1, k0))
+
+        used = [False] * len(sub_edges)
+        keys = [k for k, v in adj.items() if len(v) != 2] + [k for k, v in adj.items() if len(v) == 2]
+        for start_k in keys:
+            for ei, end_idx, next_k in adj[start_k]:
+                if used[ei]:
+                    continue
+                used[ei] = True
+                pts_list = [
+                    p0_2d[ei] if end_idx == 0 else p1_2d[ei],
+                    p1_2d[ei] if end_idx == 0 else p0_2d[ei],
+                ]
+                e_indices = [ei]
+                cur_k = next_k
+                while True:
+                    cands = [(nei, nend, nnk) for (nei, nend, nnk) in adj[cur_k] if not used[nei]]
+                    if not cands:
+                        break
+                    if len(cands) == 1:
+                        nei, nend, nnk = cands[0]
+                    else:
+                        vp = pts_list[-1] - pts_list[-2]
+                        npv = math.hypot(float(vp[0]), float(vp[1]))
+                        best = None
+                        best_dot = -2.0
+                        for cand in cands:
+                            ci, cend, _ = cand
+                            c_start = p0_2d[ci] if cend == 0 else p1_2d[ci]
+                            c_end = p1_2d[ci] if cend == 0 else p0_2d[ci]
+                            vn = c_end - c_start
+                            nnv = math.hypot(float(vn[0]), float(vn[1]))
+                            if npv > 1e-9 and nnv > 1e-9:
+                                dot = float(vp[0] * vn[0] + vp[1] * vn[1]) / (npv * nnv)
+                                if dot > best_dot:
+                                    best_dot = dot
+                                    best = cand
+                        if best is None or best_dot < 0.2:
+                            break
+                        nei, nend, nnk = best
+                    used[nei] = True
+                    pts_list.append(p1_2d[nei] if nend == 0 else p0_2d[nei])
+                    e_indices.append(nei)
+                    cur_k = nnk
+                    if cur_k == start_k:
+                        break
+                if len(pts_list) >= 4:
+                    pts_arr = np.asarray(pts_list, dtype=np.float64)
+                    ev_arr = sub_vis[e_indices]
+                    for cx, cy, r, is_full, a_start, a_sweep, v_frac in _extract_arcs_from_chain(
+                        pts_arr, is_closed=(cur_k == start_k), edge_vis=ev_arr
+                    ):
+                        is_hid = v_frac < 0.35
+                        if is_hid and not include_hidden:
+                            continue
+                        raw_circs.append((cx, cy, r, is_full, is_hid, a_start, a_sweep))
+
+    ded: Dict[Tuple[int, int, int], Tuple[float, float, float, bool, bool, float, float]] = {}
+    for item in raw_circs:
+        cx, cy, r, is_full, is_hid, a_start, a_sweep = item
+        dk = (round(cx * 10.0), round(cy * 10.0), round(r * 10.0))
+        prev = ded.get(dk)
+        if prev is None or (not is_hid, is_full, a_sweep) > (not prev[4], prev[3], prev[6]):
+            ded[dk] = item
+    return list(ded.values())
+
+
 def _classify_mesh_edges_visibility(
     v_local: np.ndarray,
     faces: np.ndarray,
     edges: np.ndarray,
     grid_res: int = 96,
     cancel_check: Optional[Callable[[], bool]] = None,
-) -> Tuple[List[np.ndarray], List[np.ndarray]]:
+    return_vis_edges: bool = False,
+):
     if len(edges) == 0:
+        if return_vis_edges:
+            return [], [], edges, np.zeros(0, dtype=bool)
         return [], []
 
     p0 = v_local[faces[:, 0]]
@@ -1214,6 +1685,8 @@ def _classify_mesh_edges_visibility(
     occ_mask = cross_z > 1e-8
     if not np.any(occ_mask):
         vis = [v_local[e, :2] for e in edges]
+        if return_vis_edges:
+            return vis, [], edges, np.ones(len(edges), dtype=bool)
         return vis, []
 
     t0 = p0[occ_mask]
@@ -1242,7 +1715,10 @@ def _classify_mesh_edges_visibility(
     valid_e = (np.abs(ea[:, 0] - eb[:, 0]) + np.abs(ea[:, 1] - eb[:, 1])) >= min_edge_len
     ea = ea[valid_e]
     eb = eb[valid_e]
+    edges_valid = edges[valid_e]
     if len(ea) == 0:
+        if return_vis_edges:
+            return [], [], edges_valid, np.zeros(0, dtype=bool)
         return [], []
     mids = 0.5 * (ea + eb)
     gx_e = np.clip(((mids[:, 0] - xmin) / dx * grid_res).astype(np.int32), 0, grid_res - 1)
@@ -1318,6 +1794,8 @@ def _classify_mesh_edges_visibility(
     segs_all = np.stack([ea[:, :2], eb[:, :2]], axis=1)
     vis_lines = list(segs_all[~occluded_mask])
     hid_lines = list(segs_all[occluded_mask])
+    if return_vis_edges:
+        return vis_lines, hid_lines, edges_valid, ~occluded_mask
     return vis_lines, hid_lines
 
 
@@ -1349,9 +1827,14 @@ def _project_mesh_arrays_view(
     if cancel_check and cancel_check():
         raise ProjectionCancelled()
 
-    vis_lines, hid_lines = _classify_mesh_edges_visibility(v_local, faces, edges, cancel_check=cancel_check)
+    vis_lines, hid_lines, edges_valid, edge_vis_mask = _classify_mesh_edges_visibility(
+        v_local, faces, edges, cancel_check=cancel_check, return_vis_edges=True
+    )
     if not include_hidden:
         hid_lines = []
+    det_circles = _detect_mesh_circles_from_edges(
+        v_local, edges_valid, edge_vis_mask, view_name, include_hidden=include_hidden, cancel_check=cancel_check
+    )
 
     return ProjectedView(
         name=view_name,
@@ -1362,6 +1845,7 @@ def _project_mesh_arrays_view(
         xmax=float(v_local[:, 0].max()),
         ymin=float(v_local[:, 1].min()),
         ymax=float(v_local[:, 1].max()),
+        detected_circles=det_circles,
     )
 
 
@@ -1407,9 +1891,14 @@ def _project_mesh_view(
     if cancel_check and cancel_check():
         raise ProjectionCancelled()
 
-    vis_lines, hid_lines = _classify_mesh_edges_visibility(v_local, faces, edges, cancel_check=cancel_check)
+    vis_lines, hid_lines, edges_valid, edge_vis_mask = _classify_mesh_edges_visibility(
+        v_local, faces, edges, cancel_check=cancel_check, return_vis_edges=True
+    )
     if not include_hidden:
         hid_lines = []
+    det_circles = _detect_mesh_circles_from_edges(
+        v_local, edges_valid, edge_vis_mask, view_name, include_hidden=include_hidden, cancel_check=cancel_check
+    )
 
     return ProjectedView(
         name=view_name,
@@ -1420,6 +1909,7 @@ def _project_mesh_view(
         xmax=float(v_local[:, 0].max()),
         ymin=float(v_local[:, 1].min()),
         ymax=float(v_local[:, 1].max()),
+        detected_circles=det_circles,
     )
 
 
@@ -1648,6 +2138,10 @@ def project_section(
     if not lines:
         return None
 
+    det_sec_circles: List[Tuple[float, float, float, bool, bool, float, float]] = []
+    if model.kind != "cad":
+        det_sec_circles = _chain_2d_segments_to_circles(lines, include_hidden=False)
+
     all_pts = np.vstack(lines)
     return ProjectedView(
         name="section",
@@ -1658,4 +2152,5 @@ def project_section(
         xmax=float(all_pts[:, 0].max()),
         ymin=float(all_pts[:, 1].min()),
         ymax=float(all_pts[:, 1].max()),
+        detected_circles=det_sec_circles,
     )
