@@ -28,7 +28,7 @@ fi
 echo "Usando Python: $($PY_BIN --version)"
 mkdir -p "$APP_HOME/assets" "$BIN_DIR" "$DESKTOP_DIR"
 
-cp -f "$SCRIPT_DIR/app.py" "$SCRIPT_DIR/engine.py" "$SCRIPT_DIR/layout.py" "$SCRIPT_DIR/renderer.py" "$APP_HOME/"
+cp -f "$SCRIPT_DIR/app.py" "$SCRIPT_DIR/theme.py" "$SCRIPT_DIR/canvas.py" "$SCRIPT_DIR/dialogs.py" "$SCRIPT_DIR/engine.py" "$SCRIPT_DIR/layout.py" "$SCRIPT_DIR/renderer.py" "$APP_HOME/"
 cp -f "$SCRIPT_DIR/assets/"* "$APP_HOME/assets/" 2>/dev/null || true
 
 if [ ! -d "$APP_HOME/.venv" ]; then

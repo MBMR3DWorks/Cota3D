@@ -1,0 +1,1627 @@
+"""
+canvas.py — High-FPS interactive blueprint preview canvas, snapping, Sims move-mode, and HUD.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QDragEnterEvent,
+    QDropEvent,
+    QFont,
+    QLinearGradient,
+    QPainter,
+    QPen,
+    QPixmap,
+    QWheelEvent,
+)
+from PySide6.QtWidgets import QMenu, QWidget
+
+from engine import fit_and_validate_circle
+from layout import (
+    BlueprintConfig,
+    BlueprintLayout,
+    CustomDimension,
+    ORTHO_VIEWS,
+    PlacedView,
+    SECONDARY_VIEWS,
+    format_dim_value,
+    solve_view_move,
+    validate_view_placement,
+    view_clearance_rect,
+)
+from renderer import render_sheet
+
+# ---------------------------------------------------------------------------
+# 60+ FPS Cached-Pixmap Blueprint Preview Canvas + Floating Metadata/Coords HUD
+# ---------------------------------------------------------------------------
+
+def _find_view_for_point(layout_data: Optional[BlueprintLayout], gx: float, gy: float) -> str:
+    """Return the placed view name containing (gx, gy), or the closest view rect."""
+    if not layout_data or not layout_data.placed_views:
+        return ""
+    for pv in layout_data.placed_views:
+        if (pv.x - 2.0) <= gx <= (pv.x + pv.w + 2.0) and (pv.y - 2.0) <= gy <= (pv.y + pv.h + 2.0):
+            return pv.view.name
+    best_name = ""
+    best_d2 = 1e18
+    for pv in layout_data.placed_views:
+        cx = max(pv.x, min(gx, pv.x + pv.w))
+        cy = max(pv.y, min(gy, pv.y + pv.h))
+        d2 = (gx - cx) ** 2 + (gy - cy) ** 2
+        if d2 < best_d2:
+            best_d2 = d2
+            best_name = pv.view.name
+    return best_name
+
+
+class BlueprintCanvas(QWidget):
+    measurement_added = Signal(object)   # Emits CustomDimension when 3rd click completes
+    measurement_drag_started = Signal()  # Emits right before an existing handle drag begins
+    measurements_changed = Signal()      # Emits when an existing dimension handle was dragged
+    open_file_requested = Signal()       # Emits when user clicks empty drop-zone box
+    viewport_changed = Signal(float, float, float)  # zoom, pan_x, pan_y
+    views_offsets_committed = Signal(object)           # Dict[unit_key, Tuple[total_dx, total_dy]]
+    view_offsets_reset_requested = Signal(object)      # List[unit_key] (empty list = reset all)
+    move_rejected = Signal(str)                        # reason when dropped in red zone
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(480, 400)
+        self.setMouseTracking(True)
+
+        self.read_only: bool = False
+        self._suppress_vp_signal: bool = False
+        self._in_paint: bool = False
+
+        self.layout_data: Optional[BlueprintLayout] = None
+        self.config: BlueprintConfig = BlueprintConfig()
+        self.model_name: str = ""
+        self.model_meta_lines: List[str] = []
+        self.mosaic_mode: bool = True
+        self.current_page: int = 0
+        self.light_ui: bool = False
+        self.show_hud: bool = False
+        self.measure_mode: bool = False
+        self.radial_mode: bool = False
+        self.move_views_mode: bool = False
+
+        # Sims-style interactive view repositioning + multi-select + auto-reflow state
+        self._hover_move_key: str = ""
+        self._selected_move_keys: List[str] = []
+        self._drag_move_keys: List[str] = []
+        self._drag_move_start_canvas: Optional[Tuple[float, float]] = None
+        self._drag_move_delta: Tuple[float, float] = (0.0, 0.0)
+        self._drag_move_valid: bool = True
+        self._drag_move_reason: str = ""
+        self._drag_move_solution: Dict[str, Tuple[float, float]] = {}
+        self._marquee_start: Optional[QPointF] = None
+        self._marquee_cur: Optional[QPointF] = None
+
+        # Configurable canvas UX & performance settings
+        self.zoom_sensitivity: float = 1.15
+        self.invert_zoom: bool = False
+        self.pan_button: str = "left_or_middle"
+        self.osnap_radius_px: int = 14
+        self.osnap_always_on: bool = False
+        self.preview_quality: str = "high"
+        self.tile_cache_limit: int = 48
+        self.fast_pan_aa: bool = False
+        self.ui_language: str = "es"
+
+        self._tile_pixmaps: Dict[int, QPixmap] = {}
+
+        self.zoom: float = 1.0
+        self.pan_x: float = 0.0
+        self.pan_y: float = 0.0
+        self._dragging: bool = False
+        self._last_pos: QPointF = QPointF()
+        self._need_fit: bool = True
+
+        # Interactive 3-click CAD dimension + OSNAP state:
+        #   step 0: waiting P1
+        #   step 1: P1 set, waiting P2
+        #   step 2: P1 & P2 set, moving mouse outward to place extension-line offset (click 3 confirms!)
+        self._meas_p1_canvas: Optional[Tuple[float, float]] = None
+        self._meas_p1_screen: Optional[QPointF] = None
+        self._meas_p2_canvas: Optional[Tuple[float, float]] = None
+        self._meas_p2_screen: Optional[QPointF] = None
+        self._meas_offset_mm: float = 0.0
+        self._meas_cur_canvas: Optional[Tuple[float, float]] = None
+        self._meas_cur_screen: Optional[QPointF] = None
+        # Drag-editing existing custom dimension grips: (dim_idx, handle_kind: "p1"|"p2"|"off")
+        self._drag_dim_handle: Optional[Tuple[int, str]] = None
+        self._drag_dim_moved: bool = False
+        self._hover_dim_handle: Optional[Tuple[int, str]] = None
+        self._snap_pts: Optional[np.ndarray] = None       # (N, 2) edge/vertex snap points in canvas mm
+        self._snap_segs: Optional[np.ndarray] = None      # (K, 4) [x1, y1, x2, y2] edge segments in canvas mm
+        self._snap_centers: Optional[np.ndarray] = None   # (M, 2) circle/hole center snap points in canvas mm
+        self._snap_circles: Optional[np.ndarray] = None   # (C, 7) [cx, cy, r_canvas, is_full, is_hidden, a_start, a_sweep]
+        self._hover_circle: Optional[Tuple[float, float, float, bool]] = None
+        self._hover_arc: Optional[Tuple[float, float]] = None
+        self._radial_active: Optional[Tuple[float, float, float, str]] = None  # (cx, cy, r_canvas, "diameter"|"radius")
+        self._radial_cur_canvas: Optional[Tuple[float, float]] = None
+        self._active_snap_screen: Optional[QPointF] = None
+        self._active_snap_kind: str = ""                  # "center", "vertex", or "edge"
+        self._snap_dirty: bool = False
+        self._drop_hover: bool = False
+
+        self._hover_sheet_info: str = "Hoja: —"
+        self._hover_global_info: str = "Global: —"
+        self._hover_rel_info: str = "Relativa: —"
+
+    def _reset_measure_clicks(self):
+        self._meas_p1_canvas = None
+        self._meas_p1_screen = None
+        self._meas_p2_canvas = None
+        self._meas_p2_screen = None
+        self._meas_offset_mm = 0.0
+        self._meas_cur_canvas = None
+        self._meas_cur_screen = None
+
+    def cancel_active_measurement(self) -> bool:
+        """Cancel an in-progress linear or Ø/R measurement without exiting the tool. Returns True if cancelled."""
+        had_active = (self._meas_p1_canvas is not None) or (self._radial_active is not None)
+        if not had_active:
+            return False
+        self._reset_measure_clicks()
+        self._radial_active = None
+        self._radial_cur_canvas = None
+        self._active_snap_screen = None
+        self._active_snap_kind = ""
+        self.update()
+        return True
+
+    def set_measure_mode(self, enabled: bool):
+        self.measure_mode = enabled
+        if enabled:
+            self.radial_mode = False
+            self.move_views_mode = False
+            self._selected_move_keys = []
+            self._drag_move_keys = []
+            self._drag_move_solution = {}
+            self._marquee_start = None
+            self._marquee_cur = None
+            self._hover_move_key = ""
+            self._radial_active = None
+            self._hover_circle = None
+            self._hover_arc = None
+            self._ensure_snap_cache()
+        self._reset_measure_clicks()
+        self._active_snap_screen = None
+        self._active_snap_kind = ""
+        self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else Qt.ArrowCursor)
+        self.update()
+
+    def set_radial_mode(self, enabled: bool):
+        self.radial_mode = enabled
+        if enabled:
+            self.measure_mode = False
+            self.move_views_mode = False
+            self._selected_move_keys = []
+            self._drag_move_keys = []
+            self._drag_move_solution = {}
+            self._marquee_start = None
+            self._marquee_cur = None
+            self._hover_move_key = ""
+            self._reset_measure_clicks()
+            self._ensure_snap_cache()
+        self._radial_active = None
+        self._hover_circle = None
+        self._hover_arc = None
+        self._radial_cur_canvas = None
+        self._active_snap_screen = None
+        self._active_snap_kind = ""
+        self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else Qt.ArrowCursor)
+        self.update()
+
+    def set_move_views_mode(self, enabled: bool):
+        self.move_views_mode = enabled
+        if enabled:
+            self.measure_mode = False
+            self.radial_mode = False
+            self._reset_measure_clicks()
+            self._radial_active = None
+            self._hover_circle = None
+            self._hover_arc = None
+            self._active_snap_screen = None
+            self._active_snap_kind = ""
+        self._selected_move_keys = []
+        self._drag_move_keys = []
+        self._drag_move_start_canvas = None
+        self._drag_move_delta = (0.0, 0.0)
+        self._drag_move_solution = {}
+        self._marquee_start = None
+        self._marquee_cur = None
+        self._hover_move_key = ""
+        self.setCursor(Qt.ArrowCursor)
+        self.update()
+
+    def cancel_active_move_drag(self) -> bool:
+        if self._drag_move_keys or self._marquee_start is not None:
+            self._drag_move_keys = []
+            self._drag_move_start_canvas = None
+            self._drag_move_delta = (0.0, 0.0)
+            self._drag_move_solution = {}
+            self._marquee_start = None
+            self._marquee_cur = None
+            self.setCursor(Qt.OpenHandCursor if self._hover_move_key else Qt.ArrowCursor)
+            self.update()
+            return True
+        if self._selected_move_keys:
+            self._selected_move_keys = []
+            self.update()
+            return True
+        return False
+
+    def _hit_test_view_key(self, cx: float, cy: float) -> str:
+        """Return secondary view name or '__ortho__' if cursor is over a placed view."""
+        if not self.layout_data or not self.layout_data.placed_views:
+            return ""
+        # Check secondary movable views first so they take precedence near edges
+        for pv in self.layout_data.placed_views:
+            if pv.view.name in SECONDARY_VIEWS:
+                if pv.x - 4.0 <= cx <= pv.x + pv.w + 4.0 and pv.y - 6.0 <= cy <= pv.y + pv.h + 4.0:
+                    return pv.view.name
+        for pv in self.layout_data.placed_views:
+            if pv.view.name in ORTHO_VIEWS:
+                if pv.x - 4.0 <= cx <= pv.x + pv.w + 4.0 and pv.y - 6.0 <= cy <= pv.y + pv.h + 4.0:
+                    return "__ortho__"
+        return ""
+
+    def _ensure_snap_cache(self):
+        if self._snap_dirty:
+            self._build_snap_cache()
+            self._snap_dirty = False
+
+    def _build_snap_cache(self):
+        """Extract lightweight 2D vertex, edge-segment, hole-center & circle/arc snap arrays in virtual poster mm."""
+        self._snap_pts = None
+        self._snap_segs = None
+        self._snap_centers = None
+        self._snap_circles = None
+        if not self.layout_data:
+            return
+        pts_list = []
+        segs_list = []
+        centers_list = []
+        circ_ded: Dict[Tuple[int, int, int], Tuple[float, float, float, bool, bool, float, float]] = {}
+        show_hid = bool(getattr(self.config, "show_hidden", True))
+
+        for pv in self.layout_data.placed_views:
+            v = pv.view
+            s = pv.scale
+            vis = v.visible_lines
+            step = max(1, len(vis) // 15000) if len(vis) > 15000 else 1
+            is_proj_3d = v.name in ("iso", "cavalier")
+
+            det_circles = getattr(v, "detected_circles", None) or []
+            if not is_proj_3d and det_circles:
+                for (cx_m, cy_m, r_m, is_full, is_hid, a_start_m, a_sweep_m) in det_circles:
+                    if is_hid and not show_hid:
+                        continue
+                    r_c = r_m * s
+                    if r_c < 0.12 or r_c > 1500.0:
+                        continue
+                    ccx = pv.x + (cx_m - v.xmin) * s
+                    ccy = pv.y + (v.ymax - cy_m) * s
+                    if is_full:
+                        a_start_c, a_sweep_c = 0.0, 2.0 * math.pi
+                        if not is_hid:
+                            centers_list.append([ccx, ccy])
+                    else:
+                        a_start_c, a_sweep_c = -(a_start_m + a_sweep_m), a_sweep_m
+                    dk = (int(round(ccx * 10.0)), int(round(ccy * 10.0)), int(round(r_c * 10.0)))
+                    prev = circ_ded.get(dk)
+                    cand = (ccx, ccy, r_c, bool(is_full), bool(is_hid), a_start_c, a_sweep_c)
+                    if prev is None or (not cand[4], cand[3], cand[6]) > (not prev[4], prev[3], prev[6]):
+                        circ_ded[dk] = cand
+
+            for poly in vis[::step]:
+                if len(poly) < 2:
+                    continue
+                cx = pv.x + (poly[:, 0] - v.xmin) * s
+                cy = pv.y + (v.ymax - poly[:, 1]) * s
+                pts_list.append(np.array([[cx[0], cy[0]], [cx[-1], cy[-1]]], dtype=np.float64))
+                # Store line segments for edge-snapping
+                seg_arr = np.column_stack([cx[:-1], cy[:-1], cx[1:], cy[1:]])
+                segs_list.append(seg_arr)
+                if not is_proj_3d and not det_circles and len(poly) >= 4:
+                    d_close_m = math.hypot(float(poly[0, 0] - poly[-1, 0]), float(poly[0, 1] - poly[-1, 1]))
+                    fit = fit_and_validate_circle(poly, is_closed=(d_close_m < 0.05))
+                    if fit is not None:
+                        cx_m, cy_m, r_m, is_full, a_start_m, a_sweep_m = fit
+                        r_c = r_m * s
+                        if 0.12 <= r_c <= 1500.0:
+                            ccx = pv.x + (cx_m - v.xmin) * s
+                            ccy = pv.y + (v.ymax - cy_m) * s
+                            if is_full:
+                                a_start_c, a_sweep_c = 0.0, 2.0 * math.pi
+                                centers_list.append([ccx, ccy])
+                            else:
+                                a_start_c, a_sweep_c = -(a_start_m + a_sweep_m), a_sweep_m
+                            dk = (int(round(ccx * 10.0)), int(round(ccy * 10.0)), int(round(r_c * 10.0)))
+                            prev = circ_ded.get(dk)
+                            cand = (ccx, ccy, r_c, bool(is_full), False, a_start_c, a_sweep_c)
+                            if prev is None or (cand[3], cand[6]) > (prev[3], prev[6]):
+                                circ_ded[dk] = cand
+                    else:
+                        d_close = math.hypot(cx[0] - cx[-1], cy[0] - cy[-1])
+                        w_b = float(cx.max() - cx.min())
+                        h_b = float(cy.max() - cy.min())
+                        if len(poly) >= 6 and d_close < 0.5 and w_b > 0.6 and h_b > 0.6 and 0.80 <= (w_b / h_b) <= 1.25:
+                            centers_list.append([0.5 * (cx.min() + cx.max()), 0.5 * (cy.min() + cy.max())])
+
+        if pts_list:
+            all_p = np.vstack(pts_list)
+            q = np.round(all_p * 20.0).astype(np.int64)
+            _, uniq_idx = np.unique(q[:, 0] * 1000000 + q[:, 1], return_index=True)
+            all_p = all_p[uniq_idx]
+            if len(all_p) > 35000:
+                step = len(all_p) // 35000 + 1
+                all_p = all_p[::step]
+            self._snap_pts = all_p
+
+        if segs_list:
+            all_s = np.vstack(segs_list)
+            if len(all_s) > 40000:
+                step = len(all_s) // 40000 + 1
+                all_s = all_s[::step]
+            self._snap_segs = all_s
+
+        if centers_list:
+            c_arr = np.array(centers_list, dtype=np.float64)
+            qc = np.round(c_arr * 20.0).astype(np.int64)
+            _, uidx = np.unique(qc[:, 0] * 1000000 + qc[:, 1], return_index=True)
+            self._snap_centers = c_arr[uidx]
+
+        if circ_ded:
+            self._snap_circles = np.array(
+                [
+                    [cx, cy, rc, 1.0 if full else 0.0, 1.0 if hid else 0.0, ast, asw]
+                    for (cx, cy, rc, full, hid, ast, asw) in circ_ded.values()
+                ],
+                dtype=np.float64,
+            )
+
+    def _hit_test_circle(self, gx: float, gy: float) -> Optional[Tuple[float, float, float, bool]]:
+        """Find nearest detected circle/arc rim (or center) within pointer tolerance."""
+        self._ensure_snap_cache()
+        if self._snap_circles is None or len(self._snap_circles) == 0:
+            self._hover_arc = None
+            return None
+        tol_mm = max(0.6, float(self.osnap_radius_px) / max(self.zoom, 0.2))
+        cxs = self._snap_circles[:, 0]
+        cys = self._snap_circles[:, 1]
+        rs = self._snap_circles[:, 2]
+        fulls = self._snap_circles[:, 3] > 0.5
+        hids = self._snap_circles[:, 4]
+        asts = self._snap_circles[:, 5]
+        asws = self._snap_circles[:, 6]
+
+        d_center = np.hypot(cxs - gx, cys - gy)
+        d_rim = np.abs(d_center - rs)
+
+        # For full circles, allow hovering rim or center; for partial arcs, restrict to the actual arc span + endpoints
+        full_score = np.minimum(d_rim, d_center * 1.15)
+        ang = np.arctan2(gy - cys, gx - cxs)
+        rel = (ang - asts) % (2.0 * math.pi)
+        on_arc = (rel <= asws + 0.25) | (rel >= 2.0 * math.pi - 0.25)
+        p1x = cxs + rs * np.cos(asts)
+        p1y = cys + rs * np.sin(asts)
+        p2x = cxs + rs * np.cos(asts + asws)
+        p2y = cys + rs * np.sin(asts + asws)
+        d_end = np.minimum(np.hypot(gx - p1x, gy - p1y), np.hypot(gx - p2x, gy - p2y))
+        arc_score = np.where(on_arc, d_rim, d_end)
+
+        score = np.where(fulls, full_score, arc_score) + 0.35 * hids + 0.0005 * rs
+        idx = int(np.argmin(score))
+        if score[idx] <= tol_mm:
+            row = self._snap_circles[idx]
+            self._hover_arc = (float(row[5]), float(row[6]))
+            return float(row[0]), float(row[1]), float(row[2]), bool(row[3] > 0.5)
+        self._hover_arc = None
+        return None
+
+    def _canvas_mm_to_screen(self, gx: float, gy: float) -> Optional[QPointF]:
+        """Map virtual poster canvas mm back to screen pixel coords (for snap reticle & preview)."""
+        if not self.layout_data or not self.layout_data.tiles:
+            return None
+        lay = self.layout_data
+        pw, ph = lay.paper_w, lay.paper_h
+        gap = 12.0
+        if self.mosaic_mode:
+            for tile in lay.tiles:
+                lx = gx - tile.origin_x + lay.draw_x
+                ly = gy - tile.origin_y + lay.draw_y
+                if 0.0 <= lx <= pw and 0.0 <= ly <= ph:
+                    sx = tile.col * (pw + gap) + lx
+                    sy = tile.row * (ph + gap) + ly
+                    return QPointF(self.pan_x + sx * self.zoom, self.pan_y + sy * self.zoom)
+        else:
+            tile = lay.tiles[self.current_page]
+            lx = gx - tile.origin_x + lay.draw_x
+            ly = gy - tile.origin_y + lay.draw_y
+            return QPointF(self.pan_x + lx * self.zoom, self.pan_y + ly * self.zoom)
+        return None
+
+    def apply_canvas_settings(self, settings: Dict[str, Any]):
+        """Apply live viewport, OSNAP, performance and language settings to this canvas."""
+        old_q = self.preview_quality
+        old_lim = self.tile_cache_limit
+        self.zoom_sensitivity = max(1.05, min(1.40, float(settings.get("zoom_sensitivity", 1.15))))
+        self.invert_zoom = bool(settings.get("invert_zoom", False))
+        self.pan_button = str(settings.get("pan_button", "left_or_middle"))
+        self.osnap_radius_px = max(6, min(30, int(settings.get("osnap_radius_px", 14))))
+        self.osnap_always_on = bool(settings.get("osnap_always_on", False))
+        self.preview_quality = str(settings.get("preview_quality", "high"))
+        self.tile_cache_limit = max(16, min(160, int(settings.get("tile_cache_limit", 48))))
+        self.fast_pan_aa = bool(settings.get("fast_pan_aa", False))
+        self.ui_language = str(settings.get("language", "es"))
+        if self.preview_quality != old_q:
+            self._tile_pixmaps.clear()
+        elif self.tile_cache_limit < old_lim:
+            while len(self._tile_pixmaps) > self.tile_cache_limit:
+                self._tile_pixmaps.pop(next(iter(self._tile_pixmaps)))
+        self.update()
+
+    def _apply_osnap(
+        self,
+        gx: float,
+        gy: float,
+        shift_held: bool = False,
+        ctrl_held: bool = False,
+    ) -> Tuple[float, float, str]:
+        """Hold Ctrl to snap to nearest hole center or vertex/edge; hold Shift for 0°/90° lock."""
+        if shift_held and self._meas_p1_canvas is not None:
+            x1, y1 = self._meas_p1_canvas
+            if abs(gx - x1) >= abs(gy - y1):
+                gy = y1
+            else:
+                gx = x1
+
+        snap_active = (not ctrl_held) if self.osnap_always_on else ctrl_held
+        if not snap_active:
+            return gx, gy, ""
+
+        self._ensure_snap_cache()
+        tol_mm = max(1.2, float(self.osnap_radius_px) / max(self.zoom, 0.2))
+        tol2 = tol_mm * tol_mm
+
+        if self._snap_centers is not None and len(self._snap_centers) > 0:
+            d2 = (self._snap_centers[:, 0] - gx) ** 2 + (self._snap_centers[:, 1] - gy) ** 2
+            idx = int(np.argmin(d2))
+            if d2[idx] <= tol2:
+                return float(self._snap_centers[idx, 0]), float(self._snap_centers[idx, 1]), "center"
+
+        if self._snap_pts is not None and len(self._snap_pts) > 0:
+            d2 = (self._snap_pts[:, 0] - gx) ** 2 + (self._snap_pts[:, 1] - gy) ** 2
+            idx = int(np.argmin(d2))
+            if d2[idx] <= tol2:
+                return float(self._snap_pts[idx, 0]), float(self._snap_pts[idx, 1]), "vertex"
+
+        # Nearest point along any edge segment
+        if self._snap_segs is not None and len(self._snap_segs) > 0:
+            x1 = self._snap_segs[:, 0]
+            y1 = self._snap_segs[:, 1]
+            dx = self._snap_segs[:, 2] - x1
+            dy = self._snap_segs[:, 3] - y1
+            l2 = dx * dx + dy * dy
+            t = np.where(l2 > 1e-12, ((gx - x1) * dx + (gy - y1) * dy) / np.maximum(l2, 1e-12), 0.0)
+            t = np.clip(t, 0.0, 1.0)
+            px = x1 + t * dx
+            py = y1 + t * dy
+            d2 = (px - gx) ** 2 + (py - gy) ** 2
+            idx = int(np.argmin(d2))
+            if d2[idx] <= tol2:
+                return float(px[idx]), float(py[idx]), "edge"
+
+        return gx, gy, ""
+
+    def set_light_ui(self, light: bool):
+        self.light_ui = light
+        self.update()
+
+    def set_show_hud(self, show: bool):
+        self.show_hud = show
+        self.update()
+
+    def set_metadata(self, lines: List[str]):
+        self.model_meta_lines = lines
+        self.update()
+
+    def set_blueprint(
+        self,
+        layout_data: Optional[BlueprintLayout],
+        cfg: BlueprintConfig,
+        model_name: str,
+        reset_view: bool = False,
+    ):
+        self.layout_data = layout_data
+        self.config = cfg
+        self.model_name = model_name
+        self._tile_pixmaps.clear()
+        self._snap_pts = None
+        self._snap_segs = None
+        self._snap_centers = None
+        self._snap_circles = None
+        self._hover_circle = None
+        self._hover_arc = None
+        self._snap_dirty = bool(layout_data)
+        if layout_data and self._drop_hover:
+            self._drop_hover = False
+            self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else Qt.ArrowCursor)
+        if layout_data and self.current_page >= len(layout_data.tiles):
+            self.current_page = 0
+        if reset_view:
+            self._need_fit = True
+        self.update()
+
+    def _get_tile_pixmap(self, tile_idx: int) -> QPixmap:
+        if tile_idx in self._tile_pixmaps:
+            pm = self._tile_pixmaps.pop(tile_idx)
+            self._tile_pixmaps[tile_idx] = pm
+            return pm
+        assert self.layout_data is not None
+        tile = self.layout_data.tiles[tile_idx]
+        pw, ph = self.layout_data.paper_w, self.layout_data.paper_h
+
+        n_tiles = len(self.layout_data.tiles)
+        if n_tiles == 1:
+            max_px = 2200.0
+        elif n_tiles <= 16:
+            max_px = 1400.0
+        elif n_tiles <= 64:
+            max_px = 800.0
+        else:
+            max_px = 420.0
+        q_mul = 0.65 if self.preview_quality == "fast" else (0.85 if self.preview_quality == "balanced" else 1.0)
+        px_per_mm = min(7.5, (max_px * q_mul) / max(pw, ph))
+        w_px = max(1, int(round(pw * px_per_mm)))
+        h_px = max(1, int(round(ph * px_per_mm)))
+
+        pm = QPixmap(w_px, h_px)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+        p.scale(px_per_mm, px_per_mm)
+        render_sheet(p, self.layout_data, tile, self.config, self.model_name)
+        p.end()
+
+        lim = max(16, int(self.tile_cache_limit))
+        while len(self._tile_pixmaps) >= lim:
+            self._tile_pixmaps.pop(next(iter(self._tile_pixmaps)))
+        self._tile_pixmaps[tile_idx] = pm
+        return pm
+
+    def set_mosaic_mode(self, mosaic: bool):
+        self.mosaic_mode = mosaic
+        self._need_fit = True
+        self.update()
+
+    def set_current_page(self, idx: int):
+        if self.layout_data and 0 <= idx < len(self.layout_data.tiles):
+            self.current_page = idx
+            self.update()
+
+    def _scene_size_mm(self) -> Tuple[float, float]:
+        if not self.layout_data:
+            return 210.0, 297.0
+        gap = 12.0
+        if self.mosaic_mode:
+            w = self.layout_data.cols * self.layout_data.paper_w + max(0, self.layout_data.cols - 1) * gap
+            h = self.layout_data.rows * self.layout_data.paper_h + max(0, self.layout_data.rows - 1) * gap
+            return w, h
+        return self.layout_data.paper_w, self.layout_data.paper_h
+
+    def set_viewport(self, zoom: float, pan_x: float, pan_y: float):
+        self._suppress_vp_signal = True
+        self.zoom = float(zoom)
+        self.pan_x = float(pan_x)
+        self.pan_y = float(pan_y)
+        self._need_fit = False
+        self.update()
+        self._suppress_vp_signal = False
+
+    def _emit_viewport(self):
+        if not self._suppress_vp_signal and not self._in_paint:
+            self.viewport_changed.emit(self.zoom, self.pan_x, self.pan_y)
+
+    def fit_view(self):
+        sw, sh = self._scene_size_mm()
+        pad = 36.0
+        avail_w = max(100.0, self.width() - pad)
+        avail_h = max(100.0, self.height() - pad)
+        self.zoom = min(avail_w / max(sw, 1.0), avail_h / max(sh, 1.0))
+        self.pan_x = (self.width() - sw * self.zoom) * 0.5
+        self.pan_y = (self.height() - sh * self.zoom) * 0.5
+        self._need_fit = False
+        self.update()
+        self._emit_viewport()
+
+    def zoom_by(self, factor: float):
+        if self.layout_data is None:
+            return
+        old_zoom = max(self.zoom, 1e-6)
+        new_zoom = max(0.15, min(30.0, old_zoom * factor))
+        cx, cy = self.width() * 0.5, self.height() * 0.5
+        self.pan_x = cx - (cx - self.pan_x) * (new_zoom / old_zoom)
+        self.pan_y = cy - (cy - self.pan_y) * (new_zoom / old_zoom)
+        self.zoom = new_zoom
+        self._need_fit = False
+        self.update()
+        self._emit_viewport()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._need_fit or self.layout_data is None:
+            self.fit_view()
+
+    def wheelEvent(self, event: QWheelEvent):
+        if self.layout_data is None:
+            return
+        delta = event.angleDelta().y()
+        if delta == 0:
+            return
+        step = max(1.05, min(1.40, float(self.zoom_sensitivity)))
+        zoom_in = (delta < 0) if self.invert_zoom else (delta > 0)
+        factor = step if zoom_in else 1.0 / step
+        old_zoom = self.zoom
+        new_zoom = max(0.15, min(30.0, old_zoom * factor))
+        pos = event.position()
+        self.pan_x = pos.x() - (pos.x() - self.pan_x) * (new_zoom / old_zoom)
+        self.pan_y = pos.y() - (pos.y() - self.pan_y) * (new_zoom / old_zoom)
+        self.zoom = new_zoom
+        self.update()
+        self._emit_viewport()
+
+    def _screen_to_canvas_mm(self, pos: QPointF) -> Optional[Tuple[float, float]]:
+        """Map a screen pixel position to virtual poster canvas mm (gx, gy), or None if off-paper."""
+        if not self.layout_data or not self.layout_data.tiles:
+            return None
+        lay = self.layout_data
+        sx = (pos.x() - self.pan_x) / max(self.zoom, 1e-6)
+        sy = (pos.y() - self.pan_y) / max(self.zoom, 1e-6)
+        pw, ph = lay.paper_w, lay.paper_h
+        gap = 12.0
+
+        hit_tile = None
+        lx, ly = 0.0, 0.0
+        if self.mosaic_mode:
+            for tile in lay.tiles:
+                ox = tile.col * (pw + gap)
+                oy = tile.row * (ph + gap)
+                if ox <= sx <= ox + pw and oy <= sy <= oy + ph:
+                    hit_tile = tile
+                    lx, ly = sx - ox, sy - oy
+                    break
+        else:
+            if 0.0 <= sx <= pw and 0.0 <= sy <= ph:
+                hit_tile = lay.tiles[self.current_page]
+                lx, ly = sx, sy
+
+        if hit_tile is None:
+            return None
+        gx = (lx - lay.draw_x) + hit_tile.origin_x
+        gy = (ly - lay.draw_y) + hit_tile.origin_y
+        return gx, gy
+
+    def _compute_perp_offset(self, x1: float, y1: float, x2: float, y2: float, mx: float, my: float) -> float:
+        dx, dy = x2 - x1, y2 - y1
+        L = math.hypot(dx, dy)
+        if L < 1e-6:
+            return 0.0
+        nx, ny = -dy / L, dx / L
+        return (mx - x1) * nx + (my - y1) * ny
+
+    def _dim_handle_points_canvas(self, cd: CustomDimension) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]:
+        if getattr(cd, "kind", "linear") in ("diameter", "radius"):
+            return (cd.x1, cd.y1), (cd.x2, cd.y2), (cd.x2, cd.y2)
+        dx, dy = cd.x2 - cd.x1, cd.y2 - cd.y1
+        L = math.hypot(dx, dy)
+        nx, ny = (-dy / L, dx / L) if L > 1e-6 else (0.0, 0.0)
+        off = float(getattr(cd, "offset_mm", 0.0))
+        ax1, ay1 = cd.x1 + nx * off, cd.y1 + ny * off
+        ax2, ay2 = cd.x2 + nx * off, cd.y2 + ny * off
+        return (cd.x1, cd.y1), (cd.x2, cd.y2), (0.5 * (ax1 + ax2), 0.5 * (ay1 + ay2))
+
+    def _hit_test_dim_handle(self, pos: QPointF) -> Optional[Tuple[int, str]]:
+        if not self.layout_data or not self.config.custom_dims:
+            return None
+        best = None
+        best_d2 = 11.0 * 11.0  # 11 px hit radius
+        for idx, cd in enumerate(self.config.custom_dims):
+            if not cd.visible:
+                continue
+            p1, p2, pmid = self._dim_handle_points_canvas(cd)
+            handles = (("off", pmid),) if getattr(cd, "kind", "linear") in ("diameter", "radius") else (("off", pmid), ("p1", p1), ("p2", p2))
+            for kind, (cx, cy) in handles:
+                sp = self._canvas_mm_to_screen(cx, cy)
+                if sp is None:
+                    continue
+                d2 = (sp.x() - pos.x()) ** 2 + (sp.y() - pos.y()) ** 2
+                if d2 <= best_d2:
+                    best_d2 = d2
+                    best = (idx, kind)
+        return best
+
+    def mousePressEvent(self, event):
+        if self.read_only:
+            if event.button() in (Qt.LeftButton, Qt.MiddleButton):
+                self._dragging = True
+                self._last_pos = event.position()
+                self.setCursor(Qt.ClosedHandCursor)
+            return
+
+        if self.layout_data is None and event.button() == Qt.LeftButton:
+            if self.rect().adjusted(40, 40, -40, -40).contains(event.position().toPoint()):
+                self.open_file_requested.emit()
+                return
+
+        if self.move_views_mode and self.layout_data is not None:
+            pt = self._screen_to_canvas_mm(event.position())
+            key = self._hit_test_view_key(pt[0], pt[1]) if pt is not None else ""
+            if event.button() == Qt.RightButton:
+                menu = QMenu(self)
+                sec_keys = []
+                for pv in self.layout_data.placed_views:
+                    if pv.view.name in SECONDARY_VIEWS and pv.view.name not in sec_keys:
+                        sec_keys.append(pv.view.name)
+                if sec_keys:
+                    act_sel_sec = menu.addAction("Seleccionar vistas secundarias juntas (Iso / Caballera / Corte)")
+                else:
+                    act_sel_sec = None
+                act_sel_all = menu.addAction("Seleccionar todas las vistas")
+                menu.addSeparator()
+                target_reset = list(self._selected_move_keys) if (key and key in self._selected_move_keys) else ([key] if key else [])
+                act_rst_sel = menu.addAction("Restaurar vista(s) seleccionada(s) a automático") if target_reset else None
+                act_rst_all = menu.addAction("Restaurar TODAS las vistas a automático") if (self.config.view_offsets) else None
+                chosen = menu.exec(event.globalPosition().toPoint())
+                if chosen is not None:
+                    if chosen == act_sel_sec:
+                        self._selected_move_keys = list(sec_keys)
+                        self.update()
+                    elif chosen == act_sel_all:
+                        all_k = []
+                        for pv in self.layout_data.placed_views:
+                            uk = "__ortho__" if pv.view.name in ORTHO_VIEWS else pv.view.name
+                            if uk not in all_k:
+                                all_k.append(uk)
+                        self._selected_move_keys = all_k
+                        self.update()
+                    elif chosen == act_rst_sel and target_reset:
+                        self.view_offsets_reset_requested.emit(target_reset)
+                    elif chosen == act_rst_all:
+                        self.view_offsets_reset_requested.emit([])
+                return
+            if event.button() == Qt.MiddleButton:
+                if key:
+                    keys_r = list(self._selected_move_keys) if key in self._selected_move_keys else [key]
+                    self.view_offsets_reset_requested.emit(keys_r)
+                return
+            if event.button() == Qt.LeftButton:
+                if key and pt is not None:
+                    if event.modifiers() & Qt.ControlModifier:
+                        if key in self._selected_move_keys:
+                            self._selected_move_keys.remove(key)
+                        else:
+                            self._selected_move_keys.append(key)
+                        self.update()
+                        return
+                    if key not in self._selected_move_keys:
+                        self._selected_move_keys = [key]
+                    self._drag_move_keys = list(self._selected_move_keys)
+                    self._drag_move_start_canvas = pt
+                    self._drag_move_delta = (0.0, 0.0)
+                    self._drag_move_valid = True
+                    self._drag_move_reason = "Posición válida"
+                    self._drag_move_solution = {k: (0.0, 0.0) for k in self._drag_move_keys}
+                    self.setCursor(Qt.ClosedHandCursor)
+                    self.update()
+                    return
+                # Start marquee box-selection on empty area
+                self._marquee_start = event.position()
+                self._marquee_cur = event.position()
+                if not (event.modifiers() & Qt.ControlModifier):
+                    self._selected_move_keys = []
+                self.update()
+                return
+
+        # Allow dragging existing dimension grips directly when not mid-creation!
+        if (
+            event.button() == Qt.LeftButton
+            and self._meas_p1_canvas is None
+            and self._radial_active is None
+            and self.layout_data is not None
+        ):
+            hit = self._hit_test_dim_handle(event.position())
+            if hit is not None:
+                self._drag_dim_handle = hit
+                self._drag_dim_moved = False
+                self.measurement_drag_started.emit()
+                self.setCursor(Qt.SizeAllCursor)
+                return
+
+        if self.radial_mode and self.layout_data is not None:
+            if event.button() == Qt.RightButton:
+                if self._radial_active is not None:
+                    cx, cy, r_c, kind = self._radial_active
+                    new_kind = "radius" if kind == "diameter" else "diameter"
+                    self._radial_active = (cx, cy, r_c, new_kind)
+                    self.update()
+                return
+            if event.button() == Qt.LeftButton:
+                pt = self._screen_to_canvas_mm(event.position())
+                if pt is None:
+                    return
+                if self._radial_active is None:
+                    hc = self._hit_test_circle(pt[0], pt[1])
+                    if hc is not None:
+                        cx, cy, r_c, is_full = hc
+                        kind = "diameter" if is_full else "radius"
+                        self._radial_active = (cx, cy, r_c, kind)
+                        self._radial_cur_canvas = pt
+                        self.update()
+                else:
+                    cx, cy, r_c, kind = self._radial_active
+                    s = max(self.layout_data.effective_scale, 1e-6)
+                    val_mm = (2.0 * r_c if kind == "diameter" else r_c) / s
+                    vname = _find_view_for_point(self.layout_data, cx, cy)
+                    cd = CustomDimension(
+                        x1=cx, y1=cy, x2=pt[0], y2=pt[1],
+                        dist_mm=val_mm, kind=kind, radius_mm=r_c, view_name=vname,
+                    )
+                    self.measurement_added.emit(cd)
+                    self._radial_active = None
+                    self._radial_cur_canvas = None
+                    self.update()
+                return
+
+        if self.measure_mode and self.layout_data is not None:
+            if event.button() == Qt.RightButton:
+                self._reset_measure_clicks()
+                self.update()
+                return
+            if event.button() == Qt.LeftButton:
+                pt = self._screen_to_canvas_mm(event.position())
+                if pt is None:
+                    return
+                shift_held = bool(event.modifiers() & Qt.ShiftModifier)
+                ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
+
+                if self._meas_p1_canvas is None:
+                    # Click 1: pick P1
+                    sx, sy, _ = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                    s_scr = self._canvas_mm_to_screen(sx, sy) or event.position()
+                    self._meas_p1_canvas = (sx, sy)
+                    self._meas_p1_screen = s_scr
+                    self._meas_cur_canvas = (sx, sy)
+                    self._meas_cur_screen = s_scr
+                    self.update()
+                elif self._meas_p2_canvas is None:
+                    # Click 2: pick P2 (then drag outward for Click 3!)
+                    sx, sy, _ = self._apply_osnap(pt[0], pt[1], shift_held=shift_held, ctrl_held=ctrl_held)
+                    x1, y1 = self._meas_p1_canvas
+                    if math.hypot(sx - x1, sy - y1) < 0.05:
+                        return
+                    s_scr = self._canvas_mm_to_screen(sx, sy) or event.position()
+                    self._meas_p2_canvas = (sx, sy)
+                    self._meas_p2_screen = s_scr
+                    self._meas_offset_mm = 0.0
+                    self.update()
+                else:
+                    # Click 3: confirm perpendicular offset position outside the part!
+                    x1, y1 = self._meas_p1_canvas
+                    x2, y2 = self._meas_p2_canvas
+                    off = self._compute_perp_offset(x1, y1, x2, y2, pt[0], pt[1])
+                    if abs(off) < 1.0:
+                        off = 0.0
+                    s = max(self.layout_data.effective_scale, 1e-6)
+                    dist_mm = math.hypot(x2 - x1, y2 - y1) / s
+                    if dist_mm > 0.05:
+                        vname = _find_view_for_point(self.layout_data, x1, y1)
+                        self.measurement_added.emit(
+                            CustomDimension(x1, y1, x2, y2, dist_mm, offset_mm=off, view_name=vname)
+                        )
+                    self._reset_measure_clicks()
+                    self.update()
+                return
+
+        pan_btns = (
+            (Qt.MiddleButton,)
+            if self.pan_button == "middle_only"
+            else ((Qt.RightButton, Qt.MiddleButton) if self.pan_button == "right_or_middle" else (Qt.LeftButton, Qt.MiddleButton))
+        )
+        if event.button() in pan_btns:
+            self._dragging = True
+            self._last_pos = event.position()
+            self.setCursor(Qt.ClosedHandCursor)
+
+    def _update_hover_coords(self, pos: QPointF):
+        if not self.layout_data or not self.layout_data.tiles:
+            return
+        lay = self.layout_data
+        sx = (pos.x() - self.pan_x) / max(self.zoom, 1e-6)
+        sy = (pos.y() - self.pan_y) / max(self.zoom, 1e-6)
+        pw, ph = lay.paper_w, lay.paper_h
+        gap = 12.0
+
+        hit_tile = None
+        lx, ly = 0.0, 0.0
+        if self.mosaic_mode:
+            for tile in lay.tiles:
+                ox = tile.col * (pw + gap)
+                oy = tile.row * (ph + gap)
+                if ox <= sx <= ox + pw and oy <= sy <= oy + ph:
+                    hit_tile = tile
+                    lx, ly = sx - ox, sy - oy
+                    break
+        else:
+            if 0.0 <= sx <= pw and 0.0 <= sy <= ph:
+                hit_tile = lay.tiles[self.current_page]
+                lx, ly = sx, sy
+
+        if hit_tile is None:
+            self._hover_sheet_info = "Hoja: fuera del papel"
+            self._hover_global_info = "Global: —"
+            self._hover_rel_info = "Relativa: —"
+            return
+
+        self._hover_sheet_info = f"Hoja {hit_tile.code}: X={lx:.2f} mm, Y={ly:.2f} mm"
+        # Virtual poster coordinates (mm)
+        gx = (lx - lay.draw_x) + hit_tile.origin_x
+        gy = (ly - lay.draw_y) + hit_tile.origin_y
+        self._hover_global_info = f"Global plano: X={gx:.2f} mm, Y={gy:.2f} mm"
+
+        # Check if inside any placed view for exact relative model coordinates (true mm!)
+        rel_txt = "Relativa pieza: (fuera de vistas)"
+        for pv in lay.placed_views:
+            if pv.x <= gx <= pv.x + pv.w and pv.y <= gy <= pv.y + pv.h:
+                s = max(pv.scale, 1e-6)
+                rx = (gx - pv.x) / s
+                ry = (pv.y + pv.h - gy) / s  # Y-up from bottom-left of view
+                rel_txt = f"Relativa [{pv.view.name.upper()}]: X={rx:.2f} mm, Y={ry:.2f} mm"
+                break
+        self._hover_rel_info = rel_txt
+
+    def mouseMoveEvent(self, event):
+        pos = event.position()
+        if self.layout_data is None:
+            in_drop = self.rect().adjusted(40, 40, -40, -40).contains(pos.toPoint())
+            if in_drop != self._drop_hover:
+                self._drop_hover = in_drop
+                self.setCursor(Qt.PointingHandCursor if in_drop else Qt.ArrowCursor)
+                self.update()
+            return
+        if self._marquee_start is not None and self.layout_data is not None:
+            self._marquee_cur = pos
+            self.update()
+            return
+        if self._drag_move_keys and self.layout_data is not None and self._drag_move_start_canvas is not None:
+            pt = self._screen_to_canvas_mm(pos)
+            if pt is None:
+                z = max(self.zoom, 1e-6)
+                sx = (pos.x() - self.pan_x) / z
+                sy = (pos.y() - self.pan_y) / z
+                if self.mosaic_mode and self.layout_data.tiles:
+                    gap = 12.0
+                    pw, ph = self.layout_data.paper_w, self.layout_data.paper_h
+                    col_i = max(0, min(self.layout_data.cols - 1, int(sx // (pw + gap))))
+                    row_i = max(0, min(self.layout_data.rows - 1, int(sy // (ph + gap))))
+                    t_hit = self.layout_data.tiles[row_i * self.layout_data.cols + col_i]
+                    pt = (sx - col_i * (pw + gap) - self.layout_data.draw_x + t_hit.origin_x,
+                          sy - row_i * (ph + gap) - self.layout_data.draw_y + t_hit.origin_y)
+                elif self.layout_data.tiles:
+                    t_hit = self.layout_data.tiles[self.current_page]
+                    pt = (sx - self.layout_data.draw_x + t_hit.origin_x,
+                          sy - self.layout_data.draw_y + t_hit.origin_y)
+            if pt is not None:
+                ddx = pt[0] - self._drag_move_start_canvas[0]
+                ddy = pt[1] - self._drag_move_start_canvas[1]
+                if event.modifiers() & Qt.ShiftModifier:
+                    if abs(ddx) >= abs(ddy):
+                        ddy = 0.0
+                    else:
+                        ddx = 0.0
+                ddx = round(ddx * 2.0) * 0.5
+                ddy = round(ddy * 2.0) * 0.5
+                ok, reason, sol = solve_view_move(
+                    self.layout_data, self.config, self._drag_move_keys, ddx, ddy, self.config.custom_dims
+                )
+                self._drag_move_delta = (ddx, ddy)
+                self._drag_move_valid = ok
+                self._drag_move_reason = reason
+                self._drag_move_solution = sol
+                self.update()
+            return
+        if self._drag_dim_handle is not None and self.layout_data is not None:
+            idx, kind = self._drag_dim_handle
+            pt = self._screen_to_canvas_mm(pos)
+            if pt is not None and 0 <= idx < len(self.config.custom_dims):
+                cd = self.config.custom_dims[idx]
+                ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
+                if getattr(cd, "kind", "linear") in ("diameter", "radius"):
+                    cd.x2, cd.y2 = pt[0], pt[1]
+                elif kind == "off":
+                    cd.offset_mm = self._compute_perp_offset(cd.x1, cd.y1, cd.x2, cd.y2, pt[0], pt[1])
+                else:
+                    sx, sy, snap_k = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                    self._active_snap_kind = snap_k
+                    self._active_snap_screen = (self._canvas_mm_to_screen(sx, sy) if snap_k else None)
+                    if kind == "p1":
+                        cd.x1, cd.y1 = sx, sy
+                    else:
+                        cd.x2, cd.y2 = sx, sy
+                    s = max(self.layout_data.effective_scale, 1e-6)
+                    cd.dist_mm = math.hypot(cd.x2 - cd.x1, cd.y2 - cd.y1) / s
+                self._drag_dim_moved = True
+                self._tile_pixmaps.clear()
+                self.update()
+            return
+
+        if self._dragging:
+            self.pan_x += pos.x() - self._last_pos.x()
+            self.pan_y += pos.y() - self._last_pos.y()
+            self._last_pos = pos
+            self.update()
+            self._emit_viewport()
+            return
+        need_upd = False
+        if self.move_views_mode and self.layout_data is not None and not self._dragging:
+            pt = self._screen_to_canvas_mm(pos)
+            hk = self._hit_test_view_key(pt[0], pt[1]) if pt is not None else ""
+            if hk != self._hover_move_key:
+                self._hover_move_key = hk
+                self.setCursor(Qt.OpenHandCursor if hk else Qt.ArrowCursor)
+                need_upd = True
+        if self._meas_p1_canvas is None and self._radial_active is None and not self.move_views_mode and self.layout_data is not None:
+            h = self._hit_test_dim_handle(pos)
+            if h != self._hover_dim_handle:
+                self._hover_dim_handle = h
+                self.setCursor(Qt.SizeAllCursor if h is not None else (Qt.CrossCursor if (self.measure_mode or self.radial_mode) else Qt.ArrowCursor))
+                need_upd = True
+        if self.radial_mode and self.layout_data is not None:
+            pt = self._screen_to_canvas_mm(pos)
+            if pt is not None:
+                if self._radial_active is not None:
+                    self._radial_cur_canvas = pt
+                    need_upd = True
+                else:
+                    hc = self._hit_test_circle(pt[0], pt[1])
+                    if hc != self._hover_circle:
+                        self._hover_circle = hc
+                        need_upd = True
+            elif self._hover_circle is not None:
+                self._hover_circle = None
+                self._hover_arc = None
+                need_upd = True
+        if self.measure_mode and self.layout_data is not None:
+            pt = self._screen_to_canvas_mm(pos)
+            if pt is not None:
+                if self._meas_p2_canvas is not None and self._meas_p1_canvas is not None:
+                    # Step 3: dragging outward to place offset dimension line
+                    x1, y1 = self._meas_p1_canvas
+                    x2, y2 = self._meas_p2_canvas
+                    self._meas_offset_mm = self._compute_perp_offset(x1, y1, x2, y2, pt[0], pt[1])
+                    self._active_snap_screen = None
+                    self._active_snap_kind = ""
+                    need_upd = True
+                else:
+                    shift_held = bool(event.modifiers() & Qt.ShiftModifier)
+                    ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
+                    sx, sy, kind = self._apply_osnap(pt[0], pt[1], shift_held=shift_held, ctrl_held=ctrl_held)
+                    s_scr = self._canvas_mm_to_screen(sx, sy) or pos
+                    self._active_snap_kind = kind
+                    self._active_snap_screen = s_scr if kind else None
+                    if self._meas_p1_canvas is not None:
+                        self._meas_cur_canvas = (sx, sy)
+                        self._meas_cur_screen = s_scr
+                    need_upd = True
+            elif self._active_snap_screen is not None:
+                self._active_snap_screen = None
+                self._active_snap_kind = ""
+                need_upd = True
+        if self.show_hud and self.layout_data is not None:
+            self._update_hover_coords(pos)
+            need_upd = True
+        if need_upd:
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if self._marquee_start is not None and self.layout_data is not None:
+            p0 = self._marquee_start
+            p1 = self._marquee_cur or event.position()
+            self._marquee_start = None
+            self._marquee_cur = None
+            if abs(p1.x() - p0.x()) >= 6.0 or abs(p1.y() - p0.y()) >= 6.0:
+                sel_rect = QRectF(p0, p1).normalized()
+                for pv in self.layout_data.placed_views:
+                    tl = self._canvas_mm_to_screen(pv.x, pv.y)
+                    br = self._canvas_mm_to_screen(pv.x + pv.w, pv.y + pv.h)
+                    if tl is not None and br is not None:
+                        v_rect = QRectF(tl, br).normalized()
+                        if sel_rect.intersects(v_rect):
+                            uk = "__ortho__" if pv.view.name in ORTHO_VIEWS else pv.view.name
+                            if uk not in self._selected_move_keys:
+                                self._selected_move_keys.append(uk)
+            self.update()
+            return
+        if self._drag_move_keys:
+            sol = dict(self._drag_move_solution)
+            valid = self._drag_move_valid
+            reason = self._drag_move_reason
+            self._drag_move_keys = []
+            self._drag_move_start_canvas = None
+            self._drag_move_delta = (0.0, 0.0)
+            self._drag_move_solution = {}
+            self.setCursor(Qt.OpenHandCursor if self._hover_move_key else Qt.ArrowCursor)
+            self.update()
+            if valid and sol:
+                prev_vo = self.config.view_offsets or {}
+                updates: Dict[str, Tuple[float, float]] = {}
+                for uk, (ddx, ddy) in sol.items():
+                    if math.hypot(ddx, ddy) >= 0.25:
+                        px, py = prev_vo.get(uk, (0.0, 0.0))
+                        updates[uk] = (round(float(px) + float(ddx), 2), round(float(py) + float(ddy), 2))
+                if updates:
+                    self.views_offsets_committed.emit(updates)
+            elif not valid:
+                self.move_rejected.emit(reason)
+            return
+        if self._drag_dim_handle is not None:
+            moved = self._drag_dim_moved
+            self._drag_dim_handle = None
+            self._drag_dim_moved = False
+            self._active_snap_screen = None
+            self._active_snap_kind = ""
+            self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else Qt.ArrowCursor)
+            if moved:
+                self.measurements_changed.emit()
+            return
+        self._dragging = False
+        self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else (Qt.OpenHandCursor if (self.move_views_mode and self._hover_move_key) else Qt.ArrowCursor))
+
+    def mouseDoubleClickEvent(self, event):
+        if self.move_views_mode and self.layout_data is not None:
+            pt = self._screen_to_canvas_mm(event.position())
+            if pt is not None:
+                key = self._hit_test_view_key(pt[0], pt[1])
+                if key:
+                    keys_r = list(self._selected_move_keys) if key in self._selected_move_keys else [key]
+                    self.view_offsets_reset_requested.emit(keys_r)
+                    return
+            event.ignore()
+            return
+        if self.measure_mode or self.radial_mode:
+            event.ignore()
+            return
+        self.fit_view()
+
+    def leaveEvent(self, event):
+        if self._drop_hover:
+            self._drop_hover = False
+            self.setCursor(Qt.ArrowCursor)
+            self.update()
+        super().leaveEvent(event)
+
+    def _draw_hud_overlay(self, p: QPainter):
+        if not self.show_hud:
+            return
+        lines = list(self.model_meta_lines)
+        if lines:
+            lines.append("─" * 34)
+        lines.extend([self._hover_sheet_info, self._hover_global_info, self._hover_rel_info])
+
+        p.save()
+        p.resetTransform()
+        f = QFont("Consolas", 9)
+        p.setFont(f)
+        line_h = 16
+        pad = 10
+        box_w = 345
+        box_h = pad * 2 + len(lines) * line_h
+
+        bg = QColor(255, 255, 255, 225) if self.light_ui else QColor(15, 20, 32, 218)
+        border = QColor(37, 99, 235, 190)
+        fg = QColor(15, 23, 42) if self.light_ui else QColor(226, 232, 240)
+        accent = QColor(29, 78, 216) if self.light_ui else QColor(147, 197, 253)
+
+        rect = QRectF(14, 14, box_w, box_h)
+        p.setBrush(bg)
+        p.setPen(QPen(border, 1.2))
+        p.drawRoundedRect(rect, 8, 8)
+
+        y = 14 + pad + 12
+        for idx, txt in enumerate(lines):
+            p.setPen(accent if idx == 0 or txt.startswith("Relativa") else fg)
+            p.drawText(int(14 + pad), int(y), txt)
+            y += line_h
+        p.restore()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, not (self._dragging and self.fast_pan_aa))
+
+        desk_col = QColor(226, 232, 240) if self.light_ui else QColor(28, 33, 45)
+        p.fillRect(self.rect(), desk_col)
+
+        if self.layout_data is None or not self.layout_data.tiles:
+            r = self.rect().adjusted(40, 40, -40, -40)
+            if self._drop_hover:
+                p.save()
+                p.setBrush(QColor(37, 99, 235, 22))
+                p.setPen(QPen(QColor(59, 130, 246), 2.2, Qt.DashLine))
+                p.drawRoundedRect(r, 14, 14)
+                p.restore()
+            else:
+                p.setPen(QPen(QColor(148, 163, 184) if self.light_ui else QColor(71, 85, 105), 2, Qt.DashLine))
+                p.drawRoundedRect(r, 14, 14)
+
+            is_en = (self.ui_language == "en")
+            p.setPen(QColor(30, 41, 59) if self.light_ui else QColor(226, 232, 240))
+            p.setFont(QFont("Segoe UI", 16, QFont.DemiBold))
+            p.drawText(r.adjusted(0, -82, 0, 0), Qt.AlignCenter, "Drag your 3D model here" if is_en else "Arrastrá acá tu modelo 3D")
+
+            p.setPen(QColor(37, 99, 235) if self.light_ui else QColor(96, 165, 250))
+            p.setFont(QFont("Segoe UI", 11, QFont.DemiBold))
+            p.drawText(r.adjusted(0, -24, 0, 0), Qt.AlignCenter, "or click this box to browse for a file" if is_en else "o hacé clic en este recuadro para buscar un archivo")
+
+            p.setFont(QFont("Segoe UI", 10))
+            p.setPen(QColor(100, 116, 139))
+            p.drawText(
+                r.adjusted(0, 56, 0, 0),
+                Qt.AlignCenter,
+                (
+                    "Formats: .STEP / .STL / .OBJ / .3MF / .GLB / .GLTF / .KN5 / .IGES\n\nTrue 1:1 scale  •  Aligned orthographic views  •  Multi-sheet auto-tiling"
+                    if is_en
+                    else "Formatos: .STEP / .STL / .OBJ / .3MF / .GLB / .GLTF / .KN5 / .IGES\n\nEscala real 1:1  •  Vistas ortográficas alineadas  •  Auto-tiling multi-hoja"
+                ),
+            )
+            p.end()
+            return
+
+        self._in_paint = True
+        try:
+            if self._need_fit:
+                self.fit_view()
+        finally:
+            self._in_paint = False
+
+        p.save()
+        p.translate(self.pan_x, self.pan_y)
+        p.scale(self.zoom, self.zoom)
+
+        gap = 12.0
+        pw, ph = self.layout_data.paper_w, self.layout_data.paper_h
+        shadow_col = QColor(15, 23, 42, 55) if self.light_ui else QColor(10, 12, 18, 130)
+
+        if self.mosaic_mode:
+            z = max(self.zoom, 1e-6)
+            vis_x0 = -self.pan_x / z
+            vis_y0 = -self.pan_y / z
+            vis_x1 = (self.width() - self.pan_x) / z
+            vis_y1 = (self.height() - self.pan_y) / z
+            n_tiles = len(self.layout_data.tiles)
+            overview_only = (n_tiles > 64 and pw * self.zoom < 38.0)
+            paper_col = QColor(248, 250, 252) if self.config.theme == "white" else (QColor(15, 36, 72) if self.config.theme == "blueprint" else QColor(30, 35, 45))
+            border_col = QColor(148, 163, 184)
+            for idx, tile in enumerate(self.layout_data.tiles):
+                ox = tile.col * (pw + gap)
+                oy = tile.row * (ph + gap)
+                if ox + pw < vis_x0 or ox > vis_x1 or oy + ph < vis_y0 or oy > vis_y1:
+                    continue
+                p.fillRect(QRectF(ox + 2.5, oy + 2.5, pw, ph), shadow_col)
+                if overview_only:
+                    r_sh = QRectF(ox, oy, pw, ph)
+                    p.fillRect(r_sh, paper_col)
+                    p.setPen(QPen(border_col, 1.5))
+                    p.drawRect(r_sh)
+                else:
+                    pm = self._get_tile_pixmap(idx)
+                    p.drawPixmap(QRectF(ox, oy, pw, ph), pm, QRectF(pm.rect()))
+        else:
+            p.fillRect(QRectF(2.5, 2.5, pw, ph), shadow_col)
+            pm = self._get_tile_pixmap(self.current_page)
+            p.drawPixmap(QRectF(0.0, 0.0, pw, ph), pm, QRectF(pm.rect()))
+
+        p.restore()
+        # Live interactive 3-click CAD ruler preview
+        if self.measure_mode and self._meas_p1_canvas is not None and self.layout_data is not None:
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing, True)
+            if self._meas_p2_canvas is not None:
+                # Step 3 preview: show extension lines + offset dimension line live!
+                x1, y1 = self._meas_p1_canvas
+                x2, y2 = self._meas_p2_canvas
+                dx, dy = x2 - x1, y2 - y1
+                L = math.hypot(dx, dy)
+                nx, ny = (-dy / L, dx / L) if L > 1e-6 else (0.0, 0.0)
+                off = self._meas_offset_mm
+                ax1, ay1 = x1 + nx * off, y1 + ny * off
+                ax2, ay2 = x2 + nx * off, y2 + ny * off
+                sp1 = self._canvas_mm_to_screen(x1, y1)
+                sp2 = self._canvas_mm_to_screen(x2, y2)
+                sa1 = self._canvas_mm_to_screen(ax1, ay1)
+                sa2 = self._canvas_mm_to_screen(ax2, ay2)
+                if sp1 and sp2 and sa1 and sa2:
+                    p.setPen(QPen(QColor(239, 68, 68, 150), 1.2, Qt.DotLine))
+                    p.drawLine(sp1, sa1)
+                    p.drawLine(sp2, sa2)
+                    p.setPen(QPen(QColor(239, 68, 68), 1.8, Qt.SolidLine))
+                    p.drawLine(sa1, sa2)
+                    dist_mm = L / max(self.layout_data.effective_scale, 1e-6)
+                    mid = (sa1 + sa2) * 0.5
+                    badge = QRectF(mid.x() - 44, mid.y() - 24, 88, 20)
+                    p.setBrush(QColor(220, 38, 38, 235))
+                    p.setPen(Qt.NoPen)
+                    p.drawRoundedRect(badge, 4, 4)
+                    p.setPen(QColor(255, 255, 255))
+                    p.setFont(QFont("Consolas", 9, QFont.Bold))
+                    p.drawText(badge, Qt.AlignCenter, format_dim_value(dist_mm, self.config.dim_unit))
+            elif self._meas_p1_screen is not None and self._meas_cur_screen is not None and self._meas_cur_canvas is not None:
+                p.setPen(QPen(QColor(239, 68, 68), 1.8, Qt.DashLine))
+                p.drawLine(self._meas_p1_screen, self._meas_cur_screen)
+                x1, y1 = self._meas_p1_canvas
+                x2, y2 = self._meas_cur_canvas
+                dist_mm = math.hypot(x2 - x1, y2 - y1) / max(self.layout_data.effective_scale, 1e-6)
+                mid = (self._meas_p1_screen + self._meas_cur_screen) * 0.5
+                badge = QRectF(mid.x() - 44, mid.y() - 24, 88, 20)
+                p.setBrush(QColor(220, 38, 38, 230))
+                p.setPen(Qt.NoPen)
+                p.drawRoundedRect(badge, 4, 4)
+                p.setPen(QColor(255, 255, 255))
+                p.setFont(QFont("Consolas", 9, QFont.Bold))
+                p.drawText(badge, Qt.AlignCenter, format_dim_value(dist_mm, self.config.dim_unit))
+            p.restore()
+
+        # CAD OSNAP reticle (green circle = hole center, amber square = vertex/edge)
+        if self.measure_mode and self._active_snap_screen is not None:
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing, True)
+            sp = self._active_snap_screen
+            if self._active_snap_kind == "center":
+                p.setPen(QPen(QColor(16, 185, 129), 2.0))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(sp, 6.0, 6.0)
+                p.drawLine(QPointF(sp.x() - 9, sp.y()), QPointF(sp.x() + 9, sp.y()))
+                p.drawLine(QPointF(sp.x(), sp.y() - 9), QPointF(sp.x(), sp.y() + 9))
+            elif self._active_snap_kind == "edge":
+                p.setPen(QPen(QColor(56, 189, 248), 2.0))
+                p.setBrush(Qt.NoBrush)
+                # Diamond reticle ◇ for edge snap
+                d = 5.5
+                p.drawLine(QPointF(sp.x(), sp.y() - d), QPointF(sp.x() + d, sp.y()))
+                p.drawLine(QPointF(sp.x() + d, sp.y()), QPointF(sp.x(), sp.y() + d))
+                p.drawLine(QPointF(sp.x(), sp.y() + d), QPointF(sp.x() - d, sp.y()))
+                p.drawLine(QPointF(sp.x() - d, sp.y()), QPointF(sp.x(), sp.y() - d))
+            else:
+                p.setPen(QPen(QColor(245, 158, 11), 2.0))
+                p.setBrush(Qt.NoBrush)
+                p.drawRect(QRectF(sp.x() - 5.0, sp.y() - 5.0, 10.0, 10.0))
+            p.restore()
+
+        # Live interactive IRAM 4513 Ø / R circle-arc highlight & preview
+        if self.radial_mode and self.layout_data is not None:
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing, True)
+            s_eff = max(self.layout_data.effective_scale, 1e-6)
+            if self._radial_active is not None:
+                cx, cy, r_c, kind = self._radial_active
+                sc = self._canvas_mm_to_screen(cx, cy)
+                r_px = r_c * self.zoom
+                if sc is not None:
+                    p.setPen(QPen(QColor(16, 185, 129, 210), 1.8, Qt.DashLine))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawEllipse(sc, r_px, r_px)
+                    p.drawLine(QPointF(sc.x() - 6, sc.y()), QPointF(sc.x() + 6, sc.y()))
+                    p.drawLine(QPointF(sc.x(), sc.y() - 6), QPointF(sc.x(), sc.y() + 6))
+                if self._radial_cur_canvas is not None:
+                    lx, ly = self._radial_cur_canvas
+                    sl = self._canvas_mm_to_screen(lx, ly)
+                    if sc is not None and sl is not None:
+                        p.setPen(QPen(QColor(239, 68, 68), 1.8, Qt.SolidLine))
+                        p.drawLine(sc, sl)
+                        val_mm = (2.0 * r_c if kind == "diameter" else r_c) / s_eff
+                        pref = "Ø " if kind == "diameter" else "R "
+                        badge = QRectF(sl.x() - 48, sl.y() - 26, 96, 22)
+                        p.setBrush(QColor(220, 38, 38, 235))
+                        p.setPen(Qt.NoPen)
+                        p.drawRoundedRect(badge, 4, 4)
+                        p.setPen(QColor(255, 255, 255))
+                        p.setFont(QFont("Consolas", 9, QFont.Bold))
+                        p.drawText(badge, Qt.AlignCenter, format_dim_value(val_mm, self.config.dim_unit, pref))
+            elif self._hover_circle is not None:
+                cx, cy, r_c, is_full = self._hover_circle
+                sc = self._canvas_mm_to_screen(cx, cy)
+                r_px = r_c * self.zoom
+                if sc is not None:
+                    if not is_full and self._hover_arc is not None:
+                        a_start_c, a_sweep_c = self._hover_arc
+                        arc_rect = QRectF(sc.x() - r_px, sc.y() - r_px, 2.0 * r_px, 2.0 * r_px)
+                        p.setPen(QPen(QColor(56, 189, 248, 70), 1.2, Qt.DashLine))
+                        p.setBrush(Qt.NoBrush)
+                        p.drawEllipse(sc, r_px, r_px)
+                        p.setPen(QPen(QColor(56, 189, 248), 2.5, Qt.SolidLine, Qt.RoundCap))
+                        qt_start = int(round(math.degrees(-a_start_c - a_sweep_c) * 16.0))
+                        qt_span = int(round(math.degrees(a_sweep_c) * 16.0))
+                        p.drawArc(arc_rect, qt_start, qt_span)
+                    else:
+                        p.setPen(QPen(QColor(56, 189, 248), 2.2, Qt.SolidLine))
+                        p.setBrush(QColor(56, 189, 248, 28))
+                        p.drawEllipse(sc, r_px, r_px)
+                    p.setPen(QPen(QColor(56, 189, 248), 1.8, Qt.SolidLine))
+                    p.drawLine(QPointF(sc.x() - 6, sc.y()), QPointF(sc.x() + 6, sc.y()))
+                    p.drawLine(QPointF(sc.x(), sc.y() - 6), QPointF(sc.x(), sc.y() + 6))
+                    val_mm = (2.0 * r_c if is_full else r_c) / s_eff
+                    pref = "Ø " if is_full else "R "
+                    badge = QRectF(sc.x() - 48, sc.y() - r_px - 24, 96, 20)
+                    p.setBrush(QColor(2, 132, 199, 230))
+                    p.setPen(Qt.NoPen)
+                    p.drawRoundedRect(badge, 4, 4)
+                    p.setPen(QColor(255, 255, 255))
+                    p.setFont(QFont("Consolas", 9, QFont.Bold))
+                    p.drawText(badge, Qt.AlignCenter, format_dim_value(val_mm, self.config.dim_unit, pref))
+            p.restore()
+
+        # Draw interactive grip handles on custom dimensions (when hovering or in measure/radial mode)
+        if self.layout_data is not None and self.config.custom_dims and (self.measure_mode or self.radial_mode or self._hover_dim_handle is not None or self._drag_dim_handle is not None):
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing, True)
+            for idx, cd in enumerate(self.config.custom_dims):
+                if not cd.visible:
+                    continue
+                p1, p2, pmid = self._dim_handle_points_canvas(cd)
+                handles = (("off", pmid),) if getattr(cd, "kind", "linear") in ("diameter", "radius") else (("p1", p1), ("p2", p2), ("off", pmid))
+                for kind, (cx, cy) in handles:
+                    sp = self._canvas_mm_to_screen(cx, cy)
+                    if sp is None:
+                        continue
+                    is_hot = (self._hover_dim_handle == (idx, kind) or self._drag_dim_handle == (idx, kind))
+                    r = 5.5 if is_hot else 4.0
+                    p.setBrush(QColor(37, 99, 235) if kind != "off" else QColor(16, 185, 129))
+                    p.setPen(QPen(QColor(255, 255, 255), 1.4))
+                    p.drawEllipse(sp, r, r)
+            p.restore()
+
+        # Sims-style interactive "Mover vistas" overlay (multi-select + live auto-reflow ghosts + green/red)
+        if self.move_views_mode and self.layout_data is not None:
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing, True)
+
+            def _canvas_rect_to_screen(rx0: float, ry0: float, rx1: float, ry1: float) -> QRectF:
+                tl = self._canvas_mm_to_screen(rx0, ry0)
+                br = self._canvas_mm_to_screen(rx1, ry1)
+                if tl is None or br is None:
+                    z = max(self.zoom, 1e-6)
+                    ox = self.layout_data.draw_x
+                    oy = self.layout_data.draw_y
+                    tl = QPointF((rx0 + ox) * z + self.pan_x, (ry0 + oy) * z + self.pan_y)
+                    br = QPointF((rx1 + ox) * z + self.pan_x, (ry1 + oy) * z + self.pan_y)
+                return QRectF(tl, br)
+
+            def _unit_views(uk: str) -> List[PlacedView]:
+                if uk == "__ortho__":
+                    return [pv for pv in self.layout_data.placed_views if pv.view.name in ORTHO_VIEWS]
+                return [pv for pv in self.layout_data.placed_views if pv.view.name == uk]
+
+            # Subtle dashed frames around secondary views (and cyan solid for multi-selected keys)
+            for pv in self.layout_data.placed_views:
+                uk = "__ortho__" if pv.view.name in ORTHO_VIEWS else pv.view.name
+                if uk in self._drag_move_keys:
+                    continue
+                is_sel = (uk in self._selected_move_keys)
+                if pv.view.name not in SECONDARY_VIEWS and not is_sel:
+                    continue
+                x0, y0, x1, y1 = view_clearance_rect(pv, self.config, self.config.custom_dims)
+                sr = _canvas_rect_to_screen(x0, y0, x1, y1)
+                if is_sel:
+                    p.setPen(QPen(QColor(6, 182, 212), 2.0, Qt.SolidLine))
+                    p.setBrush(QColor(6, 182, 212, 24))
+                else:
+                    is_hot = (self._hover_move_key == uk)
+                    p.setPen(QPen(QColor(56, 189, 248, 220 if is_hot else 120), 1.8 if is_hot else 1.2, Qt.DashLine))
+                    p.setBrush(QColor(56, 189, 248, 26 if is_hot else 10))
+                p.drawRoundedRect(sr, 4, 4)
+
+            if self._drag_move_keys:
+                sol = self._drag_move_solution if self._drag_move_valid else {}
+                # Draw auto-pushed units first (teal dashed "Auto-acomodo" ghost)
+                for push_k, (pdx, pdy) in sol.items():
+                    if push_k in self._drag_move_keys or math.hypot(pdx, pdy) < 0.25:
+                        continue
+                    tgs = _unit_views(push_k)
+                    if not tgs:
+                        continue
+                    px0 = min(view_clearance_rect(pv, self.config, self.config.custom_dims)[0] for pv in tgs) + pdx
+                    py0 = min(view_clearance_rect(pv, self.config, self.config.custom_dims)[1] for pv in tgs) + pdy
+                    px1 = max(view_clearance_rect(pv, self.config, self.config.custom_dims)[2] for pv in tgs) + pdx
+                    py1 = max(view_clearance_rect(pv, self.config, self.config.custom_dims)[3] for pv in tgs) + pdy
+                    sr_push = _canvas_rect_to_screen(px0, py0, px1, py1)
+                    p.setPen(QPen(QColor(14, 165, 233), 2.0, Qt.DashLine))
+                    p.setBrush(QColor(14, 165, 233, 30))
+                    p.drawRoundedRect(sr_push, 5, 5)
+                    p_lbl = "⇄ Auto-acomodo (Bloque)" if push_k == "__ortho__" else f"⇄ Auto-acomodo ({push_k.upper()})"
+                    bw_p = max(130, p.fontMetrics().horizontalAdvance(p_lbl) + 16)
+                    b_p = QRectF(sr_push.center().x() - bw_p * 0.5, max(8.0, sr_push.top() - 22.0), bw_p, 19.0)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(2, 132, 199, 230))
+                    p.drawRoundedRect(b_p, 4, 4)
+                    p.setPen(QColor(255, 255, 255))
+                    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                    p.drawText(b_p, Qt.AlignCenter, p_lbl)
+
+                # Draw dragged unit(s) union box at solved delta (green) or raw delta (red)
+                ddx, ddy = (
+                    sol.get(self._drag_move_keys[0], self._drag_move_delta)
+                    if self._drag_move_valid
+                    else self._drag_move_delta
+                )
+                drag_views = [pv for uk in self._drag_move_keys for pv in _unit_views(uk)]
+                if drag_views:
+                    gx0 = min(view_clearance_rect(pv, self.config, self.config.custom_dims)[0] for pv in drag_views) + ddx
+                    gy0 = min(view_clearance_rect(pv, self.config, self.config.custom_dims)[1] for pv in drag_views) + ddy
+                    gx1 = max(view_clearance_rect(pv, self.config, self.config.custom_dims)[2] for pv in drag_views) + ddx
+                    gy1 = max(view_clearance_rect(pv, self.config, self.config.custom_dims)[3] for pv in drag_views) + ddy
+                    sr_grp = _canvas_rect_to_screen(gx0, gy0, gx1, gy1)
+                    if self._drag_move_valid:
+                        p.setPen(QPen(QColor(16, 185, 129), 2.2, Qt.SolidLine))
+                        p.setBrush(QColor(16, 185, 129, 44))
+                        badge_col = QColor(5, 150, 105, 235)
+                        tag_txt = f"✓ {self._drag_move_reason}" if self._drag_move_reason != "Posición válida" else "✓ Soltar aquí (válido)"
+                    else:
+                        p.setPen(QPen(QColor(239, 68, 68), 2.2, Qt.SolidLine))
+                        p.setBrush(QBrush(QColor(239, 68, 68, 65), Qt.BDiagPattern))
+                        badge_col = QColor(220, 38, 38, 240)
+                        tag_txt = f"✕ {self._drag_move_reason}"
+                    p.drawRoundedRect(sr_grp, 5, 5)
+                    bw = max(145, p.fontMetrics().horizontalAdvance(tag_txt) + 20)
+                    badge = QRectF(sr_grp.center().x() - bw * 0.5, max(8.0, sr_grp.top() - 26.0), bw, 22.0)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(badge_col)
+                    p.drawRoundedRect(badge, 4, 4)
+                    p.setPen(QColor(255, 255, 255))
+                    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                    p.drawText(badge, Qt.AlignCenter, tag_txt)
+            elif self._marquee_start is not None and self._marquee_cur is not None:
+                mr = QRectF(self._marquee_start, self._marquee_cur).normalized()
+                p.setPen(QPen(QColor(56, 189, 248), 1.8, Qt.DashLine))
+                p.setBrush(QColor(56, 189, 248, 35))
+                p.drawRect(mr)
+            elif self._hover_move_key:
+                tgs = _unit_views(self._hover_move_key)
+                if tgs:
+                    gx0 = min(view_clearance_rect(pv, self.config, self.config.custom_dims)[0] for pv in tgs)
+                    gy0 = min(view_clearance_rect(pv, self.config, self.config.custom_dims)[1] for pv in tgs)
+                    gx1 = max(view_clearance_rect(pv, self.config, self.config.custom_dims)[2] for pv in tgs)
+                    gy1 = max(view_clearance_rect(pv, self.config, self.config.custom_dims)[3] for pv in tgs)
+                    sr_grp = _canvas_rect_to_screen(gx0, gy0, gx1, gy1)
+                    p.setPen(QPen(QColor(59, 130, 246), 1.8, Qt.DashLine))
+                    p.setBrush(QColor(59, 130, 246, 20))
+                    p.drawRoundedRect(sr_grp, 5, 5)
+                    if len(self._selected_move_keys) > 1 and self._hover_move_key in self._selected_move_keys:
+                        tag_txt = f"Mover {len(self._selected_move_keys)} seleccionadas juntas (Ctrl+clic=sumar, 2× clic=reset)"
+                    elif self._hover_move_key == "__ortho__":
+                        tag_txt = "Bloque Ortográfico en grupo (arrastrar / Ctrl+clic / 2× clic=reset)"
+                    else:
+                        tag_txt = f"{tgs[0].view.label} (arrastrar / Ctrl+clic / 2× clic=reset)"
+                    bw = max(160, p.fontMetrics().horizontalAdvance(tag_txt) + 20)
+                    badge = QRectF(sr_grp.center().x() - bw * 0.5, max(8.0, sr_grp.top() - 26.0), bw, 22.0)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(37, 99, 235, 225))
+                    p.drawRoundedRect(badge, 4, 4)
+                    p.setPen(QColor(255, 255, 255))
+                    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                    p.drawText(badge, Qt.AlignCenter, tag_txt)
+            p.restore()
+
+        self._draw_hud_overlay(p)
+        p.end()
+
+
