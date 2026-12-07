@@ -52,12 +52,15 @@ from PySide6.QtWidgets import (
 
 from layout import CustomDimension, PAPER_SIZES_MM, TitleBlockData, format_dim_value
 from updater import (
+    GITHUB_API_LATEST_URL,
     GITHUB_RELEASES_URL,
     UpdateCheckWorker,
     UpdateDownloadWorker,
     UpdateInfo,
     prepare_and_launch_install,
 )
+
+_ORPHAN_UPD_WORKERS: set = set()
 from theme import (
     APP_SETTINGS_DEFAULTS,
     APP_VERSION,
@@ -1322,6 +1325,7 @@ class SettingsDialog(QDialog):
 class AboutDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._upd_worker: Optional[UpdateCheckWorker] = None
         self.setWindowTitle("Ayuda y Acerca de Cota3D")
         self.setWindowFlags(
             self.windowFlags()
@@ -1598,6 +1602,19 @@ class AboutDialog(QDialog):
         row_upd.addStretch(1)
         a_lay.addLayout(row_upd)
 
+        row_upd_prog = QHBoxLayout()
+        row_upd_prog.addStretch(1)
+        self.upd_progress = AnimatedProgressBar(self)
+        self.upd_progress.setFixedSize(230, 10)
+        self.upd_progress.setTextVisible(False)
+        self.upd_progress.setRange(0, 0)
+        if parent is not None and hasattr(parent, "ui_light_mode"):
+            self.upd_progress.set_light_ui(bool(parent.ui_light_mode))
+        self.upd_progress.hide()
+        row_upd_prog.addWidget(self.upd_progress)
+        row_upd_prog.addStretch(1)
+        a_lay.addLayout(row_upd_prog)
+
         self.lbl_update_status = QLabel("")
         self.lbl_update_status.setAlignment(Qt.AlignCenter)
         self.lbl_update_status.setWordWrap(True)
@@ -1634,28 +1651,43 @@ class AboutDialog(QDialog):
         raw = cfg.get("hotkeys", {}) if isinstance(cfg.get("hotkeys"), dict) else {}
         return {aid: str(raw.get(aid, dseq)) for aid, _c, _l, dseq in HOTKEY_DEFS}
 
-        self._upd_worker: Optional[UpdateCheckWorker] = None
-
     def _get_main_win(self):
         p = self.parent()
         return p if (p is not None and hasattr(p, "skip_update_version")) else None
 
-    def _on_check_updates(self):
-        if self._upd_worker is not None and self._upd_worker.isRunning():
+    def _on_check_updates(self, _checked: bool = False):
+        self._start_update_check()
+
+    def _start_update_check(self, api_url: Optional[str] = None):
+        w_cur = getattr(self, "_upd_worker", None)
+        if w_cur is not None and w_cur.isRunning():
             return
         self.btn_check_updates.setEnabled(False)
+        self.btn_check_updates.setText("Buscando actualizaciones...")
+        self.upd_progress.setRange(0, 0)
+        self.upd_progress.show()
         self.lbl_update_status.setStyleSheet("font-size: 11px; color: #8b929e;")
-        self.lbl_update_status.setText("Buscando actualizaciones en GitHub...")
+        self.lbl_update_status.setText("Conectando con GitHub Releases...")
         self.lbl_update_status.show()
 
-        w = UpdateCheckWorker(APP_VERSION, parent=self)
+        url = api_url or GITHUB_API_LATEST_URL
+        w = UpdateCheckWorker(APP_VERSION, api_url=url, parent=None)
         w.result_ready.connect(self._on_update_check_ok)
         w.failed.connect(self._on_update_check_err)
-        w.finished.connect(lambda: setattr(self, "_upd_worker", None))
+
+        def _cleanup_worker(worker_ref=w):
+            if getattr(self, "_upd_worker", None) is worker_ref:
+                self._upd_worker = None
+            _ORPHAN_UPD_WORKERS.discard(worker_ref)
+            worker_ref.deleteLater()
+
+        w.finished.connect(_cleanup_worker)
         self._upd_worker = w
         w.start()
 
     def _on_update_check_ok(self, info: UpdateInfo):
+        self.upd_progress.hide()
+        self.btn_check_updates.setText("↻ Buscar actualizaciones")
         self.btn_check_updates.setEnabled(True)
         if info.has_update:
             self.lbl_update_status.setStyleSheet("font-size: 11px; color: #3b82f6; font-weight: 600;")
@@ -1664,20 +1696,37 @@ class AboutDialog(QDialog):
             UpdateDialog(info, main_win=self._get_main_win(), is_startup=False, parent=self).exec()
         else:
             self.lbl_update_status.setStyleSheet("font-size: 11px; color: #16a34a; font-weight: 600;")
-            self.lbl_update_status.setText(f"✓ Tenés la última versión instalada (v{APP_VERSION}).")
+            self.lbl_update_status.setText(f"✓ Estás al día — Tenés la última versión instalada (v{APP_VERSION}).")
             self.lbl_update_status.show()
 
     def _on_update_check_err(self, err: str):
+        self.upd_progress.hide()
+        self.btn_check_updates.setText("↻ Buscar actualizaciones")
         self.btn_check_updates.setEnabled(True)
         self.lbl_update_status.setStyleSheet("font-size: 11px; color: #f97316;")
         self.lbl_update_status.setText(f"No se pudo verificar: {err}")
         self.lbl_update_status.show()
 
     def done(self, r: int):
-        w = self._upd_worker
-        if w is not None and w.isRunning():
-            w.wait(1500)
-        super().done(r)
+        try:
+            w = getattr(self, "_upd_worker", None)
+            if w is not None:
+                try:
+                    w.result_ready.disconnect(self._on_update_check_ok)
+                except Exception:
+                    pass
+                try:
+                    w.failed.disconnect(self._on_update_check_err)
+                except Exception:
+                    pass
+                try:
+                    if w.isRunning():
+                        _ORPHAN_UPD_WORKERS.add(w)
+                except Exception:
+                    pass
+                self._upd_worker = None
+        finally:
+            super().done(r)
 
     def _open_settings_page(self, page_idx: int):
         p = self.parent()
