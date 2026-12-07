@@ -96,6 +96,8 @@ APP_SETTINGS_DEFAULTS: Dict[str, Any] = {
     "remember_last_dir": True,
     "confirm_close_with_dims": False,
     "confirm_reset_all": False,
+    "check_updates_on_startup": True,
+    "skipped_update_version": "",
     # Autosave (Blender-style per tab)
     "autosave_enabled": True,
     "autosave_interval_min": 3,
@@ -146,6 +148,8 @@ def normalize_app_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     s["remember_last_dir"] = bool(s["remember_last_dir"])
     s["confirm_close_with_dims"] = bool(s["confirm_close_with_dims"])
     s["confirm_reset_all"] = bool(s["confirm_reset_all"])
+    s["check_updates_on_startup"] = bool(s.get("check_updates_on_startup", True))
+    s["skipped_update_version"] = str(s.get("skipped_update_version", "") or "").strip()
     s["autosave_enabled"] = bool(s.get("autosave_enabled", True))
     try:
         s["autosave_interval_min"] = max(1, min(60, int(s.get("autosave_interval_min", 3))))

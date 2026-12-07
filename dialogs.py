@@ -9,6 +9,7 @@ import datetime
 import json
 import os
 import sys
+import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QDate, QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
@@ -43,12 +44,20 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTextBrowser,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from layout import CustomDimension, PAPER_SIZES_MM, TitleBlockData, format_dim_value
+from updater import (
+    GITHUB_RELEASES_URL,
+    UpdateCheckWorker,
+    UpdateDownloadWorker,
+    UpdateInfo,
+    prepare_and_launch_install,
+)
 from theme import (
     APP_SETTINGS_DEFAULTS,
     APP_VERSION,
@@ -682,7 +691,14 @@ class SettingsDialog(QDialog):
         self.chk_remember_dir = QCheckBox("Recordar última carpeta abierta")
         self.chk_confirm_close = QCheckBox("Pedir confirmación al cerrar si hay cotas manuales cargadas")
         self.chk_confirm_reset = QCheckBox("Pedir confirmación antes de restaurar todos los parámetros a fábrica")
-        for cb in (self.chk_remember_win, self.chk_remember_dir, self.chk_confirm_close, self.chk_confirm_reset):
+        self.chk_check_updates = QCheckBox("Buscar actualizaciones automáticamente al iniciar")
+        for cb in (
+            self.chk_remember_win,
+            self.chk_remember_dir,
+            self.chk_confirm_close,
+            self.chk_confirm_reset,
+            self.chk_check_updates,
+        ):
             vb_beh.addWidget(cb)
         l0.addWidget(gb_beh)
 
@@ -995,6 +1011,7 @@ class SettingsDialog(QDialog):
         self.chk_remember_dir.setChecked(s["remember_last_dir"])
         self.chk_confirm_close.setChecked(s["confirm_close_with_dims"])
         self.chk_confirm_reset.setChecked(s["confirm_reset_all"])
+        self.chk_check_updates.setChecked(s["check_updates_on_startup"])
         self.chk_autosave.setChecked(s["autosave_enabled"])
         self.spn_autosave_min.setValue(s["autosave_interval_min"])
         self.spn_autosave_min.setEnabled(s["autosave_enabled"])
@@ -1041,6 +1058,8 @@ class SettingsDialog(QDialog):
             "remember_last_dir": self.chk_remember_dir.isChecked(),
             "confirm_close_with_dims": self.chk_confirm_close.isChecked(),
             "confirm_reset_all": self.chk_confirm_reset.isChecked(),
+            "check_updates_on_startup": self.chk_check_updates.isChecked(),
+            "skipped_update_version": str(getattr(self._main, "app_settings", {}).get("skipped_update_version", "")),
             "autosave_enabled": self.chk_autosave.isChecked(),
             "autosave_interval_min": self.spn_autosave_min.value(),
             "autosave_overwrite_saved": self.chk_autosave_overwrite.isChecked(),
@@ -1095,6 +1114,7 @@ class SettingsDialog(QDialog):
             self.chk_remember_dir.setChecked(d["remember_last_dir"])
             self.chk_confirm_close.setChecked(d["confirm_close_with_dims"])
             self.chk_confirm_reset.setChecked(d["confirm_reset_all"])
+            self.chk_check_updates.setChecked(d["check_updates_on_startup"])
             self.chk_autosave.setChecked(d["autosave_enabled"])
             self.spn_autosave_min.setValue(d["autosave_interval_min"])
             self.chk_autosave_overwrite.setChecked(d["autosave_overwrite_saved"])
@@ -1570,6 +1590,21 @@ class AboutDialog(QDialog):
         lbl_cred.setStyleSheet("font-size: 11.5px; padding-top: 2px;")
         a_lay.addWidget(lbl_cred)
 
+        row_upd = QHBoxLayout()
+        row_upd.addStretch(1)
+        self.btn_check_updates = QPushButton("↻ Buscar actualizaciones")
+        self.btn_check_updates.clicked.connect(self._on_check_updates)
+        row_upd.addWidget(self.btn_check_updates)
+        row_upd.addStretch(1)
+        a_lay.addLayout(row_upd)
+
+        self.lbl_update_status = QLabel("")
+        self.lbl_update_status.setAlignment(Qt.AlignCenter)
+        self.lbl_update_status.setWordWrap(True)
+        self.lbl_update_status.setStyleSheet("font-size: 11px; color: #8b929e;")
+        self.lbl_update_status.hide()
+        a_lay.addWidget(self.lbl_update_status)
+
         row_diag = QHBoxLayout()
         row_diag.addStretch(1)
         self.btn_open_diag = QPushButton("⚙ Diagnóstico, Logs y Respaldo en Ajustes...")
@@ -1598,6 +1633,51 @@ class AboutDialog(QDialog):
         cfg = _app_mod().load_app_config()
         raw = cfg.get("hotkeys", {}) if isinstance(cfg.get("hotkeys"), dict) else {}
         return {aid: str(raw.get(aid, dseq)) for aid, _c, _l, dseq in HOTKEY_DEFS}
+
+        self._upd_worker: Optional[UpdateCheckWorker] = None
+
+    def _get_main_win(self):
+        p = self.parent()
+        return p if (p is not None and hasattr(p, "skip_update_version")) else None
+
+    def _on_check_updates(self):
+        if self._upd_worker is not None and self._upd_worker.isRunning():
+            return
+        self.btn_check_updates.setEnabled(False)
+        self.lbl_update_status.setStyleSheet("font-size: 11px; color: #8b929e;")
+        self.lbl_update_status.setText("Buscando actualizaciones en GitHub...")
+        self.lbl_update_status.show()
+
+        w = UpdateCheckWorker(APP_VERSION, parent=self)
+        w.result_ready.connect(self._on_update_check_ok)
+        w.failed.connect(self._on_update_check_err)
+        w.finished.connect(lambda: setattr(self, "_upd_worker", None))
+        self._upd_worker = w
+        w.start()
+
+    def _on_update_check_ok(self, info: UpdateInfo):
+        self.btn_check_updates.setEnabled(True)
+        if info.has_update:
+            self.lbl_update_status.setStyleSheet("font-size: 11px; color: #3b82f6; font-weight: 600;")
+            self.lbl_update_status.setText(f"Nueva versión disponible: v{info.latest_version}")
+            self.lbl_update_status.show()
+            UpdateDialog(info, main_win=self._get_main_win(), is_startup=False, parent=self).exec()
+        else:
+            self.lbl_update_status.setStyleSheet("font-size: 11px; color: #16a34a; font-weight: 600;")
+            self.lbl_update_status.setText(f"✓ Tenés la última versión instalada (v{APP_VERSION}).")
+            self.lbl_update_status.show()
+
+    def _on_update_check_err(self, err: str):
+        self.btn_check_updates.setEnabled(True)
+        self.lbl_update_status.setStyleSheet("font-size: 11px; color: #f97316;")
+        self.lbl_update_status.setText(f"No se pudo verificar: {err}")
+        self.lbl_update_status.show()
+
+    def done(self, r: int):
+        w = self._upd_worker
+        if w is not None and w.isRunning():
+            w.wait(1500)
+        super().done(r)
 
     def _open_settings_page(self, page_idx: int):
         p = self.parent()
@@ -1758,4 +1838,233 @@ class AnimatedProgressBar(QWidget):
         p.setBrush(Qt.NoBrush)
         p.drawRoundedRect(rect, 4.0, 4.0)
         p.end()
+
+
+# ---------------------------------------------------------------------------
+# Auto-Update Dialog (GitHub Releases)
+# ---------------------------------------------------------------------------
+
+class UpdateDialog(QDialog):
+    """Displays release notes, allows skipping/deferring, and downloads + applies updates."""
+
+    def __init__(self, info: UpdateInfo, main_win=None, is_startup: bool = False, parent=None):
+        super().__init__(parent)
+        self.info = info
+        self._main = main_win
+        self._is_startup = bool(is_startup)
+        self._dl_worker: Optional[UpdateDownloadWorker] = None
+        self._dl_temp_dir: str = ""
+
+        self.setWindowTitle("Actualización disponible — Cota3D")
+        self.setMinimumSize(540, 440)
+        self.resize(580, 490)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lay.setSpacing(10)
+
+        # Header
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(12)
+        app_m = _app_mod()
+        logo_p = getattr(app_m, "LOGO_PNG_PATH", "") if app_m is not None else ""
+        if logo_p and os.path.isfile(logo_p):
+            lbl_logo = QLabel()
+            lbl_logo.setPixmap(QPixmap(logo_p).scaled(52, 52, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            hdr_row.addWidget(lbl_logo, 0, Qt.AlignTop)
+
+        hdr_txt = QVBoxLayout()
+        hdr_txt.setSpacing(3)
+        lbl_title = QLabel(f"Nueva versión disponible: Cota3D v{info.latest_version}")
+        lbl_title.setStyleSheet("font-size: 16px; font-weight: 700;")
+        hdr_txt.addWidget(lbl_title)
+
+        meta_parts = [f"Instalada: <b>v{info.current_version}</b> → Nueva: <b>v{info.latest_version}</b>"]
+        if info.asset is not None:
+            size_mb = info.asset.size / (1024.0 * 1024.0) if info.asset.size > 0 else 0.0
+            size_txt = f" ({size_mb:.1f} MB)" if size_mb > 0 else ""
+            meta_parts.append(f"Paquete: <code>{info.asset.name}</code>{size_txt}")
+        else:
+            meta_parts.append("No se encontró un paquete automático para tu sistema; podés descargarlo desde GitHub.")
+        if info.install_mode == "manual" and info.asset is not None:
+            meta_parts.append("<span style='color: #f59e0b;'>Modo manual / código fuente: descarga y verifica SHA-256 en carpeta.</span>")
+
+        lbl_meta = QLabel("<br>".join(meta_parts))
+        lbl_meta.setWordWrap(True)
+        lbl_meta.setTextFormat(Qt.RichText)
+        lbl_meta.setStyleSheet("font-size: 11.5px; color: #9ca3af;")
+        hdr_txt.addWidget(lbl_meta)
+        hdr_row.addLayout(hdr_txt, 1)
+        lay.addLayout(hdr_row)
+
+        lbl_notes_hdr = QLabel("Novedades de esta versión:")
+        lbl_notes_hdr.setStyleSheet("font-size: 12px; font-weight: 600;")
+        lay.addWidget(lbl_notes_hdr)
+
+        self.txt_notes = QTextBrowser()
+        self.txt_notes.setOpenExternalLinks(True)
+        self.txt_notes.setMinimumHeight(180)
+        notes_md = info.release_notes.strip() or (
+            f"### Cota3D v{info.latest_version}\n\n"
+            "No se incluyeron notas detalladas en este release. "
+            "Podés ver los detalles completos en GitHub."
+        )
+        self.txt_notes.setMarkdown(notes_md)
+        lay.addWidget(self.txt_notes, 1)
+
+        # Progress bar row (hidden until downloading)
+        self.prog_box = QWidget()
+        prog_lay = QHBoxLayout(self.prog_box)
+        prog_lay.setContentsMargins(0, 2, 0, 2)
+        prog_lay.setSpacing(10)
+        self.prog_bar = AnimatedProgressBar(self)
+        self.prog_bar.setFixedHeight(18)
+        if main_win is not None and hasattr(main_win, "ui_light_mode"):
+            self.prog_bar.set_light_ui(bool(main_win.ui_light_mode))
+        self.lbl_dl_status = QLabel("Preparando descarga...")
+        self.lbl_dl_status.setStyleSheet("font-size: 11.5px; color: #9ca3af;")
+        prog_lay.addWidget(self.prog_bar)
+        prog_lay.addWidget(self.lbl_dl_status, 1)
+        self.prog_box.hide()
+        lay.addWidget(self.prog_box)
+
+        # Action buttons
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        self.btn_skip = QPushButton("Omitir esta versión")
+        self.btn_skip.clicked.connect(self._on_skip_version)
+        self.btn_github = QPushButton("Ver en GitHub")
+        self.btn_github.clicked.connect(self._on_open_github)
+        btn_row.addWidget(self.btn_skip)
+        btn_row.addWidget(self.btn_github)
+        btn_row.addStretch(1)
+
+        self.btn_later = QPushButton("Más tarde")
+        self.btn_later.clicked.connect(self._on_later_or_cancel)
+        btn_row.addWidget(self.btn_later)
+
+        if info.asset is None:
+            upd_lbl = "Abrir GitHub"
+        elif info.install_mode == "manual":
+            upd_lbl = "Descargar paquete"
+        else:
+            upd_lbl = "Actualizar ahora"
+        self.btn_update = QPushButton(upd_lbl)
+        self.btn_update.setObjectName("primaryBtn")
+        self.btn_update.clicked.connect(self._on_start_update)
+        btn_row.addWidget(self.btn_update)
+        lay.addLayout(btn_row)
+
+    def _on_skip_version(self):
+        if self._main is not None and hasattr(self._main, "skip_update_version"):
+            self._main.skip_update_version(self.info.latest_version)
+        self.reject()
+
+    def _on_open_github(self):
+        QDesktopServices.openUrl(QUrl(self.info.html_url or GITHUB_RELEASES_URL))
+
+    def _on_later_or_cancel(self):
+        if self._dl_worker is not None and self._dl_worker.isRunning():
+            self._dl_worker.cancel()
+            self.lbl_dl_status.setText("Cancelando descarga...")
+            self.btn_later.setEnabled(False)
+            return
+        self.reject()
+
+    def _set_downloading_ui(self, active: bool):
+        self.btn_update.setEnabled(not active)
+        self.btn_skip.setEnabled(not active)
+        self.btn_github.setEnabled(not active)
+        self.btn_later.setEnabled(True)
+        self.btn_later.setText("Cancelar" if active else "Más tarde")
+        self.prog_box.setVisible(active)
+
+    def _on_start_update(self):
+        if self.info.asset is None:
+            self._on_open_github()
+            return
+        if self._dl_worker is not None and self._dl_worker.isRunning():
+            return
+
+        self._dl_temp_dir = tempfile.mkdtemp(prefix="cota3d_upd_")
+        self._set_downloading_ui(True)
+        self.prog_bar.setRange(0, 0)
+        self.lbl_dl_status.setText("Conectando con GitHub...")
+
+        w = UpdateDownloadWorker(self.info, self._dl_temp_dir, parent=self)
+        w.progress.connect(self._on_dl_progress)
+        w.finished_ok.connect(self._on_dl_finished)
+        w.failed.connect(self._on_dl_failed)
+        w.cancelled.connect(self._on_dl_cancelled)
+        w.finished.connect(lambda: setattr(self, "_dl_worker", None))
+        self._dl_worker = w
+        w.start()
+
+    def _on_dl_progress(self, cur: int, tot: int):
+        if tot > 0:
+            if self.prog_bar.maximum() == 0:
+                self.prog_bar.setRange(0, 100)
+            pct = max(0, min(100, int(round(cur * 100.0 / tot))))
+            self.prog_bar.setValue(pct)
+            self.lbl_dl_status.setText(
+                f"Descargando: {cur / (1024 * 1024):.1f} / {tot / (1024 * 1024):.1f} MB..."
+            )
+        else:
+            if self.prog_bar.maximum() != 0:
+                self.prog_bar.setRange(0, 0)
+            self.lbl_dl_status.setText(f"Descargando: {cur / (1024 * 1024):.1f} MB...")
+
+    def _on_dl_cancelled(self):
+        self._set_downloading_ui(False)
+        self.lbl_dl_status.setText("Descarga cancelada.")
+
+    def _on_dl_failed(self, err: str):
+        self._set_downloading_ui(False)
+        QMessageBox.warning(self, "Error al actualizar", err)
+
+    def _on_dl_finished(self, path: str, sha_status: str):
+        sha_note = " (SHA-256 verificado)" if sha_status == "verified" else ""
+        self.lbl_dl_status.setText(f"Paquete listo{sha_note}. Preparando instalación...")
+        QApplication.processEvents()
+
+        if self._main is not None and self.info.install_mode in ("win_installer", "win_portable", "linux_portable"):
+            if hasattr(self._main, "_prepare_for_update_exit"):
+                self._main._prepare_for_update_exit()
+
+        try:
+            should_close, msg, _ = prepare_and_launch_install(path, self.info.install_mode)
+        except Exception as exc:
+            if self._main is not None:
+                self._main._updating_now = False
+            self._set_downloading_ui(False)
+            QMessageBox.critical(self, "Error al preparar actualización", str(exc))
+            return
+
+        if should_close:
+            if self._main is not None and hasattr(self._main, "_set_status"):
+                self._main._set_status(msg)
+            self.accept()
+            if self._main is not None:
+                QTimer.singleShot(150, self._main.close)
+            else:
+                QTimer.singleShot(150, QApplication.quit)
+        else:
+            self._set_downloading_ui(False)
+            QMessageBox.information(self, "Actualización descargada", f"{msg}{sha_note}")
+            self.accept()
+
+    def reject(self):
+        w = self._dl_worker
+        if w is not None and w.isRunning():
+            w.cancel()
+            w.wait(1500)
+        super().reject()
+
+    def closeEvent(self, event):
+        w = self._dl_worker
+        if w is not None and w.isRunning():
+            w.cancel()
+            w.wait(1500)
+        super().closeEvent(event)
+
 

@@ -162,6 +162,7 @@ from dialogs import (
     PrinterCalDialog,
     SettingsDialog,
     TitleBlockDialog,
+    UpdateDialog,
     _CompactTabBar,
     _EditHotkeyDialog,
     _MiddleClickResetFilter,
@@ -185,6 +186,7 @@ from theme import (
     _tr,
     normalize_app_settings,
 )
+from updater import UpdateCheckWorker, UpdateInfo
 
 AUTOSAVE_DIR = os.path.join(os.path.dirname(CONFIG_PATH), "autosave")
 LOG_DIR = os.path.join(os.path.dirname(CONFIG_PATH), "logs")
@@ -718,6 +720,8 @@ class MainWindow(QMainWindow):
 
         self._autosave_timer = QTimer(self)
         self._autosave_timer.timeout.connect(self._on_autosave_tick)
+        self._update_check_worker: Optional[UpdateCheckWorker] = None
+        self._updating_now: bool = False
 
         self._build_ui()
         self._apply_hotkeys()
@@ -729,6 +733,11 @@ class MainWindow(QMainWindow):
 
         if initial_file and os.path.isfile(initial_file):
             QTimer.singleShot(100, lambda: self.open_file(initial_file))
+        if (
+            os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
+            and os.environ.get("COTA3D_DISABLE_AUTO_UPDATE") != "1"
+        ):
+            QTimer.singleShot(2500, self._maybe_check_updates_on_startup)
 
     def _has_running_workers(self) -> bool:
         for w in list(self._active_workers):
@@ -972,7 +981,11 @@ class MainWindow(QMainWindow):
         self._apply_prefs_dict(prefs, include_ui_flags=True)
 
     def closeEvent(self, event):
-        if self.app_settings.get("confirm_close_with_dims", False) and self.isVisible():
+        if (
+            not self._updating_now
+            and self.app_settings.get("confirm_close_with_dims", False)
+            and self.isVisible()
+        ):
             has_dims = bool(self.custom_dims) or any(bool(t.custom_dims) for t in self._tabs)
             if has_dims:
                 ans = QMessageBox.question(
@@ -995,6 +1008,13 @@ class MainWindow(QMainWindow):
             if hasattr(w, "cancel"):
                 w.cancel()
             w.wait(1500)
+        uw = getattr(self, "_update_check_worker", None)
+        if uw is not None:
+            try:
+                if uw.isRunning():
+                    uw.wait(1500)
+            except RuntimeError:
+                pass
         super().closeEvent(event)
 
     def _add_section(self, parent_layout: QVBoxLayout, key: str, title: str, default_expanded: bool = True) -> CollapsibleSection:
@@ -3486,6 +3506,53 @@ class MainWindow(QMainWindow):
 
     def _on_about(self):
         AboutDialog(self).exec()
+
+    def _maybe_check_updates_on_startup(self):
+        if not self.app_settings.get("check_updates_on_startup", True):
+            return
+        if self._update_check_worker is not None:
+            return
+        w = UpdateCheckWorker(APP_VERSION, parent=self)
+        w.result_ready.connect(self._on_startup_update_result)
+        w.failed.connect(lambda err: log_event("INFO", f"Startup update check skipped/failed: {err}"))
+
+        def _cleanup():
+            self._update_check_worker = None
+            w.deleteLater()
+
+        w.finished.connect(_cleanup)
+        self._update_check_worker = w
+        w.start()
+
+    def _on_startup_update_result(self, info: UpdateInfo):
+        if not info.has_update:
+            return
+        skipped = str(self.app_settings.get("skipped_update_version", "") or "").strip()
+        if skipped and skipped == str(info.latest_version).strip():
+            return
+        if self.isVisible():
+            UpdateDialog(info, main_win=self, is_startup=True, parent=self).exec()
+
+    def skip_update_version(self, version_str: str):
+        self.app_settings["skipped_update_version"] = str(version_str or "").strip()
+        self._save_all_prefs()
+
+    def _prepare_for_update_exit(self) -> bool:
+        try:
+            self._save_active_tab_state()
+        except Exception:
+            pass
+        if self.app_settings.get("autosave_enabled", True):
+            try:
+                self._on_autosave_tick()
+            except Exception:
+                pass
+        try:
+            self._save_all_prefs()
+        except Exception:
+            pass
+        self._updating_now = True
+        return True
 
     def _on_calibrate_printer(self):
         dlg = PrinterCalDialog(self.spn_cal_x.value(), self.spn_cal_y.value(), self)
