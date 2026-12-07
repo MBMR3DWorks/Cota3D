@@ -3,9 +3,13 @@
 
 import os
 import sys
-from PyInstaller.utils.hooks import collect_dynamic_libs
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 ocp_bins = collect_dynamic_libs("OCP")
+try:
+    certifi_datas = collect_data_files("certifi")
+except Exception:
+    certifi_datas = []
 is_mac = (sys.platform == "darwin")
 app_icon = "assets/logo.icns" if (is_mac and os.path.isfile("assets/logo.icns")) else "assets/logo.ico"
 
@@ -13,7 +17,7 @@ a = Analysis(
     ["app.py"],
     pathex=["."],
     binaries=ocp_bins,
-    datas=[("assets", "assets")],
+    datas=[("assets", "assets")] + certifi_datas,
     hiddenimports=[
         "OCP",
         "OCP.Bnd",
@@ -36,7 +40,7 @@ a = Analysis(
         "OCP.TopoDS",
         "PySide6.QtSvg",
         "PySide6.QtPrintSupport",
-    ],
+    ] + (["certifi"] if certifi_datas else []),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

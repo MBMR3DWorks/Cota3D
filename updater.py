@@ -228,15 +228,43 @@ def compute_file_sha256(path: str) -> str:
     return h.hexdigest().lower()
 
 
-def _make_ssl_context() -> ssl.SSLContext:
+def _find_ca_bundle(extra_candidates: Optional[List[str]] = None) -> Optional[str]:
+    """Locate a readable CA certificate bundle across certifi and Linux/macOS/Windows paths."""
     try:
         import certifi  # type: ignore
 
         cafile = certifi.where()
         if cafile and os.path.isfile(cafile):
-            return ssl.create_default_context(cafile=cafile)
+            return cafile
     except Exception:
         pass
+
+    candidates: List[str] = []
+    if extra_candidates:
+        candidates.extend(extra_candidates)
+    env_cert = (os.environ.get("SSL_CERT_FILE") or "").strip()
+    if env_cert:
+        candidates.append(env_cert)
+    candidates.extend([
+        "/etc/pki/tls/certs/ca-bundle.crt",               # Fedora / Bazzite / RHEL
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  # Fedora Atomic / Bazzite
+        "/etc/ssl/certs/ca-certificates.crt",             # Debian / Ubuntu / Arch
+        "/etc/ssl/ca-bundle.pem",                         # openSUSE
+        "/etc/ssl/cert.pem",                              # Alpine / macOS / FreeBSD
+    ])
+    for cand in candidates:
+        if cand and os.path.isfile(cand):
+            return cand
+    return None
+
+
+def _make_ssl_context() -> ssl.SSLContext:
+    cafile = _find_ca_bundle()
+    if cafile:
+        try:
+            return ssl.create_default_context(cafile=cafile)
+        except Exception:
+            pass
     return ssl.create_default_context()
 
 

@@ -11,7 +11,7 @@ if [ ! -d "$VENV" ]; then
 fi
 
 "$VENV/bin/pip" install --upgrade pip
-"$VENV/bin/pip" install "PySide6==6.8.3" "shiboken6==6.8.3" numpy cadquery-ocp pyinstaller
+"$VENV/bin/pip" install "PySide6==6.8.3" "shiboken6==6.8.3" numpy cadquery-ocp pyinstaller certifi
 
 "$VENV/bin/pyinstaller" --noconfirm --clean "Cota3D.spec"
 

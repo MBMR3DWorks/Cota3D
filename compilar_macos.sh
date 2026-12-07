@@ -11,7 +11,7 @@ if [ ! -d "$VENV" ]; then
 fi
 
 "$VENV/bin/pip" install --upgrade pip
-"$VENV/bin/pip" install "PySide6==6.8.3" "shiboken6==6.8.3" numpy cadquery-ocp pyinstaller
+"$VENV/bin/pip" install "PySide6==6.8.3" "shiboken6==6.8.3" numpy cadquery-ocp pyinstaller certifi
 
 # Generar logo.icns multi-resolución Retina desde assets/logo_256.png con herramientas nativas macOS
 if [ -f "assets/logo_256.png" ]; then
