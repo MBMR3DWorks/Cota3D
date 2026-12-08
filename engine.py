@@ -39,7 +39,7 @@ _OCP_LOCK = threading.RLock()
 CAD_BACKEND = "none"
 try:
     from OCP.Bnd import Bnd_Box
-    from OCP.BRep import BRep_Builder
+    from OCP.BRep import BRep_Builder, BRep_Tool
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
     from OCP.BRepBndLib import BRepBndLib
@@ -50,15 +50,17 @@ try:
     )
     from OCP.BRepLib import BRepLib
     from OCP.BRepTools import BRepTools
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
     from OCP.GCPnts import GCPnts_QuasiUniformDeflection
-    from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_GTrsf, gp_Pln, gp_Pnt, gp_Trsf
+    from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_GTrsf, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
     from OCP.HLRAlgo import HLRAlgo_Projector
-    from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
+    from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape, HLRBRep_PolyAlgo, HLRBRep_PolyHLRToShape
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.IGESControl import IGESControl_Reader
     from OCP.STEPControl import STEPControl_Reader
-    from OCP.TopAbs import TopAbs_EDGE, TopAbs_SOLID
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED, TopAbs_SOLID
     from OCP.TopExp import TopExp_Explorer
+    from OCP.TopLoc import TopLoc_Location
     from OCP.TopoDS import TopoDS, TopoDS_Compound
 
     CAD_BACKEND = "ocp"
@@ -73,6 +75,31 @@ except Exception:
         CAD_BACKEND = "freecad"
     except Exception:
         CAD_BACKEND = "none"
+
+XCAF_AVAILABLE = False
+if CAD_BACKEND == "ocp":
+    try:
+        from OCP.Quantity import Quantity_Color
+        from OCP.STEPCAFControl import STEPCAFControl_Reader
+        from OCP.TCollection import TCollection_ExtendedString
+        from OCP.TDataStd import TDataStd_Name
+        import OCP.TDF as _ocp_tdf
+        from OCP.TDF import TDF_Label
+        from OCP.TDocStd import TDocStd_Document
+        from OCP.TopLoc import TopLoc_Location
+        from OCP.XCAFDoc import (
+            XCAFDoc_ColorCurv,
+            XCAFDoc_ColorGen,
+            XCAFDoc_ColorSurf,
+            XCAFDoc_DocumentTool,
+        )
+
+        _TDF_LabelSeq = getattr(_ocp_tdf, "TDF_LabelSequence", None)
+        if _TDF_LabelSeq is None:
+            from OCP.collections import Sequence_TDF_Label as _TDF_LabelSeq  # type: ignore
+        XCAF_AVAILABLE = True
+    except Exception:
+        XCAF_AVAILABLE = False
 
 
 CAVALIER_K = 0.5 * math.sqrt(0.5)  # IRAM 4540: 45 deg receding axis, 1:2 (0.5) depth reduction
@@ -137,6 +164,7 @@ VIEW_LABELS_ES: Dict[str, str] = {
     "back": "POSTERIOR (BACK)",
     "iso": "ISOMÉTRICA (ISO)",
     "cavalier": "CABALLERA (IRAM 4540)",
+    "exploded": "VISTA EXPLOTADA",
 }
 
 
@@ -152,6 +180,29 @@ class ModelPart:
     vertices: Optional[np.ndarray] = None  # (N, 3) float64
     faces: Optional[np.ndarray] = None     # (M, 3) int32
     enabled: bool = True
+    definition_name: str = ""
+    color_rgb: Optional[Tuple[float, float, float]] = None
+    material: str = ""
+    item_no: int = 0
+
+
+@dataclass
+class BomEntry:
+    item_no: int
+    name: str
+    material: str = ""
+    quantity: int = 1
+    part_indices: List[int] = field(default_factory=list)
+    color_rgb: Optional[Tuple[float, float, float]] = None
+
+
+@dataclass
+class PartAnchor2D:
+    item_no: int
+    part_index: int
+    definition_name: str
+    anchor_xy: Tuple[float, float]
+    bbox_2d: Tuple[float, float, float, float]
 
 
 @dataclass
@@ -167,6 +218,9 @@ class ProjectedView:
     # Detected circles & arcs in raw 2D model-view coords:
     # (cx, cy, r, is_full, is_hidden, a_start_rad_ccw, a_sweep_rad)
     detected_circles: List[Tuple[float, float, float, bool, bool, float, float]] = field(default_factory=list)
+    trail_lines: List[np.ndarray] = field(default_factory=list)
+    part_anchors: List[PartAnchor2D] = field(default_factory=list)
+    shaded_tris: Optional[Tuple[np.ndarray, np.ndarray]] = None
     _cached_vis_path: object = field(default=None, repr=False, compare=False)
     _cached_hid_path: object = field(default=None, repr=False, compare=False)
 
@@ -189,6 +243,42 @@ class LoadedModel:
     @property
     def total_faces(self) -> int:
         return sum(len(p.faces) for p in self.parts if p.faces is not None)
+
+    @property
+    def is_assembly(self) -> bool:
+        return len(self.parts) > 1
+
+    def build_bom(self, only_enabled: bool = True) -> List[BomEntry]:
+        """Group model parts into numbered BOM entries and stamp item_no onto parts."""
+        by_key: Dict[str, BomEntry] = {}
+        entries: List[BomEntry] = []
+        for idx, part in enumerate(self.parts):
+            if only_enabled and not part.enabled:
+                part.item_no = 0
+                continue
+            canon = (part.definition_name or part.name or "").strip() or f"Pieza {idx + 1}"
+            key = canon.lower()
+            entry = by_key.get(key)
+            if entry is None:
+                entry = BomEntry(
+                    item_no=len(entries) + 1,
+                    name=canon,
+                    material=part.material or "",
+                    quantity=1,
+                    part_indices=[idx],
+                    color_rgb=part.color_rgb,
+                )
+                by_key[key] = entry
+                entries.append(entry)
+            else:
+                entry.quantity += 1
+                entry.part_indices.append(idx)
+                if not entry.material and part.material:
+                    entry.material = part.material
+                if entry.color_rgb is None and part.color_rgb is not None:
+                    entry.color_rgb = part.color_rgb
+            part.item_no = entry.item_no
+        return entries
 
     def get_bounds(
         self,
@@ -405,13 +495,49 @@ def _load_stl_arrays(filepath: str, cancel_check: Optional[Callable[[], bool]] =
     return verts, faces
 
 
+def _parse_mtl_colors(mtl_path: str) -> Dict[str, Tuple[float, float, float]]:
+    """Parse Wavefront .MTL diffuse Kd colors keyed by material name."""
+    colors: Dict[str, Tuple[float, float, float]] = {}
+    if not mtl_path or not os.path.isfile(mtl_path):
+        return colors
+    cur_mtl = ""
+    try:
+        with open(mtl_path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                low = s.lower()
+                if low.startswith("newmtl "):
+                    cur_mtl = s[7:].strip()
+                elif low.startswith("kd ") and cur_mtl:
+                    toks = s.split()
+                    if len(toks) >= 4:
+                        try:
+                            rgb = (
+                                max(0.0, min(1.0, float(toks[1]))),
+                                max(0.0, min(1.0, float(toks[2]))),
+                                max(0.0, min(1.0, float(toks[3]))),
+                            )
+                            colors[cur_mtl] = rgb
+                        except ValueError:
+                            pass
+    except Exception:
+        pass
+    return colors
+
+
 def _load_obj_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = None) -> List[ModelPart]:
-    """Pure-Python/NumPy Wavefront .OBJ loader preserving named objects/groups."""
+    """Pure-Python/NumPy Wavefront .OBJ loader preserving named objects/groups and .MTL colors."""
     _check_cancel(cancel_check)
     all_verts: List[Tuple[float, float, float]] = []
     groups: Dict[str, List[Tuple[int, int, int]]] = {}
+    group_mat: Dict[str, str] = {}
+    mtl_colors: Dict[str, Tuple[float, float, float]] = {}
+    base_dir = os.path.dirname(filepath)
     stem = os.path.splitext(os.path.basename(filepath))[0]
     cur_name = stem
+    cur_mat = ""
 
     with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
         for li, line in enumerate(f):
@@ -425,6 +551,15 @@ def _load_obj_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = 
                 toks = line.split()
                 if len(toks) >= 4:
                     all_verts.append((float(toks[1]), float(toks[2]), float(toks[3])))
+            elif line.startswith("mtllib "):
+                mtl_rel = line[7:].strip()
+                if mtl_rel:
+                    mtl_abs = mtl_rel if os.path.isabs(mtl_rel) else os.path.join(base_dir, mtl_rel)
+                    mtl_colors.update(_parse_mtl_colors(mtl_abs))
+            elif line.startswith("usemtl "):
+                cur_mat = line[7:].strip()
+                if cur_name not in group_mat and cur_mat:
+                    group_mat[cur_name] = cur_mat
             elif line.startswith("o ") or line.startswith("g "):
                 nm = line[2:].strip()
                 if nm:
@@ -439,6 +574,8 @@ def _load_obj_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = 
                     vi = int(t.split("/")[0])
                     idxs.append(vi - 1 if vi > 0 else nv + vi)
                 flist = groups.setdefault(cur_name, [])
+                if cur_mat and cur_name not in group_mat:
+                    group_mat[cur_name] = cur_mat
                 v0 = idxs[0]
                 for i in range(1, len(idxs) - 1):
                     flist.append((v0, idxs[i], idxs[i + 1]))
@@ -458,15 +595,32 @@ def _load_obj_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = 
         if len(f_raw) == 0:
             continue
         uniq, inv = np.unique(f_raw.ravel(), return_inverse=True)
+        mat_name = group_mat.get(gname, "")
         parts.append(
             ModelPart(
                 name=gname,
                 kind="mesh",
                 vertices=v_arr[uniq],
                 faces=inv.astype(np.int32).reshape(-1, 3),
+                definition_name=gname,
+                material=mat_name,
+                color_rgb=mtl_colors.get(mat_name),
             )
         )
     return parts
+
+
+def _parse_3mf_hex_color(raw: str) -> Optional[Tuple[float, float, float]]:
+    s = (raw or "").strip().lstrip("#")
+    if len(s) in (6, 8):
+        try:
+            r = int(s[0:2], 16) / 255.0
+            g = int(s[2:4], 16) / 255.0
+            b = int(s[4:6], 16) / 255.0
+            return (r, g, b)
+        except ValueError:
+            return None
+    return None
 
 
 def _load_3mf_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = None) -> List[ModelPart]:
@@ -489,11 +643,35 @@ def _load_3mf_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = 
                 "foot": 304.8,
             }.get(unit_attr, 1.0)
 
-            objects: Dict[str, Tuple[str, np.ndarray, np.ndarray]] = {}
+            res_map: Dict[Tuple[str, str], Tuple[Optional[Tuple[float, float, float]], str]] = {}
+            for el in root.iter():
+                tl = el.tag.split("}")[-1].lower()
+                if tl == "basematerials":
+                    pid = el.attrib.get("id", "")
+                    b_idx = 0
+                    for ch in el:
+                        if ch.tag.split("}")[-1].lower() == "base":
+                            rgb = _parse_3mf_hex_color(ch.attrib.get("displaycolor", ""))
+                            mname = (ch.attrib.get("name") or "").strip()
+                            res_map[(pid, str(b_idx))] = (rgb, mname)
+                            b_idx += 1
+                elif tl == "colorgroup":
+                    pid = el.attrib.get("id", "")
+                    c_idx = 0
+                    for ch in el:
+                        if ch.tag.split("}")[-1].lower() == "color":
+                            rgb = _parse_3mf_hex_color(ch.attrib.get("color", ""))
+                            res_map[(pid, str(c_idx))] = (rgb, "")
+                            c_idx += 1
+
+            objects: Dict[str, Tuple[str, np.ndarray, np.ndarray, Optional[Tuple[float, float, float]], str]] = {}
             for obj in root.iter(f"{ns}object"):
                 _check_cancel(cancel_check)
                 oid = obj.attrib.get("id", "")
                 oname = obj.attrib.get("name") or f"Parte_{oid}"
+                pid = obj.attrib.get("pid", "")
+                pindex = obj.attrib.get("pindex", "0")
+                col_rgb, mat_nm = res_map.get((pid, pindex), (None, ""))
                 mesh_el = obj.find(f"{ns}mesh")
                 if mesh_el is None:
                     continue
@@ -518,17 +696,20 @@ def _load_3mf_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = 
                         oname,
                         np.array(vlist, dtype=np.float64),
                         np.array(flist, dtype=np.int32),
+                        col_rgb,
+                        mat_nm,
                     )
 
             build_el = root.find(f"{ns}build")
             if build_el is not None and objects:
                 used = False
+                seen_names: Dict[str, int] = {}
                 for idx, item in enumerate(build_el.findall(f"{ns}item")):
                     oid = item.attrib.get("objectid", "")
                     if oid not in objects:
                         continue
                     used = True
-                    oname, verts, faces = objects[oid]
+                    oname, verts, faces, col_rgb, mat_nm = objects[oid]
                     tf = item.attrib.get("transform")
                     if tf:
                         vals = [float(x) for x in tf.split()]
@@ -543,13 +724,35 @@ def _load_3mf_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = 
                             )
                             tvec = np.array([vals[9], vals[10], vals[11]], dtype=np.float64) * u_scale
                             verts = _mat3_mul_pts(verts, mat) + tvec
-                    label = oname if idx == 0 or oname != f"Parte_{oid}" else f"{oname}_{idx+1}"
-                    parts.append(ModelPart(name=label, kind="mesh", vertices=verts, faces=faces))
+                    cnt_n = seen_names.get(oname, 0) + 1
+                    seen_names[oname] = cnt_n
+                    label = oname if cnt_n == 1 else f"{oname} #{cnt_n}"
+                    parts.append(
+                        ModelPart(
+                            name=label,
+                            kind="mesh",
+                            vertices=verts,
+                            faces=faces,
+                            definition_name=oname,
+                            color_rgb=col_rgb,
+                            material=mat_nm,
+                        )
+                    )
                 if used:
                     continue
 
-            for oname, verts, faces in objects.values():
-                parts.append(ModelPart(name=oname, kind="mesh", vertices=verts, faces=faces))
+            for oname, verts, faces, col_rgb, mat_nm in objects.values():
+                parts.append(
+                    ModelPart(
+                        name=oname,
+                        kind="mesh",
+                        vertices=verts,
+                        faces=faces,
+                        definition_name=oname,
+                        color_rgb=col_rgb,
+                        material=mat_nm,
+                    )
+                )
     return parts
 
 
@@ -825,10 +1028,212 @@ def _load_kn5_parts(filepath: str, cancel_check: Optional[Callable[[], bool]] = 
 # CAD Loader (OCP standalone or FreeCAD fallback)
 # ---------------------------------------------------------------------------
 
+def _is_generic_step_name(name: str) -> bool:
+    low = (name or "").strip().lower()
+    if not low:
+        return True
+    return low.startswith(("open cascade", "solid", "compound", "shape", "none", "=>"))
+
+
+def _xcaf_label_name(lbl: Any) -> str:
+    try:
+        attr = TDataStd_Name()
+        if lbl.FindAttribute(TDataStd_Name.GetID_s(), attr):
+            return str(attr.Get().ToExtString() or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _xcaf_shape_color(ct: Any, st: Any, lbl: Any, shp: Any) -> Optional[Tuple[float, float, float]]:
+    """Extract RGB color safely using XCAFDoc_ColorTool instance GetColor(TopoDS_Shape, ...)."""
+    sc = Quantity_Color()
+
+    def _probe(cand_shp: Any) -> Optional[Tuple[float, float, float]]:
+        if cand_shp is None or cand_shp.IsNull():
+            return None
+        for ctype in (XCAFDoc_ColorSurf, XCAFDoc_ColorGen, XCAFDoc_ColorCurv):
+            try:
+                if ct.GetColor(cand_shp, ctype, sc):
+                    return (
+                        max(0.0, min(1.0, float(sc.Red()))),
+                        max(0.0, min(1.0, float(sc.Green()))),
+                        max(0.0, min(1.0, float(sc.Blue()))),
+                    )
+            except Exception:
+                continue
+        return None
+
+    top_col = _probe(shp)
+    if top_col is not None:
+        return top_col
+
+    try:
+        subs = _TDF_LabelSeq()
+        st.GetSubShapes_s(lbl, subs)
+        for j in range(1, subs.Length() + 1):
+            try:
+                sub_shp = st.GetShape_s(subs.Value(j))
+                sub_col = _probe(sub_shp)
+                if sub_col is not None:
+                    return sub_col
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return None
+
+
+def _load_step_xcaf_ocp(
+    filepath: str,
+    stem: str,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> Optional[List[ModelPart]]:
+    """Load STEP assembly via OCP XCAF preserving hierarchy, part names, instances, and native colors."""
+    doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
+    reader = STEPCAFControl_Reader()
+    reader.SetNameMode(True)
+    reader.SetColorMode(True)
+    reader.SetLayerMode(False)
+    if reader.ReadFile(filepath) != IFSelect_RetDone:
+        raise RuntimeError(f"No se pudo leer el archivo STEP: {filepath}")
+    _check_cancel(cancel_check)
+    if not reader.Transfer(doc):
+        return None
+    _check_cancel(cancel_check)
+
+    st = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
+    ct = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())
+
+    free_shapes = _TDF_LabelSeq()
+    st.GetFreeShapes(free_shapes)
+    if free_shapes.Length() == 0:
+        return None
+
+    leaves: List[Tuple[str, str, Any, Optional[Tuple[float, float, float]]]] = []
+
+    def _walk(lbl: Any, parent_loc: Any, parent_col: Optional[Tuple[float, float, float]]) -> None:
+        _check_cancel(cancel_check)
+        nm = _xcaf_label_name(lbl)
+        is_ref = st.IsReference_s(lbl)
+        is_asm = st.IsAssembly_s(lbl)
+        loc = st.GetLocation_s(lbl)
+        cur_loc = parent_loc.Multiplied(loc)
+        cur_col = _xcaf_shape_color(ct, st, lbl, st.GetShape_s(lbl)) or parent_col
+
+        if is_ref:
+            ref_lbl = TDF_Label()
+            st.GetReferredShape_s(lbl, ref_lbl)
+            ref_nm = _xcaf_label_name(ref_lbl)
+            ref_col = cur_col or _xcaf_shape_color(ct, st, ref_lbl, st.GetShape_s(ref_lbl))
+            if st.IsAssembly_s(ref_lbl):
+                comps = _TDF_LabelSeq()
+                st.GetComponents_s(ref_lbl, comps)
+                for ci in range(1, comps.Length() + 1):
+                    _walk(comps.Value(ci), cur_loc, ref_col)
+            else:
+                base_shp = st.GetShape_s(ref_lbl)
+                if base_shp is not None and not base_shp.IsNull():
+                    if ref_col is None:
+                        ref_col = _xcaf_shape_color(ct, st, ref_lbl, base_shp)
+                    leaves.append((ref_nm or nm, nm, base_shp.Moved(cur_loc), ref_col))
+        elif is_asm:
+            comps = _TDF_LabelSeq()
+            st.GetComponents_s(lbl, comps)
+            for ci in range(1, comps.Length() + 1):
+                _walk(comps.Value(ci), cur_loc, cur_col)
+        else:
+            base_shp = st.GetShape_s(lbl)
+            if base_shp is not None and not base_shp.IsNull():
+                if cur_col is None:
+                    cur_col = _xcaf_shape_color(ct, st, lbl, base_shp)
+                leaves.append((nm, nm, base_shp.Moved(cur_loc), cur_col))
+
+    for fi in range(1, free_shapes.Length() + 1):
+        _walk(free_shapes.Value(fi), TopLoc_Location(), None)
+
+    if not leaves:
+        return None
+
+    solid_fn = getattr(TopoDS, "Solid_s", None) or getattr(TopoDS, "Solid")
+    if len(leaves) == 1:
+        def_nm, inst_nm, shp, col = leaves[0]
+        solids: List[Any] = []
+        exp = TopExp_Explorer(shp, TopAbs_SOLID)
+        while exp.More():
+            _check_cancel(cancel_check)
+            solids.append(solid_fn(exp.Current()))
+            exp.Next()
+        if len(solids) > 1:
+            return [
+                ModelPart(
+                    name=f"Sólido {idx}",
+                    kind="cad",
+                    shape=sol,
+                    definition_name=f"Sólido {idx}",
+                    color_rgb=col,
+                )
+                for idx, sol in enumerate(solids, 1)
+            ]
+        raw_nm = def_nm or inst_nm
+        clean_nm = stem if _is_generic_step_name(raw_nm) else raw_nm
+        return [
+            ModelPart(
+                name=clean_nm,
+                kind="cad",
+                shape=shp,
+                definition_name=clean_nm,
+                color_rgb=col,
+            )
+        ]
+
+    # Multi-part assembly: preserve definition_name for BOM grouping + unique display names
+    parts: List[ModelPart] = []
+    def_counts: Dict[str, int] = {}
+    used_display: set = set()
+    for idx, (def_nm, inst_nm, shp, col) in enumerate(leaves, 1):
+        canon = def_nm if not _is_generic_step_name(def_nm) else (
+            inst_nm if not _is_generic_step_name(inst_nm) else f"Pieza {idx}"
+        )
+        ckey = canon.lower()
+        n_inst = def_counts.get(ckey, 0) + 1
+        def_counts[ckey] = n_inst
+
+        cand_disp = (inst_nm or "").strip()
+        if _is_generic_step_name(cand_disp) or cand_disp == canon or cand_disp in used_display:
+            disp = canon if (n_inst == 1 and canon not in used_display) else f"{canon} #{n_inst}"
+            while disp in used_display:
+                n_inst += 1
+                disp = f"{canon} #{n_inst}"
+        else:
+            disp = cand_disp
+        used_display.add(disp)
+        parts.append(
+            ModelPart(
+                name=disp,
+                kind="cad",
+                shape=shp,
+                definition_name=canon,
+                color_rgb=col,
+            )
+        )
+    return parts
+
+
 def _load_cad_parts(filepath: str, ext: str, stem: str, cancel_check: Optional[Callable[[], bool]] = None) -> List[ModelPart]:
     _check_cancel(cancel_check)
     if CAD_BACKEND == "ocp":
         with _OCP_LOCK:
+            if ext in (".step", ".stp") and XCAF_AVAILABLE:
+                try:
+                    xcaf_parts = _load_step_xcaf_ocp(filepath, stem, cancel_check=cancel_check)
+                    if xcaf_parts:
+                        return xcaf_parts
+                except ProjectionCancelled:
+                    raise
+                except Exception:
+                    pass
+
             if ext in (".step", ".stp"):
                 reader = STEPControl_Reader()
                 if reader.ReadFile(filepath) != IFSelect_RetDone:
@@ -956,6 +1361,13 @@ def load_model(filepath: str, cancel_check: Optional[Callable[[], bool]] = None)
             parts=[ModelPart(name=stem, kind="mesh", vertices=v, faces=f)],
         )
 
+    elif ext in (".sldprt", ".sldasm"):
+        raise ValueError(
+            "Los archivos nativos de SolidWorks (.SLDPRT / .SLDASM) usan un formato propietario cerrado.\n"
+            "Exportá tu pieza o ensamble desde SolidWorks como .STEP (AP214 o AP242) para abrirlo en Cota3D "
+            "con geometría exacta, nombres de piezas, colores y vista explotada."
+        )
+
     else:
         raise ValueError(f"Formato no soportado: {ext}")
 
@@ -989,6 +1401,21 @@ def _ocp_edges_to_polylines_2d(shape_2d: Any, deflection: float = 0.08) -> List[
     return lines
 
 
+def _count_cad_faces(shapes: List[Any], limit: int = 2600) -> int:
+    """Count B-Rep faces across shapes, stopping early once past limit."""
+    cnt = 0
+    for s in shapes:
+        if s is None or s.IsNull():
+            continue
+        exp = TopExp_Explorer(s, TopAbs_FACE)
+        while exp.More():
+            cnt += 1
+            if cnt > limit:
+                return cnt
+            exp.Next()
+    return cnt
+
+
 def _project_cad_view_ocp(
     shapes: List[Any],
     view_name: str,
@@ -1018,13 +1445,22 @@ def _project_cad_view_ocp(
             gp_Dir(float(view_dir[0]), float(view_dir[1]), float(view_dir[2])),
             gp_Dir(float(right_ax[0]), float(right_ax[1]), float(right_ax[2])),
         )
-        hlr = HLRBRep_Algo()
-        hlr.Add(comp)
-        hlr.Projector(HLRAlgo_Projector(ax2))
-        hlr.Update()
-        hlr.Hide()
+        n_faces = _count_cad_faces(shapes, limit=2600)
+        if n_faces > 2500:
+            BRepMesh_IncrementalMesh(comp, 0.5, False, 0.5, True)
+            phlr = HLRBRep_PolyAlgo(comp)
+            phlr.Projector(HLRAlgo_Projector(ax2))
+            phlr.Update()
+            hlr_shapes: Any = HLRBRep_PolyHLRToShape()
+            hlr_shapes.Update(phlr)
+        else:
+            hlr = HLRBRep_Algo()
+            hlr.Add(comp)
+            hlr.Projector(HLRAlgo_Projector(ax2))
+            hlr.Update()
+            hlr.Hide()
+            hlr_shapes = HLRBRep_HLRToShape(hlr)
 
-        hlr_shapes = HLRBRep_HLRToShape(hlr)
         vis_lines: List[np.ndarray] = []
         for shp in (hlr_shapes.VCompound(), hlr_shapes.OutLineVCompound()):
             vis_lines.extend(_ocp_edges_to_polylines_2d(shp))
@@ -1917,6 +2353,30 @@ def _project_mesh_view(
 # Public Projection API
 # ---------------------------------------------------------------------------
 
+def _build_shading_sources_for_parts(
+    parts_and_shapes: List[Tuple[ModelPart, Any]],
+    up_axis: str = "Z",
+    unit_scale: float = 1.0,
+    rot_deg: Tuple[int, int, int] = (0, 0, 0),
+    offsets_3d: Optional[List[np.ndarray]] = None,
+) -> List[Tuple[np.ndarray, np.ndarray, Tuple[float, float, float]]]:
+    sources: List[Tuple[np.ndarray, np.ndarray, Tuple[float, float, float]]] = []
+    for k, (p, tr_shape) in enumerate(parts_and_shapes):
+        col = p.color_rgb if p.color_rgb is not None else _TECH_PALETTE_RGB[k % len(_TECH_PALETTE_RGB)]
+        if p.kind == "cad" and tr_shape is not None:
+            v, f = _tessellate_cad_part(tr_shape)
+        elif p.kind == "mesh" and p.vertices is not None and p.faces is not None and len(p.vertices) > 0 and len(p.faces) > 0:
+            v = _transform_vertices(p.vertices, up_axis, unit_scale, rot_deg)
+            if offsets_3d is not None and k < len(offsets_3d):
+                v = v + offsets_3d[k]
+            f = p.faces
+        else:
+            continue
+        if len(v) > 0 and len(f) > 0:
+            sources.append((v, f, col))
+    return sources
+
+
 def project_model(
     model: LoadedModel,
     views: List[str],
@@ -1927,6 +2387,7 @@ def project_model(
     include_hidden: bool = True,
     cancel_check: Optional[Callable[[], bool]] = None,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    compute_shading: bool = False,
 ) -> Dict[str, ProjectedView]:
     enabled_parts = [p for p in model.parts if p.enabled]
     if not enabled_parts:
@@ -1934,6 +2395,7 @@ def project_model(
 
     result: Dict[str, ProjectedView] = {}
     total = len(views)
+    want_shade_views = compute_shading and any(vn in ("iso", "cavalier") for vn in views)
 
     if model.kind == "cad":
         shapes = [_transform_cad_shape(p.shape, up_axis, unit_scale, rot_deg) for p in enabled_parts if p.shape is not None]
@@ -1946,6 +2408,12 @@ def project_model(
             if progress_cb:
                 progress_cb(i + 1, total, VIEW_LABELS_ES.get(vn, vn))
             result[vn] = proj_fn(shapes, vn, include_hidden=include_hidden)
+        if want_shade_views:
+            cad_pairs = [(p, _transform_cad_shape(p.shape, up_axis, unit_scale, rot_deg)) for p in enabled_parts if p.shape is not None]
+            shade_srcs = _build_shading_sources_for_parts(cad_pairs, up_axis, unit_scale, rot_deg)
+            for vn in views:
+                if vn in ("iso", "cavalier") and vn in result:
+                    result[vn].shaded_tris = _build_shaded_tris(shade_srcs, vn)
     else:
         v_list, f_list = [], []
         offset = 0
@@ -2001,7 +2469,559 @@ def project_model(
                     if progress_cb:
                         progress_cb(done_cnt, total, VIEW_LABELS_ES.get(vn, vn))
 
+        if want_shade_views:
+            mesh_pairs = [(p, None) for p in enabled_parts]
+            shade_srcs = _build_shading_sources_for_parts(mesh_pairs, up_axis, unit_scale, rot_deg)
+            for vn in views:
+                if vn in ("iso", "cavalier") and vn in result:
+                    result[vn].shaded_tris = _build_shaded_tris(shade_srcs, vn)
+
     return result
+
+
+_TECH_PALETTE_RGB: Tuple[Tuple[float, float, float], ...] = (
+    (0.55, 0.68, 0.84),  # Steel blue
+    (0.76, 0.78, 0.81),  # Brushed aluminum
+    (0.84, 0.72, 0.44),  # Brass / gold
+    (0.56, 0.73, 0.62),  # Sage anodize
+    (0.66, 0.61, 0.78),  # Technical slate violet
+    (0.82, 0.56, 0.50),  # Terracotta / copper
+    (0.50, 0.72, 0.78),  # Cyan alloy
+    (0.70, 0.70, 0.64),  # Warm titanium
+)
+
+
+def _tessellate_cad_part(shape: Any, deflection: float = 0.45) -> Tuple[np.ndarray, np.ndarray]:
+    """Extract (verts, faces) triangulation from a B-Rep shape under _OCP_LOCK."""
+    if CAD_BACKEND != "ocp" or shape is None or shape.IsNull():
+        return np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.int32)
+    face_fn = getattr(TopoDS, "Face_s", None) or getattr(TopoDS, "Face")
+    tri_fn = getattr(BRep_Tool, "Triangulation_s", None) or getattr(BRep_Tool, "Triangulation")
+
+    v_chunks: List[np.ndarray] = []
+    f_chunks: List[np.ndarray] = []
+    v_off = 0
+    with _OCP_LOCK:
+        BRepMesh_IncrementalMesh(shape, float(deflection), False, 0.5, True)
+        exp = TopExp_Explorer(shape, TopAbs_FACE)
+        while exp.More():
+            face = face_fn(exp.Current())
+            exp.Next()
+            loc = TopLoc_Location()
+            tri = tri_fn(face, loc)
+            if tri is None or tri.NbNodes() == 0 or tri.NbTriangles() == 0:
+                continue
+            trsf = loc.Transformation()
+            is_ident = loc.IsIdentity()
+            nb_n = tri.NbNodes()
+            nodes = np.empty((nb_n, 3), dtype=np.float64)
+            for ni in range(1, nb_n + 1):
+                p = tri.Node(ni)
+                if not is_ident:
+                    p = p.Transformed(trsf)
+                nodes[ni - 1, 0] = p.X()
+                nodes[ni - 1, 1] = p.Y()
+                nodes[ni - 1, 2] = p.Z()
+
+            nb_t = tri.NbTriangles()
+            tris = np.empty((nb_t, 3), dtype=np.int32)
+            rev = (face.Orientation() == TopAbs_REVERSED)
+            for ti in range(1, nb_t + 1):
+                t = tri.Triangle(ti)
+                i1, i2, i3 = t.Value(1) - 1, t.Value(2) - 1, t.Value(3) - 1
+                if rev:
+                    tris[ti - 1, 0], tris[ti - 1, 1], tris[ti - 1, 2] = i1, i3, i2
+                else:
+                    tris[ti - 1, 0], tris[ti - 1, 1], tris[ti - 1, 2] = i1, i2, i3
+
+            v_chunks.append(nodes)
+            f_chunks.append(tris + v_off)
+            v_off += nb_n
+
+    if not v_chunks:
+        return np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.int32)
+    return np.vstack(v_chunks), np.vstack(f_chunks)
+
+
+def _build_shaded_tris(
+    parts_vfc: List[Tuple[np.ndarray, np.ndarray, Tuple[float, float, float]]],
+    view_name: str,
+    max_tris: int = 18000,
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """Build painter-sorted 2D shaded triangles ((K,3,2), (K,3) uint8) in pure NumPy."""
+    if not parts_vfc:
+        return None
+    view_dir, right_ax, up_ax = VIEW_BASIS.get(view_name, VIEW_BASIS["iso"])
+    light_dir = np.array([0.45, -0.55, 0.70], dtype=np.float64)
+    light_dir /= float(np.linalg.norm(light_dir))
+    basis3 = np.vstack([right_ax, up_ax, view_dir]) if view_name != "cavalier" else None
+
+    pts2_list: List[np.ndarray] = []
+    zmean_list: List[np.ndarray] = []
+    cols_list: List[np.ndarray] = []
+    areas_list: List[np.ndarray] = []
+
+    for v, f, rgb in parts_vfc:
+        if len(v) == 0 or len(f) == 0:
+            continue
+        if view_name == "cavalier":
+            v_loc = np.empty_like(v)
+            v_loc[:, 0] = v[:, 0] + CAVALIER_K * v[:, 1]
+            v_loc[:, 1] = v[:, 2] + CAVALIER_K * v[:, 1]
+            v_loc[:, 2] = -v[:, 1]
+        else:
+            v_loc = _mat3_mul_pts(v, basis3)
+
+        p0 = v[f[:, 0]]
+        p1 = v[f[:, 1]]
+        p2 = v[f[:, 2]]
+        cross = np.cross(p1 - p0, p2 - p0)
+        norm_len = np.linalg.norm(cross, axis=1)
+        valid = norm_len > 1e-8
+        if not np.any(valid):
+            continue
+
+        f_v = f[valid]
+        cross_v = cross[valid]
+        nlen_v = norm_len[valid]
+        normals = cross_v / nlen_v[:, None]
+        # abs(dot) ensures open-shell CAD surfaces shade cleanly without black flipped facets
+        ndotl = np.abs(normals[:, 0] * light_dir[0] + normals[:, 1] * light_dir[1] + normals[:, 2] * light_dir[2])
+        shade = 0.42 + 0.58 * ndotl
+
+        base_rgb = np.array(rgb, dtype=np.float64) * 255.0
+        tri_cols = np.clip(shade[:, None] * base_rgb[None, :], 0.0, 255.0).astype(np.uint8)
+
+        tri_2d = v_loc[f_v][:, :, :2]
+        z_m = v_loc[f_v][:, :, 2].mean(axis=1)
+
+        pts2_list.append(tri_2d)
+        zmean_list.append(z_m)
+        cols_list.append(tri_cols)
+        areas_list.append(nlen_v)
+
+    if not pts2_list:
+        return None
+    all_pts2 = np.vstack(pts2_list)
+    all_z = np.concatenate(zmean_list)
+    all_cols = np.vstack(cols_list)
+    all_areas = np.concatenate(areas_list)
+
+    if len(all_z) > max_tris:
+        keep_idx = np.argpartition(all_areas, -max_tris)[-max_tris:]
+        all_pts2 = all_pts2[keep_idx]
+        all_z = all_z[keep_idx]
+        all_cols = all_cols[keep_idx]
+
+    order = np.argsort(all_z, kind="mergesort")
+    return all_pts2[order], all_cols[order]
+
+
+# ---------------------------------------------------------------------------
+# 3D Assembly Explosion Engine (STEP / 3MF / Multi-Part)
+# ---------------------------------------------------------------------------
+
+def _translate_cad_shape(shape: Any, dx: float, dy: float, dz: float) -> Any:
+    if abs(dx) + abs(dy) + abs(dz) < 1e-7:
+        return shape
+    if CAD_BACKEND == "ocp":
+        with _OCP_LOCK:
+            trsf = gp_Trsf()
+            trsf.SetTranslation(gp_Vec(float(dx), float(dy), float(dz)))
+            return BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+    m = Matrix()
+    m.move(Vector(float(dx), float(dy), float(dz)))
+    return shape.transformed(m)
+
+
+def _project_pts_2d(pts3: np.ndarray, view_name: str) -> np.ndarray:
+    """Project (N, 3) 3D points into 2D view coordinates matching VIEW_BASIS / Cavalier."""
+    if view_name == "cavalier":
+        out = np.empty((len(pts3), 2), dtype=np.float64)
+        out[:, 0] = pts3[:, 0] + CAVALIER_K * pts3[:, 1]
+        out[:, 1] = pts3[:, 2] + CAVALIER_K * pts3[:, 1]
+        return out
+    vdir, right_ax, up_ax = VIEW_BASIS.get(view_name, VIEW_BASIS["iso"])
+    basis3 = np.vstack([right_ax, up_ax, vdir])
+    return _mat3_mul_pts(pts3, basis3)[:, :2]
+
+
+def _part_transformed_bbox(
+    part: ModelPart,
+    up_axis: str,
+    unit_scale: float,
+    rot_deg: Tuple[int, int, int],
+) -> Tuple[np.ndarray, np.ndarray]:
+    if part.kind == "cad" and part.shape is not None:
+        s = _transform_cad_shape(part.shape, up_axis, unit_scale, rot_deg)
+        lo, hi = _cad_shape_bbox(s)
+        return np.array(lo, dtype=np.float64), np.array(hi, dtype=np.float64)
+    if part.kind == "mesh" and part.vertices is not None and len(part.vertices) > 0:
+        v = _transform_vertices(part.vertices, up_axis, unit_scale, rot_deg)
+        return v.min(axis=0), v.max(axis=0)
+    return np.zeros(3, dtype=np.float64), np.zeros(3, dtype=np.float64)
+
+
+def compute_explosion_offsets(
+    model: LoadedModel,
+    explode_factor: float = 1.0,
+    explode_mode: str = "auto",
+    up_axis: str = "Z",
+    unit_scale: float = 1.0,
+    rot_deg: Tuple[int, int, int] = (0, 0, 0),
+) -> Tuple[List[np.ndarray], List[Tuple[np.ndarray, np.ndarray]]]:
+    """
+    Compute 3D displacement vectors per enabled part and origin-to-exploded trail segments.
+    Returns (offsets_for_enabled_parts, trail_segments_3d).
+    """
+    enabled_parts = [p for p in model.parts if p.enabled]
+    n = len(enabled_parts)
+    zero_offsets = [np.zeros(3, dtype=np.float64) for _ in range(n)]
+    if n < 2 or explode_factor <= 1e-6:
+        return zero_offsets, []
+
+    los: List[np.ndarray] = []
+    his: List[np.ndarray] = []
+    centers: List[np.ndarray] = []
+    sizes: List[np.ndarray] = []
+    vols: List[float] = []
+    for p in enabled_parts:
+        lo, hi = _part_transformed_bbox(p, up_axis, unit_scale, rot_deg)
+        los.append(lo)
+        his.append(hi)
+        centers.append(0.5 * (lo + hi))
+        sz = np.maximum(hi - lo, 1e-3)
+        sizes.append(sz)
+        vols.append(float(sz[0] * sz[1] * sz[2]))
+
+    C = np.vstack(centers)
+    glo = np.min(np.vstack(los), axis=0)
+    ghi = np.max(np.vstack(his), axis=0)
+    diag = max(float(np.linalg.norm(ghi - glo)), 1.0)
+    gcenter = 0.5 * (glo + ghi)
+
+    # Anchor core part: largest volume (tie-break closest to global centroid)
+    max_vol = max(vols)
+    anchor_idx = min(
+        range(n),
+        key=lambda i: (
+            0 if vols[i] >= max_vol * 0.99 else 1,
+            -vols[i],
+            float(np.linalg.norm(C[i] - gcenter)),
+            i,
+        ),
+    )
+    anchor_c = C[anchor_idx]
+
+    mode = (explode_mode or "auto").strip().lower()
+    offsets = [np.zeros(3, dtype=np.float64) for _ in range(n)]
+
+    if mode in ("axis_x", "axis_y", "axis_z"):
+        ax_map = {
+            "axis_x": np.array([1.0, 0.0, 0.0]),
+            "axis_y": np.array([0.0, 1.0, 0.0]),
+            "axis_z": np.array([0.0, 0.0, 1.0]),
+        }
+        u = ax_map[mode]
+        coords = np.array([float(np.dot(C[i] - anchor_c, u)) for i in range(n)], dtype=np.float64)
+        # Cluster co-planar parts that share an axial station within 2% of diag
+        order = sorted(range(n), key=lambda i: coords[i])
+        stations: List[List[int]] = []
+        for idx_i in order:
+            if not stations or abs(coords[idx_i] - coords[stations[-1][0]]) > 0.02 * diag:
+                stations.append([idx_i])
+            else:
+                stations[-1].append(idx_i)
+        anchor_st = next(si for si, grp in enumerate(stations) if anchor_idx in grp)
+        step_gap = 0.24 * diag * float(explode_factor)
+        for si, grp in enumerate(stations):
+            delta_st = si - anchor_st
+            for idx_i in grp:
+                if idx_i == anchor_idx:
+                    continue
+                d_val = coords[idx_i]
+                base_push = d_val * 0.85 * float(explode_factor)
+                if delta_st == 0:
+                    # Coplanar with anchor on this axis: push radially or +step
+                    rad = (C[idx_i] - anchor_c) - d_val * u
+                    rn = float(np.linalg.norm(rad))
+                    if rn > 1e-4:
+                        offsets[idx_i] = (rad / rn) * step_gap
+                    else:
+                        offsets[idx_i] = u * step_gap
+                else:
+                    sgn = 1.0 if delta_st > 0 else -1.0
+                    min_push = delta_st * step_gap
+                    final_push = base_push + sgn * 0.16 * diag * float(explode_factor)
+                    if abs(final_push) < abs(min_push):
+                        final_push = min_push
+                    offsets[idx_i] = u * final_push
+
+    elif mode == "radial":
+        for i in range(n):
+            if i == anchor_idx:
+                continue
+            d = C[i] - anchor_c
+            dn = float(np.linalg.norm(d))
+            if dn < 1e-4:
+                ang = 2.0 * math.pi * i / max(1, n)
+                u = np.array([math.cos(ang), math.sin(ang), 0.35])
+                u /= float(np.linalg.norm(u))
+            else:
+                u = d / dn
+            mag = (dn * 0.90 + 0.25 * diag) * float(explode_factor)
+            offsets[i] = u * mag
+
+    else:
+        # "auto": smart 2-part / SVD dominant-axis / 3D cluster explosion
+        if n == 2:
+            other = 1 - anchor_idx
+            d = C[other] - anchor_c
+            dn = float(np.linalg.norm(d))
+            u = (d / dn) if dn > 1e-4 else np.array([0.0, 0.0, 1.0])
+            part_span = float(np.linalg.norm(sizes[other]))
+            mag = max(0.35 * diag, 0.70 * part_span) * float(explode_factor)
+            offsets[other] = u * mag
+        else:
+            C_cent = C - np.mean(C, axis=0)
+            try:
+                _u, svals, vh = np.linalg.svd(C_cent, full_matrices=False)
+                s0 = float(svals[0]) if len(svals) > 0 else 0.0
+                s1 = float(svals[1]) if len(svals) > 1 else 0.0
+                u_main = np.array(vh[0], dtype=np.float64)
+            except Exception:
+                s0, s1 = 1.0, 1.0
+                u_main = np.array([0.0, 0.0, 1.0])
+
+            # Prefer positive major component so explosion direction stays deterministic
+            dom_i = int(np.argmax(np.abs(u_main)))
+            if u_main[dom_i] < 0:
+                u_main = -u_main
+
+            if s0 > 1.65 * (s1 + 1e-6):
+                # Predominantly axial assembly (preserves bolt-hole alignment per station!)
+                ax_coords = np.array([float(np.dot(C[i] - anchor_c, u_main)) for i in range(n)], dtype=np.float64)
+                order = sorted(range(n), key=lambda i: ax_coords[i])
+                stations = []
+                for idx_i in order:
+                    if not stations or abs(ax_coords[idx_i] - ax_coords[stations[-1][0]]) > 0.025 * diag:
+                        stations.append([idx_i])
+                    else:
+                        stations[-1].append(idx_i)
+                anchor_st = next(si for si, grp in enumerate(stations) if anchor_idx in grp)
+                step_gap = 0.22 * diag * float(explode_factor)
+                for si, grp in enumerate(stations):
+                    delta_st = si - anchor_st
+                    for k_in_grp, idx_i in enumerate(grp):
+                        if idx_i == anchor_idx:
+                            continue
+                        d = C[idx_i] - anchor_c
+                        ax_c = ax_coords[idx_i]
+                        d_rad = d - ax_c * u_main
+                        if delta_st == 0:
+                            # Concentric/coplanar parts with anchor: separate radially + gentle axial pull
+                            rn = float(np.linalg.norm(d_rad))
+                            if rn > 0.03 * diag:
+                                offsets[idx_i] = (d_rad / rn) * (rn * 0.75 + 0.20 * diag) * float(explode_factor)
+                            else:
+                                offsets[idx_i] = u_main * ((k_in_grp + 1) * step_gap)
+                        else:
+                            sgn = 1.0 if delta_st > 0 else -1.0
+                            ax_push = ax_c * 0.95 * float(explode_factor) + sgn * 0.16 * diag * float(explode_factor)
+                            min_ax = delta_st * step_gap
+                            if abs(ax_push) < abs(min_ax):
+                                ax_push = min_ax
+                            # If multiple different parts are concentric at exact same axis point, stagger slightly
+                            if len(grp) > 1:
+                                min_rn = min(float(np.linalg.norm(C[m] - C[n2])) for m in grp for n2 in grp if m != n2)
+                                if min_rn < 0.03 * diag:
+                                    ax_push += sgn * k_in_grp * 0.12 * diag * float(explode_factor)
+                            offsets[idx_i] = u_main * ax_push + d_rad * (0.12 * float(explode_factor))
+            else:
+                # 3D clustered assembly -> radial explosion
+                for i in range(n):
+                    if i == anchor_idx:
+                        continue
+                    d = C[i] - anchor_c
+                    dn = float(np.linalg.norm(d))
+                    if dn < 1e-4:
+                        ang = 2.0 * math.pi * i / max(1, n)
+                        u = np.array([math.cos(ang), math.sin(ang), 0.35])
+                        u /= float(np.linalg.norm(u))
+                    else:
+                        u = d / dn
+                    part_span = float(np.linalg.norm(sizes[i]))
+                    mag = max(dn * 0.85 + 0.20 * diag, 0.55 * part_span) * float(explode_factor)
+                    offsets[i] = u * mag
+
+    trails: List[Tuple[np.ndarray, np.ndarray]] = []
+    for i in range(n):
+        if float(np.linalg.norm(offsets[i])) > 1e-3:
+            trails.append((C[i].copy(), C[i] + offsets[i]))
+    return offsets, trails
+
+
+def project_exploded_view(
+    model: LoadedModel,
+    explode_factor: float = 1.0,
+    explode_mode: str = "auto",
+    view_name: str = "iso",
+    up_axis: str = "Z",
+    unit_scale: float = 1.0,
+    rot_deg: Tuple[int, int, int] = (0, 0, 0),
+    crease_angle_deg: float = 25.0,
+    include_hidden: bool = False,
+    cancel_check: Optional[Callable[[], bool]] = None,
+    progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    compute_shading: bool = False,
+) -> Optional[ProjectedView]:
+    """Project an exploded assembly view with dashed explosion trails and per-part 2D anchors."""
+    enabled_pairs = [(idx, p) for idx, p in enumerate(model.parts) if p.enabled]
+    if not enabled_pairs:
+        return None
+    if view_name not in VIEW_BASIS:
+        view_name = "iso"
+
+    model.build_bom(only_enabled=True)
+    if cancel_check and cancel_check():
+        raise ProjectionCancelled()
+
+    offsets_3d, trail_segments_3d = compute_explosion_offsets(
+        model,
+        explode_factor=explode_factor,
+        explode_mode=explode_mode,
+        up_axis=up_axis,
+        unit_scale=unit_scale,
+        rot_deg=rot_deg,
+    )
+
+    if progress_cb:
+        progress_cb(1, 2, "Calculando explosión 3D...")
+
+    # Translate each enabled part and compute per-part 2D bboxes & outward balloon anchor points
+    translated_shapes: List[Any] = []
+    part_verts: List[np.ndarray] = []
+    part_faces: List[np.ndarray] = []
+    part_bboxes_2d: List[Tuple[int, int, str, Tuple[float, float, float, float], Tuple[float, float]]] = []
+
+    v_offset = 0
+    for k, (orig_idx, p) in enumerate(enabled_pairs):
+        if cancel_check and cancel_check():
+            raise ProjectionCancelled()
+        dx, dy, dz = float(offsets_3d[k][0]), float(offsets_3d[k][1]), float(offsets_3d[k][2])
+        def_nm = (p.definition_name or p.name or f"Pieza {orig_idx + 1}").strip()
+
+        if model.kind == "cad" and p.shape is not None:
+            s_tr = _transform_cad_shape(p.shape, up_axis, unit_scale, rot_deg)
+            s_exp = _translate_cad_shape(s_tr, dx, dy, dz)
+            translated_shapes.append(s_exp)
+            lo, hi = _cad_shape_bbox(s_exp)
+            corners = np.array(
+                [
+                    [lo[0], lo[1], lo[2]],
+                    [hi[0], lo[1], lo[2]],
+                    [lo[0], hi[1], lo[2]],
+                    [hi[0], hi[1], lo[2]],
+                    [lo[0], lo[1], hi[2]],
+                    [hi[0], lo[1], hi[2]],
+                    [lo[0], hi[1], hi[2]],
+                    [hi[0], hi[1], hi[2]],
+                ],
+                dtype=np.float64,
+            )
+            c2 = _project_pts_2d(corners, view_name)
+        elif p.kind == "mesh" and p.vertices is not None and p.faces is not None and len(p.vertices) > 0 and len(p.faces) > 0:
+            v_tr = _transform_vertices(p.vertices, up_axis, unit_scale, rot_deg) + offsets_3d[k]
+            part_verts.append(v_tr)
+            part_faces.append(p.faces + v_offset)
+            v_offset += len(v_tr)
+            c2 = _project_pts_2d(v_tr, view_name)
+        else:
+            continue
+
+        px0, px1 = float(c2[:, 0].min()), float(c2[:, 0].max())
+        py0, py1 = float(c2[:, 1].min()), float(c2[:, 1].max())
+        cx_p, cy_p = 0.5 * (px0 + px1), 0.5 * (py0 + py1)
+        part_bboxes_2d.append((p.item_no, orig_idx, def_nm, (px0, px1, py0, py1), (cx_p, cy_p)))
+
+    if progress_cb:
+        progress_cb(2, 2, "Proyectando vista explotada...")
+
+    if model.kind == "cad":
+        if not translated_shapes:
+            return None
+        proj_fn = _project_cad_view_ocp if CAD_BACKEND == "ocp" else _project_cad_view_freecad
+        pv = proj_fn(translated_shapes, view_name, include_hidden=include_hidden)
+    else:
+        if not part_verts:
+            return None
+        pv = _project_mesh_arrays_view(
+            np.vstack(part_verts),
+            np.vstack(part_faces),
+            view_name,
+            crease_angle_deg=crease_angle_deg,
+            include_hidden=include_hidden,
+            cancel_check=cancel_check,
+        )
+
+    # Project explosion trails & compute outward anchors
+    trail_2d: List[np.ndarray] = []
+    for p0, p1 in trail_segments_3d:
+        seg2 = _project_pts_2d(np.vstack([p0, p1]), view_name)
+        if float(np.hypot(seg2[1, 0] - seg2[0, 0], seg2[1, 1] - seg2[0, 1])) > 1e-3:
+            trail_2d.append(seg2)
+
+    anchors: List[PartAnchor2D] = []
+    if part_bboxes_2d:
+        g_cx = sum(it[4][0] for it in part_bboxes_2d) / len(part_bboxes_2d)
+        g_cy = sum(it[4][1] for it in part_bboxes_2d) / len(part_bboxes_2d)
+        for item_no, orig_idx, def_nm, (px0, px1, py0, py1), (cx_p, cy_p) in part_bboxes_2d:
+            dx_c = cx_p - g_cx
+            dy_c = cy_p - g_cy
+            dn = math.hypot(dx_c, dy_c)
+            ux, uy = (dx_c / dn, dy_c / dn) if dn > 1e-4 else (0.7071, 0.7071)
+            # Anchor inset slightly from outer bbox rim toward part center
+            hx = max(1e-3, 0.5 * (px1 - px0)) * 0.55
+            hy = max(1e-3, 0.5 * (py1 - py0)) * 0.55
+            ax = cx_p + ux * hx
+            ay = cy_p + uy * hy
+            anchors.append(
+                PartAnchor2D(
+                    item_no=item_no,
+                    part_index=orig_idx,
+                    definition_name=def_nm,
+                    anchor_xy=(float(ax), float(ay)),
+                    bbox_2d=(px0, px1, py0, py1),
+                )
+            )
+
+    pct_lbl = int(round(max(0.0, float(explode_factor)) * 100.0))
+    pv.name = "exploded"
+    pv.label = f"VISTA EXPLOTADA ({pct_lbl}%)"
+    pv.trail_lines = trail_2d
+    pv.part_anchors = anchors
+
+    if compute_shading and view_name in ("iso", "cavalier"):
+        if model.kind == "cad":
+            cad_pairs = [(p, translated_shapes[k]) for k, (_oi, p) in enumerate(enabled_pairs) if k < len(translated_shapes)]
+            shade_srcs = _build_shading_sources_for_parts(cad_pairs, up_axis, unit_scale, rot_deg)
+        else:
+            mesh_pairs = [(p, None) for (_oi, p) in enabled_pairs]
+            shade_srcs = _build_shading_sources_for_parts(mesh_pairs, up_axis, unit_scale, rot_deg, offsets_3d=offsets_3d)
+        pv.shaded_tris = _build_shaded_tris(shade_srcs, view_name)
+
+    # Expand bounds to include trails if any
+    if trail_2d:
+        t_pts = np.vstack(trail_2d)
+        if pv.visible_lines:
+            pv.xmin = min(pv.xmin, float(t_pts[:, 0].min()))
+            pv.xmax = max(pv.xmax, float(t_pts[:, 0].max()))
+            pv.ymin = min(pv.ymin, float(t_pts[:, 1].min()))
+            pv.ymax = max(pv.ymax, float(t_pts[:, 1].max()))
+        else:
+            pv.xmin, pv.xmax = float(t_pts[:, 0].min()), float(t_pts[:, 0].max())
+            pv.ymin, pv.ymax = float(t_pts[:, 1].min()), float(t_pts[:, 1].max())
+    return pv
 
 
 # ---------------------------------------------------------------------------

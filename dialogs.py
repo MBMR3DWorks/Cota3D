@@ -2117,3 +2117,96 @@ class UpdateDialog(QDialog):
         super().closeEvent(event)
 
 
+# ---------------------------------------------------------------------------
+# BOM (Bill of Materials) Editor Dialog (v1.4.0)
+# ---------------------------------------------------------------------------
+
+class BomEditorDialog(QDialog):
+    """Editable table allowing custom part descriptions and materials per BOM item."""
+
+    def __init__(self, bom_entries: List[Any], orig_entries: Optional[List[Any]] = None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Editar Tabla BOM (Lista de Materiales)")
+        self.setMinimumSize(560, 360)
+        self.resize(620, 420)
+
+        self._orig_rows: List[Tuple[str, str]] = []
+        base_list = orig_entries if (orig_entries and len(orig_entries) == len(bom_entries)) else bom_entries
+        for base_e in base_list:
+            self._orig_rows.append(
+                (str(getattr(base_e, "name", "") or "").strip(), str(getattr(base_e, "material", "") or "").strip())
+            )
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(8)
+
+        lbl_info = QLabel(
+            "Hacé doble clic en <b>Pieza / Descripción</b> o <b>Material</b> para personalizar los textos de la lámina:"
+        )
+        lbl_info.setWordWrap(True)
+        lbl_info.setStyleSheet("font-size: 11.5px; color: #9ca3af;")
+        lay.addWidget(lbl_info)
+
+        self.tbl_bom = QTableWidget(len(bom_entries), 4)
+        self.tbl_bom.setHorizontalHeaderLabels(["Nº", "Pieza / Descripción", "Material", "Cant."])
+        self.tbl_bom.verticalHeader().setVisible(False)
+        hdr = self.tbl_bom.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.Interactive)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.tbl_bom.setColumnWidth(2, 140)
+
+        for r, entry in enumerate(bom_entries):
+            it_no = QTableWidgetItem(str(getattr(entry, "item_no", r + 1)))
+            it_no.setFlags(it_no.flags() & ~Qt.ItemIsEditable)
+            it_no.setTextAlignment(Qt.AlignCenter)
+
+            it_name = QTableWidgetItem(str(getattr(entry, "name", "") or ""))
+            it_mat = QTableWidgetItem(str(getattr(entry, "material", "") or ""))
+
+            it_qty = QTableWidgetItem(str(getattr(entry, "quantity", 1)))
+            it_qty.setFlags(it_qty.flags() & ~Qt.ItemIsEditable)
+            it_qty.setTextAlignment(Qt.AlignCenter)
+
+            self.tbl_bom.setItem(r, 0, it_no)
+            self.tbl_bom.setItem(r, 1, it_name)
+            self.tbl_bom.setItem(r, 2, it_mat)
+            self.tbl_bom.setItem(r, 3, it_qty)
+
+        lay.addWidget(self.tbl_bom, 1)
+
+        row_btns = QHBoxLayout()
+        btn_reset = QPushButton("Restaurar originales")
+        btn_reset.clicked.connect(self._on_restore_originals)
+        row_btns.addWidget(btn_reset)
+        row_btns.addStretch(1)
+
+        btn_cancel = QPushButton("Cancelar")
+        btn_cancel.clicked.connect(self.reject)
+        btn_ok = QPushButton("Aceptar")
+        btn_ok.setObjectName("primaryBtn")
+        btn_ok.clicked.connect(self.accept)
+        row_btns.addWidget(btn_cancel)
+        row_btns.addWidget(btn_ok)
+        lay.addLayout(row_btns)
+
+    def _on_restore_originals(self):
+        for r, (orig_name, orig_mat) in enumerate(self._orig_rows):
+            if r < self.tbl_bom.rowCount():
+                self.tbl_bom.item(r, 1).setText(orig_name)
+                self.tbl_bom.item(r, 2).setText(orig_mat)
+
+    def get_overrides(self) -> Dict[str, Tuple[str, str]]:
+        overrides: Dict[str, Tuple[str, str]] = {}
+        for r, (orig_name, orig_mat) in enumerate(self._orig_rows):
+            if r >= self.tbl_bom.rowCount():
+                break
+            cur_name = self.tbl_bom.item(r, 1).text().strip() or orig_name
+            cur_mat = self.tbl_bom.item(r, 2).text().strip()
+            if cur_name != orig_name or cur_mat != orig_mat:
+                overrides[orig_name.lower()] = (cur_name, cur_mat)
+        return overrides
+
+

@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPainterPath
 
 from layout import PAPER_SIZES_MM
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 PROJECT_EXT = ".cota3d"
 PROJECT_SCHEMA_VERSION = 1
 HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
@@ -85,6 +85,14 @@ FACTORY_PREFS: Dict[str, Any] = {
     "hid_w": 0.18,
     "dim_w": 0.22,
     "dim_txt": 2.6,
+    "exploded_active": False,
+    "exploded_separate_sheet": False,
+    "exploded_pct": 100,
+    "exploded_mode": 0,
+    "exploded_view": 0,
+    "show_balloons": True,
+    "show_bom": True,
+    "show_shaded": False,
 }
 
 APP_SETTINGS_DEFAULTS: Dict[str, Any] = {
@@ -238,6 +246,7 @@ I18N_UI: Dict[str, Dict[str, str]] = {
         "sec_views": "Vistas Ortográficas",
         "sec_rotation": "Rotación del Modelo (±90°)",
         "sec_section": "Corte / Sección (A-A)",
+        "sec_assembly": "Ensamble y Vista Explotada",
         "sec_page": "Escala, Hoja y Auto-Tiling",
         "sec_title_block": "Rótulo Técnico (IRAM 4508)",
         "sec_lines": "Grosores de Línea (IRAM 4502)",
@@ -253,6 +262,8 @@ I18N_UI: Dict[str, Dict[str, str]] = {
         "compare": "Comparar",
         "prev": "‹ Anterior",
         "next": "Siguiente ›",
+        "sheet_main": "Hoja 1: Plano",
+        "sheet_asm": "Hoja 2: Ensamble",
         "duplicate": "⧉ Duplicar",
         "cotas_hdr": "COTAS MANUALES",
         "compare_hdr": "COMPARATIVA DE DIMENSIONES Y COTAS",
@@ -276,6 +287,7 @@ I18N_UI: Dict[str, Dict[str, str]] = {
         "sec_views": "Orthographic Views",
         "sec_rotation": "Model Rotation (±90°)",
         "sec_section": "Section Cut (A-A)",
+        "sec_assembly": "Assembly & Exploded View",
         "sec_page": "Scale, Sheet & Auto-Tiling",
         "sec_title_block": "Title Block (IRAM 4508)",
         "sec_lines": "Line Weights (IRAM 4502)",
@@ -291,6 +303,8 @@ I18N_UI: Dict[str, Dict[str, str]] = {
         "compare": "Compare",
         "prev": "‹ Prev",
         "next": "Next ›",
+        "sheet_main": "Sheet 1: Plan",
+        "sheet_asm": "Sheet 2: Assembly",
         "duplicate": "⧉ Duplicate",
         "cotas_hdr": "MANUAL DIMENSIONS",
         "compare_hdr": "DIMENSIONS & MEASUREMENTS COMPARISON",

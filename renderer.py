@@ -18,10 +18,11 @@ import math
 import os
 import sys
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QMarginsF, QPointF, QRectF, QSizeF, Qt
 from PySide6.QtGui import (
+    QBrush,
     QColor,
     QFont,
     QFontMetricsF,
@@ -32,10 +33,21 @@ from PySide6.QtGui import (
     QPainterPath,
     QPdfWriter,
     QPen,
+    QPolygonF,
 )
 
 from engine import ProjectedView
-from layout import BlueprintConfig, BlueprintLayout, CustomDimension, PlacedView, SheetTile, format_dim_value
+from layout import (
+    BlueprintConfig,
+    BlueprintLayout,
+    CustomDimension,
+    PlacedView,
+    SheetTile,
+    bom_table_rect_mm,
+    bom_table_size_mm,
+    format_dim_value,
+    view_clearance_rect,
+)
 
 
 THEMES: Dict[str, Dict[str, QColor]] = {
@@ -271,11 +283,276 @@ def _draw_calibration_bar(
     )
 
 
+def _draw_exploded_balloons(
+    p: QPainter,
+    pv: PlacedView,
+    cfg: BlueprintConfig,
+    theme: Dict[str, QColor],
+    layout: Optional[BlueprintLayout] = None,
+) -> List[Tuple[float, float, float]]:
+    """Draw Solid Edge-style numbered item balloons strictly inside margins and clear of views/BOM."""
+    v = pv.view
+    anchors = getattr(v, "part_anchors", None)
+    if not anchors:
+        return []
+    s = pv.scale
+    cx = pv.x + pv.w * 0.5
+    cy = pv.y + pv.h * 0.5
+
+    # Deduplicate by item_no (pick outermost instance per BOM item)
+    best_by_item: Dict[int, Tuple[float, float, float]] = {}
+    for anc in anchors:
+        ax_mm = pv.x + (anc.anchor_xy[0] - v.xmin) * s
+        ay_mm = pv.y + (v.ymax - anc.anchor_xy[1]) * s
+        d2 = (ax_mm - cx) ** 2 + (ay_mm - cy) ** 2
+        cur = best_by_item.get(anc.item_no)
+        if cur is None or d2 > cur[2]:
+            best_by_item[anc.item_no] = (ax_mm, ay_mm, d2)
+
+    if not best_by_item:
+        return []
+
+    n_items = len(best_by_item)
+    r_b = 3.0 if n_items <= 10 else (2.6 if n_items <= 18 else 2.3)
+    font_h = 2.3 if r_b >= 2.9 else (2.0 if r_b >= 2.5 else 1.85)
+    d_min = 2.0 * r_b + 1.2
+
+    halo = 11.5 if n_items <= 10 else 13.5
+    vx0, vx1 = pv.x - 5.5, pv.x + pv.w + 5.5
+    vy0, vy1 = pv.y - 5.0, pv.y + pv.h + 5.5
+    hx0, hx1 = pv.x - halo, pv.x + pv.w + halo
+    hy0, hy1 = pv.y - (halo + 1.5), pv.y + pv.h + halo
+
+    # Hard drawable sheet bounds so balloons NEVER leave margins
+    usable_h = 1e9
+    if layout is not None:
+        usable_h = (layout.canvas_h - layout.title_h) if layout.is_mosaic else layout.canvas_h
+        sheet_x0 = r_b + 1.5
+        sheet_x1 = max(sheet_x0 + 1.0, layout.canvas_w - r_b - 1.5)
+        sheet_y0 = r_b + 1.5
+        sheet_y1 = max(sheet_y0 + 1.0, usable_h - r_b - 1.5)
+        hx0 = max(sheet_x0, min(sheet_x1, hx0))
+        hx1 = max(hx0, min(sheet_x1, hx1))
+        hy0 = max(sheet_y0, min(sheet_y1, hy0))
+        hy1 = max(hy0, min(sheet_y1, hy1))
+    else:
+        sheet_x0, sheet_y0, sheet_x1, sheet_y1 = hx0, hy0, hx1, hy1
+
+    # Obstacles in canvas mm that balloons must stay clear of
+    obstacles: List[Tuple[float, float, float, float]] = []
+    if layout is not None:
+        if cfg.show_calibration:
+            obstacles.append((2.5, 2.0, 128.0, 8.2))
+        bom_r = bom_table_rect_mm(cfg, layout.draw_w, has_exploded=True)
+        if bom_r is not None:
+            obstacles.append(bom_r)
+        for opv in layout.placed_views:
+            if opv is not pv:
+                obstacles.append(view_clearance_rect(opv, cfg, None))
+        if layout.is_mosaic:
+            tb_w = min(185.0, layout.draw_w)
+            obstacles.append((layout.canvas_w - tb_w - 1.0, layout.canvas_h - layout.title_h - 1.0, layout.canvas_w, layout.canvas_h))
+
+    nodes: List[List[float]] = []  # [item_no, ax, ay, bx, by]
+    for item_no in sorted(best_by_item.keys()):
+        ax_mm, ay_mm, _ = best_by_item[item_no]
+        dx = ax_mm - cx
+        dy = ay_mm - cy
+        if math.hypot(dx, dy) < 1e-4:
+            ang = 2.0 * math.pi * (item_no % 8) / 8.0
+            dx, dy = math.cos(ang), math.sin(ang)
+        tx = ((vx1 - cx) / dx) if dx > 1e-6 else (((vx0 - cx) / dx) if dx < -1e-6 else 1e9)
+        ty = ((vy1 - cy) / dy) if dy > 1e-6 else (((vy0 - cy) / dy) if dy < -1e-6 else 1e9)
+        t_edge = max(1.0, min(tx, ty))
+        bx = max(hx0, min(hx1, cx + dx * t_edge))
+        by = max(hy0, min(hy1, cy + dy * t_edge))
+        nodes.append([float(item_no), ax_mm, ay_mm, bx, by])
+
+    title_half_w = max(pv.w * 0.5, 32.0) + r_b + 1.0
+
+    # Iterative separation pass: non-overlapping balloons, border sliding, obstacle avoidance, title clearance
+    for _ in range(55):
+        for i in range(len(nodes)):
+            for j in range(i + 1, len(nodes)):
+                ddx = nodes[j][3] - nodes[i][3]
+                ddy = nodes[j][4] - nodes[i][4]
+                dist = math.hypot(ddx, ddy)
+                if dist < d_min:
+                    if dist < 1e-4:
+                        ux, uy = 1.0, 0.0
+                    else:
+                        ux, uy = ddx / dist, ddy / dist
+                    push = 0.52 * (d_min - dist) + 0.06
+                    nodes[i][3] -= ux * push
+                    nodes[i][4] -= uy * push
+                    nodes[j][3] += ux * push
+                    nodes[j][4] += uy * push
+
+                    # Tangential border sliding when clamped near the same sheet edge
+                    near_x_edge = (nodes[i][3] <= hx0 + 0.6 and nodes[j][3] <= hx0 + 0.6) or (
+                        nodes[i][3] >= hx1 - 0.6 and nodes[j][3] >= hx1 - 0.6
+                    )
+                    near_y_edge = (nodes[i][4] <= hy0 + 0.6 and nodes[j][4] <= hy0 + 0.6) or (
+                        nodes[i][4] >= hy1 - 0.6 and nodes[j][4] >= hy1 - 0.6
+                    )
+                    if near_x_edge and abs(ddy) < d_min:
+                        s_dir = -1.0 if nodes[i][4] <= nodes[j][4] else 1.0
+                        t_push = 0.5 * (d_min - abs(ddy)) + 0.25
+                        nodes[i][4] += s_dir * t_push
+                        nodes[j][4] -= s_dir * t_push
+                    if near_y_edge and abs(ddx) < d_min:
+                        s_dir = -1.0 if nodes[i][3] <= nodes[j][3] else 1.0
+                        t_push = 0.5 * (d_min - abs(ddx)) + 0.25
+                        nodes[i][3] += s_dir * t_push
+                        nodes[j][3] -= s_dir * t_push
+
+            # Keep balloons clear of every obstacle (other views, BOM, calibration bar, title block)
+            ob_pad = r_b + 1.0
+            for ox0, oy0, ox1, oy1 in obstacles:
+                ex0, ey0, ex1, ey1 = ox0 - ob_pad, oy0 - ob_pad, ox1 + ob_pad, oy1 + ob_pad
+                bx, by = nodes[i][3], nodes[i][4]
+                if ex0 < bx < ex1 and ey0 < by < ey1:
+                    cands = [
+                        (abs(bx - ex0), ex0, by),
+                        (abs(ex1 - bx), ex1, by),
+                        (abs(by - ey0), bx, ey0),
+                        (abs(ey1 - by), bx, ey1),
+                    ]
+                    valid_c = [
+                        (d, nx, ny)
+                        for d, nx, ny in cands
+                        if hx0 - 1e-4 <= nx <= hx1 + 1e-4 and hy0 - 1e-4 <= ny <= hy1 + 1e-4
+                    ]
+                    _, best_nx, best_ny = min(valid_c or cands, key=lambda t: t[0])
+                    nodes[i][3] = best_nx
+                    nodes[i][4] = best_ny
+
+            # Top-title headroom guard when view sits near the top of the sheet
+            if cfg.show_labels and layout is not None:
+                if abs(nodes[i][3] - cx) < title_half_w and nodes[i][4] < (r_b + 7.2):
+                    nodes[i][4] = min(hy1, r_b + 7.2)
+
+            nodes[i][3] = max(hx0, min(hx1, nodes[i][3]))
+            nodes[i][4] = max(hy0, min(hy1, nodes[i][4]))
+
+    p.save()
+    line_col = theme["text"]
+    result_circles: List[Tuple[float, float, float]] = []
+    for item_no_f, ax_mm, ay_mm, bx, by in nodes:
+        item_no = int(item_no_f)
+        dx = bx - ax_mm
+        dy = by - ay_mm
+        dist = math.hypot(dx, dy)
+        if dist > r_b + 0.3:
+            ux, uy = dx / dist, dy / dist
+            lx = bx - ux * r_b
+            ly = by - uy * r_b
+        else:
+            lx, ly = bx, by
+
+        p.setPen(QPen(line_col, 0.22, Qt.SolidLine))
+        p.drawLine(QPointF(ax_mm, ay_mm), QPointF(lx, ly))
+
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(line_col))
+        p.drawEllipse(QPointF(ax_mm, ay_mm), 0.55, 0.55)
+
+        p.setPen(QPen(line_col, 0.28, Qt.SolidLine))
+        p.setBrush(QBrush(theme["bg"]))
+        p.drawEllipse(QPointF(bx, by), r_b, r_b)
+
+        _draw_text_mm(
+            p,
+            bx,
+            by,
+            str(item_no),
+            mm_height=font_h,
+            color=line_col,
+            bold=True,
+            align=Qt.AlignHCenter | Qt.AlignVCenter,
+            box_w=r_b * 1.9,
+            box_h=r_b * 1.9,
+        )
+        result_circles.append((bx, by, r_b))
+    p.restore()
+    return result_circles
+
+
+def _draw_bom_table(
+    p: QPainter,
+    x: float,
+    y: float,
+    w: float,
+    entries: List[object],
+    theme: Dict[str, QColor],
+) -> None:
+    """Draw Solid Edge-style Bill of Materials (BOM) table in top-left of Sheet A1."""
+    if not entries or w <= 5.0:
+        return
+    hdr_h = 5.8
+    row_h = 4.6
+    max_rows = 18
+    vis_entries = entries[:max_rows]
+    extra = len(entries) - len(vis_entries)
+    total_h = hdr_h + len(vis_entries) * row_h + (4.2 if extra > 0 else 0.0)
+
+    c1 = x + w * 0.12
+    c2 = x + w * 0.62
+    c3 = x + w * 0.86
+
+    p.save()
+    p.fillRect(QRectF(x, y, w, hdr_h), theme["title_bg"])
+    p.fillRect(QRectF(x, y + hdr_h, w, total_h - hdr_h), theme["bg"])
+
+    p.setPen(QPen(theme["border"], 0.40))
+    p.setBrush(Qt.NoBrush)
+    p.drawRect(QRectF(x, y, w, total_h))
+
+    p.setPen(QPen(theme["border"], 0.30))
+    p.drawLine(QPointF(x, y + hdr_h), QPointF(x + w, y + hdr_h))
+
+    p.setPen(QPen(theme["border"], 0.22))
+    p.drawLine(QPointF(c1, y), QPointF(c1, y + hdr_h + len(vis_entries) * row_h))
+    p.drawLine(QPointF(c2, y), QPointF(c2, y + hdr_h + len(vis_entries) * row_h))
+    p.drawLine(QPointF(c3, y), QPointF(c3, y + hdr_h + len(vis_entries) * row_h))
+
+    # Header text
+    _draw_text_mm(p, (x + c1) * 0.5, y + hdr_h * 0.5, "Nº", 2.0, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(c1 - x) - 1.0, box_h=hdr_h)
+    _draw_text_mm(p, c1 + 1.4, y + hdr_h * 0.5, "PIEZA / DESCRIPCIÓN", 2.0, theme["text"], bold=True, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c2 - c1) - 2.4, box_h=hdr_h)
+    _draw_text_mm(p, c2 + 1.4, y + hdr_h * 0.5, "MATERIAL", 2.0, theme["text"], bold=True, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c3 - c2) - 2.4, box_h=hdr_h)
+    _draw_text_mm(p, (c3 + x + w) * 0.5, y + hdr_h * 0.5, "CANT.", 2.0, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(x + w - c3) - 1.0, box_h=hdr_h)
+
+    for ri, e in enumerate(vis_entries):
+        ry = y + hdr_h + ri * row_h
+        if ri > 0:
+            p.setPen(QPen(theme["border"], 0.20))
+            p.drawLine(QPointF(x, ry), QPointF(x + w, ry))
+        cy_row = ry + row_h * 0.5
+        item_no = str(getattr(e, "item_no", ri + 1))
+        name_txt = str(getattr(e, "name", "") or "Pieza")
+        mat_txt = str(getattr(e, "material", "") or "—")
+        qty_txt = str(getattr(e, "quantity", 1))
+
+        _draw_text_mm(p, (x + c1) * 0.5, cy_row, item_no, 1.9, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(c1 - x) - 1.0, box_h=row_h)
+        _draw_text_mm(p, c1 + 1.4, cy_row, name_txt, 1.9, theme["text"], bold=False, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c2 - c1) - 2.4, box_h=row_h)
+        _draw_text_mm(p, c2 + 1.4, cy_row, mat_txt, 1.85, theme["subtext"], bold=False, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c3 - c2) - 2.4, box_h=row_h)
+        _draw_text_mm(p, (c3 + x + w) * 0.5, cy_row, qty_txt, 1.9, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(x + w - c3) - 1.0, box_h=row_h)
+
+    if extra > 0:
+        fy = y + hdr_h + len(vis_entries) * row_h
+        p.setPen(QPen(theme["border"], 0.22))
+        p.drawLine(QPointF(x, fy), QPointF(x + w, fy))
+        _draw_text_mm(p, x + 2.0, fy + 2.1, f"... +{extra} ítem(s) adicionales", 1.8, theme["subtext"], bold=False, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=w - 4.0, box_h=4.0)
+
+    p.restore()
+
+
 def _draw_placed_view(
     p: QPainter,
     pv: PlacedView,
     cfg: BlueprintConfig,
     theme: Dict[str, QColor],
+    layout: Optional[BlueprintLayout] = None,
 ) -> None:
     v = pv.view
     s = pv.scale
@@ -284,7 +561,41 @@ def _draw_placed_view(
     p.save()
     p.translate(pv.x, pv.y)
     p.scale(s, s)
+
+    # Optional technical flat shading (secondary 3D views only)
+    if getattr(cfg, "show_shaded", False) and v.name in ("iso", "cavalier", "exploded"):
+        sh_data = getattr(v, "shaded_tris", None)
+        if sh_data is not None:
+            pts2, cols_u8 = sh_data
+            xmin, ymax = v.xmin, v.ymax
+            hair_w = 0.08 / max(s, 1e-4)
+            for ti in range(len(pts2)):
+                tri = pts2[ti]
+                r, g, b = int(cols_u8[ti, 0]), int(cols_u8[ti, 1]), int(cols_u8[ti, 2])
+                qc = QColor(r, g, b)
+                p.setBrush(QBrush(qc))
+                p.setPen(QPen(qc, hair_w))
+                p.drawPolygon(
+                    QPolygonF([
+                        QPointF(float(tri[0, 0]) - xmin, ymax - float(tri[0, 1])),
+                        QPointF(float(tri[1, 0]) - xmin, ymax - float(tri[1, 1])),
+                        QPointF(float(tri[2, 0]) - xmin, ymax - float(tri[2, 1])),
+                    ])
+                )
+
     p.setBrush(Qt.NoBrush)
+
+    # Explosion trajectory trails
+    if v.name == "exploded" and getattr(v, "trail_lines", None):
+        pen_tr = QPen(theme["subtext"], max(0.14, cfg.hid_width_mm * 0.85) / max(s, 1e-4), Qt.DashDotLine)
+        p.setPen(pen_tr)
+        xmin, ymax = v.xmin, v.ymax
+        for seg in v.trail_lines:
+            if len(seg) >= 2:
+                p.drawLine(
+                    QPointF(float(seg[0, 0]) - xmin, ymax - float(seg[0, 1])),
+                    QPointF(float(seg[1, 0]) - xmin, ymax - float(seg[1, 1])),
+                )
 
     if cfg.show_hidden and not hid_path.isEmpty():
         pen_hid = QPen(theme["hidden"], cfg.hid_width_mm / s, Qt.DashLine)
@@ -302,6 +613,10 @@ def _draw_placed_view(
         p.drawPath(vis_path)
 
     p.restore()
+
+    drawn_balloons: List[Tuple[float, float, float]] = []
+    if v.name == "exploded" and getattr(cfg, "show_balloons", True) and getattr(v, "part_anchors", None):
+        drawn_balloons = _draw_exploded_balloons(p, pv, cfg, theme, layout=layout)
 
     # Draw IRAM 4507 cutting-plane line (A —·— A) on parent orthographic view
     if cfg.section_enabled and v.name in ("front", "top", "right", "left"):
@@ -326,10 +641,23 @@ def _draw_placed_view(
                 _draw_text_mm(p, cx + 2.3, pv.y + pv.h + ext - 0.5, "A", 2.7, theme["cal"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=6.0, box_h=5.0)
 
     if cfg.show_labels:
+        label_y = pv.y - 4.0
+        if v.name == "exploded" and drawn_balloons:
+            cx_lbl = pv.x + pv.w * 0.5
+            title_band_half = max(pv.w * 0.5, 32.0) + 1.5
+            top_hit_ys = [
+                by - rb
+                for bx, by, rb in drawn_balloons
+                if abs(bx - cx_lbl) < (title_band_half + rb) and (by - rb) < (pv.y - 0.5)
+            ]
+            if top_hit_ys:
+                label_y = min(label_y, min(top_hit_ys) - 3.2)
+            if layout is not None:
+                label_y = max(3.4, label_y)
         _draw_text_mm(
             p,
             pv.x + pv.w * 0.5,
-            pv.y - 4.0,
+            label_y,
             v.label,
             mm_height=2.7,
             color=theme["text"],
@@ -339,7 +667,7 @@ def _draw_placed_view(
             box_h=6.0,
         )
 
-    if cfg.show_dimensions and v.name not in ("iso", "cavalier"):
+    if cfg.show_dimensions and v.name not in ("iso", "cavalier", "exploded"):
         if v.width > 0.05:
             _draw_arrow_dim(
                 p,
@@ -928,14 +1256,21 @@ def render_sheet(
     p.save()
     p.translate(dx - tile.origin_x, dy - tile.origin_y)
     for pv in layout.placed_views:
-        _draw_placed_view(p, pv, cfg, theme)
+        _draw_placed_view(p, pv, cfg, theme, layout=layout)
     for cd in cfg.custom_dims:
         _draw_custom_dim(p, cd, cfg, theme["dim"])
     p.restore()
 
-    # 2c) Calibration bar: ONLY ONCE, top-left of A1
+    # 2c) Calibration bar & BOM table: ONLY ONCE, top-left of A1
     if cfg.show_calibration and tile.col == 0 and tile.row == 0:
         _draw_calibration_bar(p, dx + 3.0, dy + 3.0, layout.effective_scale, theme)
+
+    if tile.col == 0 and tile.row == 0 and getattr(cfg, "show_bom", True) and getattr(cfg, "bom_entries", None):
+        if getattr(cfg, "exploded_enabled", False) or any(pv.view.name == "exploded" for pv in layout.placed_views):
+            bom_w, _ = bom_table_size_mm(cfg, dw)
+            if bom_w > 0.0:
+                bom_y = dy + (10.0 if cfg.show_calibration else 3.0)
+                _draw_bom_table(p, dx + 3.0, bom_y, bom_w, cfg.bom_entries, theme)
 
     # 2d) Interior seam cut lines & crosshairs
     _draw_registration_marks(p, layout, tile, cfg.overlap_mm, theme)
@@ -993,6 +1328,7 @@ def export_pdf(
     layout: BlueprintLayout,
     cfg: BlueprintConfig,
     model_name: str,
+    extra_sheets: Optional[List[Tuple[BlueprintLayout, BlueprintConfig]]] = None,
 ) -> None:
     writer = QPdfWriter(filepath)
     writer.setTitle(f"Cota3D - {model_name}")
@@ -1001,23 +1337,34 @@ def export_pdf(
     dpi = 600
     writer.setResolution(dpi)
 
+    cur_size = (layout.paper_w, layout.paper_h)
     page_size = QPageSize(QSizeF(layout.paper_w, layout.paper_h), QPageSize.Millimeter, "CustomBlueprint")
     page_layout = QPageLayout(page_size, QPageLayout.Portrait, QMarginsF(0.0, 0.0, 0.0, 0.0), QPageLayout.Millimeter)
     writer.setPageLayout(page_layout)
     writer.setPageMargins(QMarginsF(0.0, 0.0, 0.0, 0.0), QPageLayout.Millimeter)
 
-    mm_to_dev_x = (dpi / 25.4) * (cfg.cal_x_pct / 100.0)
-    mm_to_dev_y = (dpi / 25.4) * (cfg.cal_y_pct / 100.0)
     painter = QPainter(writer)
     painter.setRenderHint(QPainter.Antialiasing, True)
+    sheets = [(layout, cfg)] + list(extra_sheets or [])
+    page_idx = 0
     try:
-        for i, tile in enumerate(layout.tiles):
-            if i > 0:
-                writer.newPage()
-            painter.save()
-            painter.scale(mm_to_dev_x, mm_to_dev_y)
-            render_sheet(painter, layout, tile, cfg, model_name)
-            painter.restore()
+        for sh_lay, sh_cfg in sheets:
+            mm_to_dev_x = (dpi / 25.4) * (sh_cfg.cal_x_pct / 100.0)
+            mm_to_dev_y = (dpi / 25.4) * (sh_cfg.cal_y_pct / 100.0)
+            for tile in sh_lay.tiles:
+                if page_idx > 0:
+                    if abs(sh_lay.paper_w - cur_size[0]) > 0.1 or abs(sh_lay.paper_h - cur_size[1]) > 0.1:
+                        ps = QPageSize(QSizeF(sh_lay.paper_w, sh_lay.paper_h), QPageSize.Millimeter, "CustomBlueprint")
+                        pl = QPageLayout(ps, QPageLayout.Portrait, QMarginsF(0.0, 0.0, 0.0, 0.0), QPageLayout.Millimeter)
+                        writer.setPageLayout(pl)
+                        writer.setPageMargins(QMarginsF(0.0, 0.0, 0.0, 0.0), QPageLayout.Millimeter)
+                        cur_size = (sh_lay.paper_w, sh_lay.paper_h)
+                    writer.newPage()
+                painter.save()
+                painter.scale(mm_to_dev_x, mm_to_dev_y)
+                render_sheet(painter, sh_lay, tile, sh_cfg, model_name)
+                painter.restore()
+                page_idx += 1
     finally:
         painter.end()
 
@@ -1028,32 +1375,42 @@ def export_pngs(
     cfg: BlueprintConfig,
     model_name: str,
     dpi: int = 300,
+    extra_sheets: Optional[List[Tuple[BlueprintLayout, BlueprintConfig]]] = None,
 ) -> List[str]:
     mm_to_px = dpi / 25.4
-    w_px = int(round(layout.paper_w * mm_to_px))
-    h_px = int(round(layout.paper_h * mm_to_px))
     dpm = int(round(dpi / 0.0254))
 
     stem, _ = os.path.splitext(base_filepath)
     saved: List[str] = []
+    has_extra = bool(extra_sheets)
+    sheets: List[Tuple[str, BlueprintLayout, BlueprintConfig]] = [("_Plano" if has_extra else "", layout, cfg)]
+    for ex_i, (ex_lay, ex_cfg) in enumerate(extra_sheets or []):
+        tag = "_Ensamble" if len(extra_sheets or []) == 1 else f"_Ensamble{ex_i + 1}"
+        sheets.append((tag, ex_lay, ex_cfg))
 
-    for tile in layout.tiles:
-        out_path = f"{stem}.png" if len(layout.tiles) == 1 else f"{stem}_{tile.code}.png"
-        img = QImage(w_px, h_px, QImage.Format_RGB32)
-        img.setDotsPerMeterX(dpm)
-        img.setDotsPerMeterY(dpm)
+    for tag, sh_lay, sh_cfg in sheets:
+        w_px = int(round(sh_lay.paper_w * mm_to_px))
+        h_px = int(round(sh_lay.paper_h * mm_to_px))
+        for tile in sh_lay.tiles:
+            if len(sh_lay.tiles) == 1:
+                out_path = f"{stem}{tag}.png"
+            else:
+                out_path = f"{stem}{tag}_{tile.code}.png"
+            img = QImage(w_px, h_px, QImage.Format_RGB32)
+            img.setDotsPerMeterX(dpm)
+            img.setDotsPerMeterY(dpm)
 
-        painter = QPainter(img)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setRenderHint(QPainter.TextAntialiasing, True)
-        try:
-            painter.scale(mm_to_px * (cfg.cal_x_pct / 100.0), mm_to_px * (cfg.cal_y_pct / 100.0))
-            render_sheet(painter, layout, tile, cfg, model_name)
-        finally:
-            painter.end()
+            painter = QPainter(img)
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            painter.setRenderHint(QPainter.TextAntialiasing, True)
+            try:
+                painter.scale(mm_to_px * (sh_cfg.cal_x_pct / 100.0), mm_to_px * (sh_cfg.cal_y_pct / 100.0))
+                render_sheet(painter, sh_lay, tile, sh_cfg, model_name)
+            finally:
+                painter.end()
 
-        img.save(out_path, "PNG")
-        saved.append(out_path)
+            img.save(out_path, "PNG")
+            saved.append(out_path)
 
     return saved
 
@@ -1096,21 +1453,32 @@ def print_blueprint(
     layout: BlueprintLayout,
     cfg: BlueprintConfig,
     model_name: str,
+    extra_sheets: Optional[List[Tuple[BlueprintLayout, BlueprintConfig]]] = None,
 ) -> None:
     """Print all sheets directly to a QPrinter at exact 1:1 physical mm scale (with printer calibration)."""
     dpi = max(72, printer.resolution())
-    mm_to_dev_x = (dpi / 25.4) * (cfg.cal_x_pct / 100.0)
-    mm_to_dev_y = (dpi / 25.4) * (cfg.cal_y_pct / 100.0)
+    cur_size = (layout.paper_w, layout.paper_h)
+    sheets = [(layout, cfg)] + list(extra_sheets or [])
     painter = QPainter(printer)
     painter.setRenderHint(QPainter.Antialiasing, True)
+    page_idx = 0
     try:
-        for i, tile in enumerate(layout.tiles):
-            if i > 0:
-                printer.newPage()
-            painter.save()
-            painter.scale(mm_to_dev_x, mm_to_dev_y)
-            render_sheet(painter, layout, tile, cfg, model_name)
-            painter.restore()
+        for sh_lay, sh_cfg in sheets:
+            mm_to_dev_x = (dpi / 25.4) * (sh_cfg.cal_x_pct / 100.0)
+            mm_to_dev_y = (dpi / 25.4) * (sh_cfg.cal_y_pct / 100.0)
+            for tile in sh_lay.tiles:
+                if page_idx > 0:
+                    if abs(sh_lay.paper_w - cur_size[0]) > 0.1 or abs(sh_lay.paper_h - cur_size[1]) > 0.1:
+                        ps = QPageSize(QSizeF(sh_lay.paper_w, sh_lay.paper_h), QPageSize.Millimeter, "BlueprintSheet")
+                        pl = QPageLayout(ps, QPageLayout.Portrait, QMarginsF(0.0, 0.0, 0.0, 0.0), QPageLayout.Millimeter)
+                        printer.setPageLayout(pl)
+                        cur_size = (sh_lay.paper_w, sh_lay.paper_h)
+                    printer.newPage()
+                painter.save()
+                painter.scale(mm_to_dev_x, mm_to_dev_y)
+                render_sheet(painter, sh_lay, tile, sh_cfg, model_name)
+                painter.restore()
+                page_idx += 1
     finally:
         painter.end()
 

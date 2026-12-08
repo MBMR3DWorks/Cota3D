@@ -9,8 +9,9 @@ anti-seam mosaic anchoring, custom IRAM line weights, and editable title block d
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+import os
+from dataclasses import dataclass, field, replace
+from typing import Any, Dict, List, Optional, Tuple
 
 from engine import ProjectedView
 
@@ -109,6 +110,45 @@ class BlueprintConfig:
     dim_decimals: int = 2          # Precision decimals for displayed dimensions (0..3)
     # Manual Sims-style view offsets (canvas mm): "__ortho__" (rigid block) or secondary view name
     view_offsets: Dict[str, Tuple[float, float]] = field(default_factory=dict)
+    # Assembly / Exploded View + BOM + Technical Shading (v1.4.0)
+    exploded_enabled: bool = False
+    exploded_separate_sheet: bool = False
+    exploded_factor: float = 1.0
+    exploded_mode: str = "auto"
+    show_balloons: bool = True
+    show_bom: bool = True
+    bom_entries: List[Any] = field(default_factory=list)
+    show_shaded: bool = False
+
+
+def bom_table_size_mm(cfg: BlueprintConfig, draw_w: float) -> Tuple[float, float]:
+    """Return physical (width_mm, height_mm) of the top-left BOM table when active."""
+    if not (getattr(cfg, "show_bom", True) and getattr(cfg, "bom_entries", None)):
+        return 0.0, 0.0
+    entries = cfg.bom_entries
+    w = min(88.0, max(58.0, draw_w * 0.34))
+    n_rows = min(len(entries), 18)
+    h = 5.8 + n_rows * 4.6 + (4.2 if len(entries) > 18 else 0.0)
+    return w, h
+
+
+def bom_table_rect_mm(
+    cfg: BlueprintConfig,
+    draw_w: float,
+    has_exploded: bool = False,
+) -> Optional[Tuple[float, float, float, float]]:
+    """Return physical (x0, y0, x1, y1) on Sheet A1 of the BOM table when active, or None."""
+    if not (
+        getattr(cfg, "show_bom", True)
+        and getattr(cfg, "bom_entries", None)
+        and (getattr(cfg, "exploded_enabled", False) or has_exploded)
+    ):
+        return None
+    bom_w, bom_h = bom_table_size_mm(cfg, draw_w)
+    if bom_w <= 0.0 or bom_h <= 0.0:
+        return None
+    cal_top = 10.0 if cfg.show_calibration else 3.0
+    return (3.0, cal_top, 3.0 + bom_w, cal_top + bom_h)
 
 
 @dataclass
@@ -163,7 +203,7 @@ class BlueprintLayout:
 
 
 ORTHO_VIEWS: Tuple[str, ...] = ("front", "top", "bottom", "right", "left", "back")
-SECONDARY_VIEWS: Tuple[str, ...] = ("iso", "cavalier", "section")
+SECONDARY_VIEWS: Tuple[str, ...] = ("iso", "cavalier", "section", "exploded")
 
 
 def _base_grid_slots(standard: str) -> Dict[str, Tuple[int, int]]:
@@ -191,6 +231,20 @@ def _has_secondary(views: Dict[str, ProjectedView]) -> bool:
     return any(k in views for k in SECONDARY_VIEWS)
 
 
+def _exploded_balloon_extra_pads(
+    views: Dict[str, ProjectedView],
+    config: BlueprintConfig,
+) -> Optional[Dict[str, Tuple[float, float, float, float]]]:
+    """Return extra (left, top, right, bottom) mm clearance around the exploded view for balloons + title."""
+    v_exp = views.get("exploded")
+    if v_exp is None or not getattr(config, "show_balloons", True) or not getattr(v_exp, "part_anchors", None):
+        return None
+    n_items = len({getattr(a, "item_no", idx) for idx, a in enumerate(v_exp.part_anchors)})
+    side_pad = 13.5 if n_items <= 10 else 15.5
+    top_pad = 16.5 if n_items <= 10 else 18.5
+    return {"exploded": (side_pad, top_pad, side_pad, side_pad)}
+
+
 def _rects_clear(
     ax: float,
     ay: float,
@@ -198,16 +252,21 @@ def _rects_clear(
     ah: float,
     others: List[PlacedView],
     gap: float,
+    a_pad: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0),
+    extra_pads: Optional[Dict[str, Tuple[float, float, float, float]]] = None,
 ) -> bool:
-    """Return True iff [ax, ay, ax+aw, ay+ah] maintains >= gap clearance from all views in others."""
+    """Return True iff expanded [ax, ay, ax+aw, ay+ah] maintains >= gap clearance from all views in others."""
     eps = 1e-4
-    ax1 = ax + aw
-    ay1 = ay + ah
+    ax0 = ax - a_pad[0]
+    ay0 = ay - a_pad[1]
+    ax1 = ax + aw + a_pad[2]
+    ay1 = ay + ah + a_pad[3]
     for opv in others:
-        ox0, oy0 = opv.x, opv.y
-        ox1, oy1 = opv.x + opv.w, opv.y + opv.h
-        ov_x = min(ax1, ox1) - max(ax, ox0)
-        ov_y = min(ay1, oy1) - max(ay, oy0)
+        op = (extra_pads or {}).get(opv.view.name, (0.0, 0.0, 0.0, 0.0))
+        ox0, oy0 = opv.x - op[0], opv.y - op[1]
+        ox1, oy1 = opv.x + opv.w + op[2], opv.y + opv.h + op[3]
+        ov_x = min(ax1, ox1) - max(ax0, ox0)
+        ov_y = min(ay1, oy1) - max(ay0, oy0)
         if ov_x > -gap + eps and ov_y > -gap + eps:
             return False
     return True
@@ -229,6 +288,7 @@ def _place_views_at_scale(
     pad_right: float = 8.0,
     pad_top: float = 15.0,
     pad_bottom: float = 11.0,
+    extra_pads: Optional[Dict[str, Tuple[float, float, float, float]]] = None,
 ) -> Tuple[List[PlacedView], float, float]:
     if not views:
         return [], 0.0, 0.0
@@ -276,49 +336,79 @@ def _place_views_at_scale(
     else:
         ortho_min_x = ortho_min_y = ortho_max_x = ortho_max_y = 0.0
 
-    # --- Phase 2: True 2D Non-Overlapping Placement for Secondary Views (ISO / Cavalier / Section) ---
+    # --- Phase 2: True 2D Non-Overlapping Placement for Secondary Views (ISO / Cavalier / Section / Exploded) ---
     sec_keys = [k for k in SECONDARY_VIEWS if k in views]
+    ep_map = extra_pads or {}
     if sec_keys:
         if not ortho_items:
             max_h = max(views[k].height * scale for k in sec_keys)
             cur_x = 0.0
-            for skey in sec_keys:
+            prev_r = 0.0
+            for idx_s, skey in enumerate(sec_keys):
                 v = views[skey]
+                ep = ep_map.get(skey, (0.0, 0.0, 0.0, 0.0))
+                if idx_s > 0:
+                    cur_x += prev_r + ep[0]
                 vw, vh = v.width * scale, v.height * scale
                 py = (max_h - vh) * 0.5
                 placed.append(PlacedView(view=v, x=cur_x, y=py, w=vw, h=vh, scale=scale))
                 cur_x += vw + gap_mm
+                prev_r = ep[2]
         else:
             mode = iso_slot if isinstance(iso_slot, str) else "pocket_strict"
             if mode == "bottom_row":
-                row_w = sum(views[k].width * scale for k in sec_keys) + gap_mm * max(0, len(sec_keys) - 1)
+                pads_x = sum(
+                    (ep_map.get(sec_keys[i], (0, 0, 0, 0))[2] + ep_map.get(sec_keys[i + 1], (0, 0, 0, 0))[0])
+                    for i in range(len(sec_keys) - 1)
+                )
+                row_w = sum(views[k].width * scale for k in sec_keys) + gap_mm * max(0, len(sec_keys) - 1) + pads_x
                 max_h = max(views[k].height * scale for k in sec_keys)
+                max_top = max(ep_map.get(k, (0.0, 0.0, 0.0, 0.0))[1] for k in sec_keys)
                 cur_x = 0.5 * (ortho_min_x + ortho_max_x - row_w)
-                y0 = ortho_max_y + gap_mm
-                for skey in sec_keys:
+                y0 = ortho_max_y + gap_mm + max_top
+                prev_r = 0.0
+                for idx_s, skey in enumerate(sec_keys):
                     v = views[skey]
+                    ep = ep_map.get(skey, (0.0, 0.0, 0.0, 0.0))
+                    if idx_s > 0:
+                        cur_x += prev_r + ep[0]
                     vw, vh = v.width * scale, v.height * scale
                     placed.append(PlacedView(view=v, x=cur_x, y=y0 + (max_h - vh) * 0.5, w=vw, h=vh, scale=scale))
                     cur_x += vw + gap_mm
+                    prev_r = ep[2]
             elif mode == "side_right":
-                col_tot_h = sum(views[k].height * scale for k in sec_keys) + gap_mm * max(0, len(sec_keys) - 1)
+                pads_y = sum(
+                    (ep_map.get(sec_keys[i], (0, 0, 0, 0))[3] + ep_map.get(sec_keys[i + 1], (0, 0, 0, 0))[1])
+                    for i in range(len(sec_keys) - 1)
+                )
+                col_tot_h = sum(views[k].height * scale for k in sec_keys) + gap_mm * max(0, len(sec_keys) - 1) + pads_y
                 max_w = max(views[k].width * scale for k in sec_keys)
-                x0 = ortho_max_x + gap_mm
+                max_left = max(ep_map.get(k, (0.0, 0.0, 0.0, 0.0))[0] for k in sec_keys)
+                x0 = ortho_max_x + gap_mm + max_left
                 cur_y = 0.5 * (ortho_min_y + ortho_max_y - col_tot_h)
-                for skey in sec_keys:
+                prev_b = 0.0
+                for idx_s, skey in enumerate(sec_keys):
                     v = views[skey]
+                    ep = ep_map.get(skey, (0.0, 0.0, 0.0, 0.0))
+                    if idx_s > 0:
+                        cur_y += prev_b + ep[1]
                     vw, vh = v.width * scale, v.height * scale
                     placed.append(PlacedView(view=v, x=x0 + (max_w - vw) * 0.5, y=cur_y, w=vw, h=vh, scale=scale))
                     cur_y += vh + gap_mm
+                    prev_b = ep[3]
             elif mode == "side_right_row":
                 max_h = max(views[k].height * scale for k in sec_keys)
                 cur_x = ortho_max_x + gap_mm
                 y0 = 0.5 * (ortho_min_y + ortho_max_y - max_h)
-                for skey in sec_keys:
+                prev_r = 0.0
+                for idx_s, skey in enumerate(sec_keys):
                     v = views[skey]
+                    ep = ep_map.get(skey, (0.0, 0.0, 0.0, 0.0))
+                    cur_x += (ep[0] if idx_s == 0 else prev_r + ep[0])
                     vw, vh = v.width * scale, v.height * scale
                     placed.append(PlacedView(view=v, x=cur_x, y=y0 + (max_h - vh) * 0.5, w=vw, h=vh, scale=scale))
                     cur_x += vw + gap_mm
+                    prev_r = ep[2]
             else:
                 allow_expand = (mode == "pocket_expand")
                 pocket_order = ("TR", "TL", "BR", "BL") if standard.upper() == "ANSI" else ("BL", "BR", "TL", "TR")
@@ -328,6 +418,7 @@ def _place_views_at_scale(
                 for skey in sec_keys:
                     v = views[skey]
                     vw, vh = v.width * scale, v.height * scale
+                    ep = ep_map.get(skey, (0.0, 0.0, 0.0, 0.0))
                     chosen_xy: Optional[Tuple[float, float]] = None
 
                     # 1) Try open L-quadrant pockets around center column 1 / row 1 without ever shifting ortho
@@ -336,65 +427,67 @@ def _place_views_at_scale(
                             px: Optional[float] = None
                             py: Optional[float] = None
                             if qname == "BL" and 2 in row_y:
-                                y_min = row_y[1] + row_h[1] + gap_mm
-                                x_max = col_x[1] - gap_mm
-                                avail_w = max(0.0, x_max - ortho_min_x)
-                                avail_h = max(0.0, ortho_max_y - y_min)
+                                y_min = row_y[1] + row_h[1] + gap_mm + ep[1]
+                                x_max = col_x[1] - gap_mm - ep[2]
+                                avail_w = max(0.0, x_max - (ortho_min_x + ep[0]))
+                                avail_h = max(0.0, (ortho_max_y - ep[3]) - y_min)
                                 if vw <= avail_w + 1e-4:
-                                    px = ortho_min_x + (avail_w - vw) * 0.5
+                                    px = ortho_min_x + ep[0] + (avail_w - vw) * 0.5
                                 elif allow_expand:
                                     px = x_max - vw
                                 py = y_min + (avail_h - vh) * 0.5 if vh <= avail_h + 1e-4 else y_min
                             elif qname == "BR" and 2 in row_y:
-                                y_min = row_y[1] + row_h[1] + gap_mm
-                                x_min = col_x[1] + col_w[1] + gap_mm
-                                avail_w = max(0.0, ortho_max_x - x_min)
-                                avail_h = max(0.0, ortho_max_y - y_min)
+                                y_min = row_y[1] + row_h[1] + gap_mm + ep[1]
+                                x_min = col_x[1] + col_w[1] + gap_mm + ep[0]
+                                avail_w = max(0.0, (ortho_max_x - ep[2]) - x_min)
+                                avail_h = max(0.0, (ortho_max_y - ep[3]) - y_min)
                                 if vw <= avail_w + 1e-4:
                                     px = x_min + (avail_w - vw) * 0.5
                                 elif allow_expand:
                                     px = x_min
                                 py = y_min + (avail_h - vh) * 0.5 if vh <= avail_h + 1e-4 else y_min
                             elif qname == "TR" and 0 in row_y:
-                                y_max = row_y[1] - gap_mm
-                                x_min = col_x[1] + col_w[1] + gap_mm
-                                avail_w = max(0.0, ortho_max_x - x_min)
-                                avail_h = max(0.0, y_max - ortho_min_y)
+                                y_max = row_y[1] - gap_mm - ep[3]
+                                x_min = col_x[1] + col_w[1] + gap_mm + ep[0]
+                                avail_w = max(0.0, (ortho_max_x - ep[2]) - x_min)
+                                avail_h = max(0.0, y_max - (ortho_min_y + ep[1]))
                                 if vw <= avail_w + 1e-4:
                                     px = x_min + (avail_w - vw) * 0.5
                                 elif allow_expand:
                                     px = x_min
-                                py = ortho_min_y + (avail_h - vh) * 0.5 if vh <= avail_h + 1e-4 else (y_max - vh)
+                                py = ortho_min_y + ep[1] + (avail_h - vh) * 0.5 if vh <= avail_h + 1e-4 else (y_max - vh)
                             elif qname == "TL" and 0 in row_y:
-                                y_max = row_y[1] - gap_mm
-                                x_max = col_x[1] - gap_mm
-                                avail_w = max(0.0, x_max - ortho_min_x)
-                                avail_h = max(0.0, y_max - ortho_min_y)
+                                y_max = row_y[1] - gap_mm - ep[3]
+                                x_max = col_x[1] - gap_mm - ep[2]
+                                avail_w = max(0.0, x_max - (ortho_min_x + ep[0]))
+                                avail_h = max(0.0, y_max - (ortho_min_y + ep[1]))
                                 if vw <= avail_w + 1e-4:
-                                    px = ortho_min_x + (avail_w - vw) * 0.5
+                                    px = ortho_min_x + ep[0] + (avail_w - vw) * 0.5
                                 elif allow_expand:
                                     px = x_max - vw
-                                py = ortho_min_y + (avail_h - vh) * 0.5 if vh <= avail_h + 1e-4 else (y_max - vh)
+                                py = ortho_min_y + ep[1] + (avail_h - vh) * 0.5 if vh <= avail_h + 1e-4 else (y_max - vh)
 
-                            if px is not None and py is not None and _rects_clear(px, py, vw, vh, placed, gap_mm):
+                            if px is not None and py is not None and _rects_clear(px, py, vw, vh, placed, gap_mm, a_pad=ep, extra_pads=ep_map):
                                 chosen_xy = (px, py)
                                 break
 
                     # 2) If a secondary view already took a lower pocket, try pairing cleanly below ortho beside it
                     if chosen_xy is None and sec_placed:
-                        y_base = ortho_max_y + gap_mm
+                        y_base = ortho_max_y + gap_mm + ep[1]
                         left_sec = min(sec_placed, key=lambda sp: sp.x)
                         right_sec = max(sec_placed, key=lambda sp: sp.x + sp.w)
+                        ls_ep = ep_map.get(left_sec.view.name, (0.0, 0.0, 0.0, 0.0))
+                        rs_ep = ep_map.get(right_sec.view.name, (0.0, 0.0, 0.0, 0.0))
                         cand_spans = [
-                            (ortho_min_x, left_sec.x - gap_mm, left_sec),
-                            (right_sec.x + right_sec.w + gap_mm, ortho_max_x, right_sec),
+                            (ortho_min_x + ep[0], left_sec.x - ls_ep[0] - gap_mm - ep[2], left_sec),
+                            (right_sec.x + right_sec.w + rs_ep[2] + gap_mm + ep[0], ortho_max_x - ep[2], right_sec),
                         ]
                         for sx0, sx1, ref_pv in cand_spans:
                             span_w = sx1 - sx0
                             if vw <= span_w + 1e-4:
                                 px = sx0 + (span_w - vw) * 0.5
                                 py = max(y_base, ref_pv.y + (ref_pv.h - vh) * 0.5)
-                                if _rects_clear(px, py, vw, vh, placed, gap_mm):
+                                if _rects_clear(px, py, vw, vh, placed, gap_mm, a_pad=ep, extra_pads=ep_map):
                                     chosen_xy = (px, py)
                                     break
 
@@ -409,33 +502,58 @@ def _place_views_at_scale(
                 if deferred:
                     cur_min_x = min(pv.x for pv in placed)
                     cur_max_x = max(pv.x + pv.w for pv in placed)
-                    cur_max_y = max(pv.y + pv.h for pv in placed)
-                    row_w = sum(views[k].width * scale for k in deferred) + gap_mm * max(0, len(deferred) - 1)
+                    cur_max_y = max(pv.y + pv.h + ep_map.get(pv.view.name, (0.0, 0.0, 0.0, 0.0))[3] for pv in placed)
+                    pads_x = sum(
+                        (ep_map.get(deferred[i], (0, 0, 0, 0))[2] + ep_map.get(deferred[i + 1], (0, 0, 0, 0))[0])
+                        for i in range(len(deferred) - 1)
+                    )
+                    row_w = sum(views[k].width * scale for k in deferred) + gap_mm * max(0, len(deferred) - 1) + pads_x
                     max_h = max(views[k].height * scale for k in deferred)
+                    max_top = max(ep_map.get(k, (0.0, 0.0, 0.0, 0.0))[1] for k in deferred)
                     cur_x = 0.5 * (cur_min_x + cur_max_x - row_w)
-                    y0 = cur_max_y + gap_mm
-                    for skey in deferred:
+                    y0 = cur_max_y + gap_mm + max_top
+                    prev_r = 0.0
+                    for idx_d, skey in enumerate(deferred):
                         v = views[skey]
+                        ep = ep_map.get(skey, (0.0, 0.0, 0.0, 0.0))
+                        if idx_d > 0:
+                            cur_x += prev_r + ep[0]
                         vw, vh = v.width * scale, v.height * scale
                         placed.append(PlacedView(view=v, x=cur_x, y=y0 + (max_h - vh) * 0.5, w=vw, h=vh, scale=scale))
                         cur_x += vw + gap_mm
+                        prev_r = ep[2]
 
     if not placed:
         return [], 0.0, 0.0
 
-    # --- Final Normalization to (pad_left, pad_top) ---
+    # --- Final Normalization including extra pads (for exploded balloons & titles) ---
     min_x = min(pv.x for pv in placed)
     min_y = min(pv.y for pv in placed)
     max_x = max(pv.x + pv.w for pv in placed)
     max_y = max(pv.y + pv.h for pv in placed)
-    shift_x = pad_left - min_x
-    shift_y = pad_top - min_y
+    if ep_map:
+        exp_min_x = min(pv.x - ep_map.get(pv.view.name, (0.0, 0.0, 0.0, 0.0))[0] - 2.0 for pv in placed)
+        exp_min_y = min(pv.y - ep_map.get(pv.view.name, (0.0, 0.0, 0.0, 0.0))[1] - 2.0 for pv in placed)
+        exp_max_x = max(pv.x + pv.w + ep_map.get(pv.view.name, (0.0, 0.0, 0.0, 0.0))[2] + 2.0 for pv in placed)
+        exp_max_y = max(pv.y + pv.h + ep_map.get(pv.view.name, (0.0, 0.0, 0.0, 0.0))[3] + 2.0 for pv in placed)
+        env_x0 = min(min_x - pad_left, exp_min_x)
+        env_y0 = min(min_y - pad_top, exp_min_y)
+        env_x1 = max(max_x + pad_right, exp_max_x)
+        env_y1 = max(max_y + pad_bottom, exp_max_y)
+    else:
+        env_x0 = min_x - pad_left
+        env_y0 = min_y - pad_top
+        env_x1 = max_x + pad_right
+        env_y1 = max_y + pad_bottom
+
+    shift_x = -env_x0
+    shift_y = -env_y0
     for pv in placed:
         pv.x += shift_x
         pv.y += shift_y
 
-    total_w = (max_x - min_x) + pad_left + pad_right
-    total_h = (max_y - min_y) + pad_top + pad_bottom
+    total_w = env_x1 - env_x0
+    total_h = env_y1 - env_y0
     return placed, total_w, total_h
 
 
@@ -475,6 +593,81 @@ def _compute_tile_grid(
     return cols, rows
 
 
+def _layout_overlaps_bom(
+    placed: List[PlacedView],
+    config: BlueprintConfig,
+    bom_rect: Optional[Tuple[float, float, float, float]],
+    shift_x: float = 0.0,
+    shift_y: float = 0.0,
+    bom_pad: float = 3.5,
+) -> bool:
+    if bom_rect is None or not placed:
+        return False
+    bx0 = bom_rect[0] - 1.5
+    by0 = bom_rect[1] - 1.5
+    bx1 = bom_rect[2] + bom_pad
+    by1 = bom_rect[3] + bom_pad
+    for pv in placed:
+        x0, y0, x1, y1 = view_clearance_rect(pv, config, None)
+        if min(x1 + shift_x, bx1) - max(x0 + shift_x, bx0) > 0.0 and min(y1 + shift_y, by1) - max(y0 + shift_y, by0) > 0.0:
+            return True
+    return False
+
+
+def _compute_zone_shifts(
+    placed: List[PlacedView],
+    total_w: float,
+    total_h: float,
+    avail_w: float,
+    avail_h: float,
+    config: BlueprintConfig,
+    bom_rect: Optional[Tuple[float, float, float, float]],
+    zone: str,
+) -> Tuple[float, float, bool]:
+    """Compute centered (shift_x, shift_y) within a BOM-free zone ('full', 'right', 'below') and whether it fits."""
+    if not placed or total_w > avail_w + 1e-4 or total_h > avail_h + 1e-4:
+        return 0.0, 0.0, False
+
+    if zone == "full" or bom_rect is None:
+        sx = max(0.0, (avail_w - total_w) * 0.5)
+        sy = max(0.0, (avail_h - total_h) * 0.5)
+        if _layout_overlaps_bom(placed, config, bom_rect, sx, sy):
+            return 0.0, 0.0, False
+        return sx, sy, True
+
+    clear_rects = [view_clearance_rect(pv, config, None) for pv in placed]
+    min_cx = min(r[0] for r in clear_rects)
+    min_cy = min(r[1] for r in clear_rects)
+
+    if zone == "right":
+        base_sx = max(0.0, (bom_rect[2] + 4.0) - min_cx)
+        max_sx = avail_w - total_w
+        if base_sx > max_sx + 1e-4:
+            return 0.0, 0.0, False
+        sx = 0.5 * (base_sx + max_sx)
+        cal_min_sy = max(0.0, 8.8 - min_cy) if (config.show_calibration and (min_cx + sx) < 126.0) else 0.0
+        max_sy = avail_h - total_h
+        if cal_min_sy > max_sy + 1e-4:
+            return 0.0, 0.0, False
+        sy = 0.5 * (cal_min_sy + max_sy)
+        if _layout_overlaps_bom(placed, config, bom_rect, sx, sy):
+            return 0.0, 0.0, False
+        return sx, sy, True
+
+    if zone == "below":
+        base_sy = max(0.0, (bom_rect[3] + 4.0) - min_cy)
+        max_sy = avail_h - total_h
+        if base_sy > max_sy + 1e-4:
+            return 0.0, 0.0, False
+        sx = max(0.0, (avail_w - total_w) * 0.5)
+        sy = 0.5 * (base_sy + max_sy)
+        if _layout_overlaps_bom(placed, config, bom_rect, sx, sy):
+            return 0.0, 0.0, False
+        return sx, sy, True
+
+    return 0.0, 0.0, False
+
+
 def _pick_best_placement(
     views: Dict[str, ProjectedView],
     scale: float,
@@ -489,6 +682,8 @@ def _pick_best_placement(
     iso_cands: List[object] = (
         _candidate_iso_slots(views, config.standard) if _has_secondary(views) else [None]
     )
+    extra_pads = _exploded_balloon_extra_pads(views, config)
+    has_exp = ("exploded" in views)
 
     best_choice = (orientations[0], iso_cands[0], 1, 1)
     best_score = (999999, 999999.0, 999999.0)
@@ -496,10 +691,34 @@ def _pick_best_placement(
     for ori in orientations:
         _, _, sw, sh = _sheet_metrics(config.paper_size, ori, config.margin_mm, title_h)
         _, _, mw, mh = _sheet_metrics(config.paper_size, ori, config.margin_mm, 0.0)
+        bom_rect_s = bom_table_rect_mm(config, sw, has_exploded=has_exp)
         for slot_idx, iso_slot in enumerate(iso_cands):
-            _, tw, th = _place_views_at_scale(views, scale, config.standard, config.view_gap_mm, iso_slot=iso_slot)
+            placed_cand, tw, th = _place_views_at_scale(
+                views,
+                scale,
+                config.standard,
+                config.view_gap_mm,
+                iso_slot=iso_slot,
+                extra_pads=extra_pads,
+            )
             if config.auto_tile and config.scale > 0.0:
                 c, r = _compute_tile_grid(tw, th, sw, sh, mw, mh, config.overlap_mm, title_h)
+                if c == 1 and r == 1 and bom_rect_s is not None:
+                    # Prefer orientation/slot where 1 sheet clears BOM without forcing extra sheets
+                    ok_single = any(
+                        _compute_zone_shifts(placed_cand, tw, th, sw, sh, config, bom_rect_s, zn)[2]
+                        for zn in ("full", "right", "below")
+                    )
+                    if not ok_single:
+                        # Check if unit-level nudge keeps it on 1 sheet
+                        _, bom_fit_unit = _nudge_fixed_layout_around_bom(
+                            placed_cand, tw, th, sw, sh, config, bom_rect_s, allow_unit=True
+                        )
+                        if not bom_fit_unit:
+                            # Account for BOM space in mosaic grid
+                            c_b, r_b = _compute_tile_grid(tw, th + (bom_rect_s[3] + 4.0), sw, sh, mw, mh, config.overlap_mm, title_h)
+                            c_r, r_r = _compute_tile_grid(tw + (bom_rect_s[2] + 4.0), th, sw, sh, mw, mh, config.overlap_mm, title_h)
+                            c, r = min((c_b, r_b), (c_r, r_r), key=lambda cr: (cr[0] * cr[1], cr[0], cr[1]))
             else:
                 c, r = 1, 1
             sheets = c * r
@@ -514,6 +733,164 @@ def _pick_best_placement(
     return best_choice
 
 
+def _nudge_fixed_layout_around_bom(
+    placed: List[PlacedView],
+    total_w: float,
+    total_h: float,
+    canvas_w: float,
+    usable_h: float,
+    config: BlueprintConfig,
+    bom_rect: Optional[Tuple[float, float, float, float]],
+    allow_unit: bool = True,
+) -> Tuple[Tuple[float, float], bool]:
+    """
+    When bom_rect is active and centered views overlap BOM at fixed scale:
+    try shifting whole layout below/right, then try shifting only overlapping ortho/sec units right.
+    Returns ((global_shift_x, global_shift_y), solved_without_overlap). Mutates nothing unless called directly on placed.
+    """
+    sx_def = max(0.0, (canvas_w - total_w) * 0.5)
+    sy_def = max(0.0, (usable_h - total_h) * 0.5)
+    if bom_rect is None or not _layout_overlaps_bom(placed, config, bom_rect, sx_def, sy_def):
+        return (sx_def, sy_def), True
+
+    # 1) Whole-layout "below" or "right" zone
+    zone_cands: List[Tuple[float, float, float]] = []
+    for zn in ("right", "below"):
+        zx, zy, z_ok = _compute_zone_shifts(placed, total_w, total_h, canvas_w, usable_h, config, bom_rect, zn)
+        if z_ok:
+            zone_cands.append((math.hypot(zx - sx_def, zy - sy_def), zx, zy))
+    if zone_cands:
+        zone_cands.sort(key=lambda t: t[0])
+        _, best_zx, best_zy = zone_cands[0]
+        return (best_zx, best_zy), True
+
+    if not allow_unit:
+        return (sx_def, sy_def), False
+
+    # 2) Unit-level nudge (keep e.g. wide Exploded view at bottom, shift overlapping upper Ortho right!)
+    bx0, by0, bx1, by1 = bom_rect[0] - 1.5, bom_rect[1] - 1.5, bom_rect[2] + 3.5, bom_rect[3] + 3.5
+    unit_rects: Dict[str, List[Tuple[float, float, float, float]]] = {}
+    for pv in placed:
+        uk = _unit_key_for_view(pv.view.name)
+        r = view_clearance_rect(pv, config, None)
+        unit_rects.setdefault(uk, []).append((r[0] + sx_def, r[1] + sy_def, r[2] + sx_def, r[3] + sy_def))
+
+    ov_units = {
+        uk
+        for uk, rs in unit_rects.items()
+        if any(min(r[2], bx1) - max(r[0], bx0) > 0.0 and min(r[3], by1) - max(r[1], by0) > 0.0 for r in rs)
+    }
+    if not ov_units or len(ov_units) == len(unit_rects):
+        return (sx_def, sy_def), False
+
+    # Iteratively pull in any unit that collides if ov_units is shifted right clear of BOM
+    group = set(ov_units)
+    target_dx = 0.0
+    for _ in range(len(unit_rects)):
+        grp_rects = [r for uk in group for r in unit_rects[uk]]
+        gx0 = min(r[0] for r in grp_rects)
+        gx1 = max(r[2] for r in grp_rects)
+        target_dx = (bom_rect[2] + 4.0) - gx0
+        if target_dx <= 0.0:
+            break
+        if gx1 + target_dx > canvas_w - 1.5:
+            return (sx_def, sy_def), False
+        # Check calibration bar height when shifted right
+        cal_min_dy = 0.0
+        if config.show_calibration and gx0 + target_dx < 126.0:
+            gy0 = min(r[1] for r in grp_rects)
+            if gy0 < 8.5:
+                cal_min_dy = 8.5 - gy0
+        shifted_grp = [(r[0] + target_dx, r[1] + cal_min_dy, r[2] + target_dx, r[3] + cal_min_dy) for r in grp_rects]
+        # Ensure shifted group stays inside printable sheet
+        if max(r[3] for r in shifted_grp) > usable_h - 1.5:
+            return (sx_def, sy_def), False
+        newly_hit = set()
+        for other_uk, other_rs in unit_rects.items():
+            if other_uk in group:
+                continue
+            for sr in shifted_grp:
+                for orr in other_rs:
+                    if min(sr[2], orr[2]) - max(sr[0], orr[0]) > -2.0 and min(sr[3], orr[3]) - max(sr[1], orr[1]) > -2.0:
+                        newly_hit.add(other_uk)
+        if not newly_hit:
+            # Also try applying cleanly when called from compute_layout; signal success here
+            return (sx_def, sy_def), True
+        group |= newly_hit
+        if len(group) == len(unit_rects):
+            return (sx_def, sy_def), False
+
+    return (sx_def, sy_def), False
+
+
+def _apply_unit_bom_nudge(
+    placed: List[PlacedView],
+    canvas_w: float,
+    usable_h: float,
+    config: BlueprintConfig,
+    bom_rect: Optional[Tuple[float, float, float, float]],
+) -> bool:
+    """In-place unit-level nudge right of BOM for already-shifted placed views. Returns True if clean."""
+    if bom_rect is None:
+        return True
+    bx0, by0, bx1, by1 = bom_rect[0] - 1.5, bom_rect[1] - 1.5, bom_rect[2] + 3.5, bom_rect[3] + 3.5
+    unit_views: Dict[str, List[PlacedView]] = {}
+    unit_rects: Dict[str, List[Tuple[float, float, float, float]]] = {}
+    for pv in placed:
+        uk = _unit_key_for_view(pv.view.name)
+        unit_views.setdefault(uk, []).append(pv)
+        unit_rects.setdefault(uk, []).append(view_clearance_rect(pv, config, None))
+
+    ov_units = {
+        uk
+        for uk, rs in unit_rects.items()
+        if any(min(r[2], bx1) - max(r[0], bx0) > 0.0 and min(r[3], by1) - max(r[1], by0) > 0.0 for r in rs)
+    }
+    if not ov_units:
+        return True
+    if len(ov_units) == len(unit_views):
+        return False
+
+    group = set(ov_units)
+    for _ in range(len(unit_views)):
+        grp_rects = [r for uk in group for r in unit_rects[uk]]
+        gx0 = min(r[0] for r in grp_rects)
+        gx1 = max(r[2] for r in grp_rects)
+        target_dx = (bom_rect[2] + 4.0) - gx0
+        if target_dx <= 0.0:
+            return False
+        if gx1 + target_dx > canvas_w - 1.5:
+            return False
+        cal_dy = 0.0
+        if config.show_calibration and gx0 + target_dx < 126.0:
+            gy0 = min(r[1] for r in grp_rects)
+            if gy0 < 8.5:
+                cal_dy = 8.5 - gy0
+        shifted_grp = [(r[0] + target_dx, r[1] + cal_dy, r[2] + target_dx, r[3] + cal_dy) for r in grp_rects]
+        if max(r[3] for r in shifted_grp) > usable_h - 1.5:
+            return False
+        newly_hit = set()
+        for other_uk, other_rs in unit_rects.items():
+            if other_uk in group:
+                continue
+            for sr in shifted_grp:
+                for orr in other_rs:
+                    if min(sr[2], orr[2]) - max(sr[0], orr[0]) > -2.0 and min(sr[3], orr[3]) - max(sr[1], orr[1]) > -2.0:
+                        newly_hit.add(other_uk)
+        if not newly_hit:
+            for uk in group:
+                for pv in unit_views[uk]:
+                    pv.x += target_dx
+                    pv.y += cal_dy
+                    pv.auto_x = pv.x
+                    pv.auto_y = pv.y
+            return True
+        group |= newly_hit
+        if len(group) == len(unit_views):
+            return False
+    return False
+
+
 def compute_layout(
     views: Dict[str, ProjectedView],
     config: BlueprintConfig,
@@ -522,52 +899,69 @@ def compute_layout(
     title_h = 22.0 if config.title_block.style == "iram" else 14.0
     margin = config.margin_mm
     orientations = ["Portrait", "Landscape"] if config.orientation == "Auto" else [config.orientation]
+    extra_pads = _exploded_balloon_extra_pads(views, config)
+    has_exp = ("exploded" in views)
+    fit_zone = "full"
 
     if config.scale <= 0.0 and views:
-        # Exact binary-search Auto-Fit to 1 sheet (accounts for non-scaling gaps & pads!)
+        # Exact binary-search Auto-Fit to 1 sheet (accounts for non-scaling gaps, pads, balloons & BOM table!)
         iso_cands: List[object] = (
             _candidate_iso_slots(views, config.standard) if _has_secondary(views) else [None]
         )
         best_ori = orientations[0]
         best_iso = iso_cands[0]
+        best_zone = "full"
         best_scale = 0.001
         best_area = 1e18
         for ori in orientations:
             _, _, dw, dh = _sheet_metrics(config.paper_size, ori, margin, title_h)
+            bom_rect_ori = bom_table_rect_mm(config, dw, has_exploded=has_exp)
+            zones = ("full", "right", "below") if bom_rect_ori is not None else ("full",)
             for iso_slot in iso_cands:
-                # Binary search exact maximum s in [0.001, 20.0] where tw <= dw and th <= dh
-                lo, hi = 0.001, 20.0
-                for _ in range(26):
-                    mid = 0.5 * (lo + hi)
-                    _, tw, th = _place_views_at_scale(
-                        views, mid, config.standard, config.view_gap_mm, iso_slot=iso_slot
+                for zn in zones:
+                    # Quick upper feasibility check at minimal scale
+                    pl_min, tw_min, th_min = _place_views_at_scale(
+                        views, 0.001, config.standard, config.view_gap_mm, iso_slot=iso_slot, extra_pads=extra_pads
                     )
-                    if tw <= dw - 1.0 and th <= dh - 1.0:
-                        lo = mid
-                    else:
-                        hi = mid
-                _, fit_w, fit_h = _place_views_at_scale(
-                    views, lo, config.standard, config.view_gap_mm, iso_slot=iso_slot
-                )
-                area = fit_w * fit_h
-                if lo > best_scale + 1e-4 or (abs(lo - best_scale) <= 1e-4 and area < best_area):
-                    best_scale = lo
-                    best_area = area
-                    best_ori = ori
-                    best_iso = iso_slot
-        # Round slightly down to 2 decimals (or 3 if < 0.2) and verify non-overflow
+                    if not _compute_zone_shifts(pl_min, tw_min, th_min, dw - 1.0, dh - 1.0, config, bom_rect_ori, zn)[2]:
+                        continue
+                    lo, hi = 0.001, 20.0
+                    for _ in range(26):
+                        mid = 0.5 * (lo + hi)
+                        pl_mid, tw, th = _place_views_at_scale(
+                            views, mid, config.standard, config.view_gap_mm, iso_slot=iso_slot, extra_pads=extra_pads
+                        )
+                        if _compute_zone_shifts(pl_mid, tw, th, dw - 1.0, dh - 1.0, config, bom_rect_ori, zn)[2]:
+                            lo = mid
+                        else:
+                            hi = mid
+                    pl_fit, fit_w, fit_h = _place_views_at_scale(
+                        views, lo, config.standard, config.view_gap_mm, iso_slot=iso_slot, extra_pads=extra_pads
+                    )
+                    if not _compute_zone_shifts(pl_fit, fit_w, fit_h, dw - 1.0, dh - 1.0, config, bom_rect_ori, zn)[2]:
+                        continue
+                    area = fit_w * fit_h
+                    if lo > best_scale + 1e-4 or (abs(lo - best_scale) <= 1e-4 and area < best_area):
+                        best_scale = lo
+                        best_area = area
+                        best_ori = ori
+                        best_iso = iso_slot
+                        best_zone = zn
+        # Round slightly down to 2 decimals (or 3 if < 0.2) and verify non-overflow & BOM clearance
         step_round = 0.01 if best_scale >= 0.2 else 0.001
         eff_scale = max(0.001, math.floor(best_scale / step_round) * step_round)
         _, _, best_dw, best_dh = _sheet_metrics(config.paper_size, best_ori, margin, title_h)
-        for _ in range(5):
-            _, tw_chk, th_chk = _place_views_at_scale(
-                views, eff_scale, config.standard, config.view_gap_mm, iso_slot=best_iso
+        best_bom = bom_table_rect_mm(config, best_dw, has_exploded=has_exp)
+        for _ in range(6):
+            pl_chk, tw_chk, th_chk = _place_views_at_scale(
+                views, eff_scale, config.standard, config.view_gap_mm, iso_slot=best_iso, extra_pads=extra_pads
             )
-            if tw_chk <= best_dw and th_chk <= best_dh:
+            if _compute_zone_shifts(pl_chk, tw_chk, th_chk, best_dw, best_dh, config, best_bom, best_zone)[2]:
                 break
             eff_scale = max(0.001, round(eff_scale - step_round, 3))
         orient_used = best_ori
         chosen_iso = best_iso
+        fit_zone = best_zone
         cols, rows = 1, 1
     else:
         eff_scale = max(0.05, config.scale)
@@ -576,29 +970,74 @@ def compute_layout(
     pw, ph, single_w, single_h = _sheet_metrics(config.paper_size, orient_used, margin, title_h)
     _, _, mosaic_w, mosaic_h = _sheet_metrics(config.paper_size, orient_used, margin, 0.0)
     placed, total_w, total_h = _place_views_at_scale(
-        views, eff_scale, config.standard, config.view_gap_mm, iso_slot=chosen_iso
+        views, eff_scale, config.standard, config.view_gap_mm, iso_slot=chosen_iso, extra_pads=extra_pads
     )
 
     is_mosaic = (cols > 1 or rows > 1)
     draw_w = mosaic_w if is_mosaic else single_w
     draw_h = mosaic_h if is_mosaic else single_h
+    bom_rect = bom_table_rect_mm(config, draw_w, has_exploded=has_exp)
+
+    # Check if fixed scale + BOM needs a multi-sheet expansion when 1 sheet cannot clear BOM
+    if not is_mosaic and config.scale > 0.0 and bom_rect is not None:
+        _, ok_fit_bom = _nudge_fixed_layout_around_bom(
+            placed, total_w, total_h, draw_w, draw_h, config, bom_rect, allow_unit=True
+        )
+        if not ok_fit_bom and config.auto_tile:
+            c_b, r_b = _compute_tile_grid(total_w, total_h + (bom_rect[3] + 4.0), single_w, single_h, mosaic_w, mosaic_h, config.overlap_mm, title_h)
+            c_r, r_r = _compute_tile_grid(total_w + (bom_rect[2] + 4.0), total_h, single_w, single_h, mosaic_w, mosaic_h, config.overlap_mm, title_h)
+            cols, rows = min((c_b, r_b), (c_r, r_r), key=lambda cr: (cr[0] * cr[1], cr[0], cr[1]))
+            is_mosaic = (cols > 1 or rows > 1)
+            draw_w = mosaic_w if is_mosaic else single_w
+            draw_h = mosaic_h if is_mosaic else single_h
+            bom_rect = bom_table_rect_mm(config, draw_w, has_exploded=has_exp)
 
     step_x = draw_w - config.overlap_mm
     step_y = draw_h - config.overlap_mm
     canvas_w = draw_w if cols == 1 else (cols - 1) * step_x + draw_w
     canvas_h = draw_h if rows == 1 else (rows - 1) * step_y + draw_h
 
-    # Always optically center the full drawing inside the assembled poster/sheet
-    # (cols/rows are already computed from exact total_w x total_h, so centering never adds extra sheets!)
+    # Always optically center the full drawing inside the assembled poster/sheet (keeping clear of BOM when active)
     usable_h = (canvas_h - title_h) if is_mosaic else canvas_h
-    shift_x = max(0.0, (canvas_w - total_w) * 0.5)
-    shift_y = max(0.0, (usable_h - total_h) * 0.5)
+    if config.scale <= 0.0 and not is_mosaic:
+        shift_x, shift_y, ok_z = _compute_zone_shifts(
+            placed, total_w, total_h, canvas_w, usable_h, config, bom_rect, fit_zone
+        )
+        if not ok_z:
+            shift_x = max(0.0, (canvas_w - total_w) * 0.5)
+            shift_y = max(0.0, (usable_h - total_h) * 0.5)
+    elif bom_rect is not None:
+        (shift_x, shift_y), ok_global = _nudge_fixed_layout_around_bom(
+            placed, total_w, total_h, canvas_w, usable_h, config, bom_rect, allow_unit=False
+        )
+    else:
+        shift_x = max(0.0, (canvas_w - total_w) * 0.5)
+        shift_y = max(0.0, (usable_h - total_h) * 0.5)
 
     for pv in placed:
         pv.x += shift_x
         pv.y += shift_y
         pv.auto_x = pv.x
         pv.auto_y = pv.y
+
+    if config.scale > 0.0 and bom_rect is not None and _layout_overlaps_bom(placed, config, bom_rect, 0.0, 0.0):
+        if not _apply_unit_bom_nudge(placed, canvas_w, usable_h, config, bom_rect):
+            # Mosaic fallback: push whole drawing past BOM if single-sheet unit nudge couldn't clear
+            clear_rects = [view_clearance_rect(pv, config, None) for pv in placed]
+            min_cx = min(r[0] for r in clear_rects)
+            min_cy = min(r[1] for r in clear_rects)
+            dy_need = (bom_rect[3] + 4.0) - min_cy
+            dx_need = (bom_rect[2] + 4.0) - min_cx
+            max_cy = max(r[3] for r in clear_rects)
+            max_cx = max(r[2] for r in clear_rects)
+            if max_cy + dy_need <= usable_h - 1.0:
+                for pv in placed:
+                    pv.y += dy_need
+                    pv.auto_y = pv.y
+            elif max_cx + dx_need <= canvas_w - 1.0:
+                for pv in placed:
+                    pv.x += dx_need
+                    pv.auto_x = pv.x
 
     tiles: List[SheetTile] = []
     idx = 1
@@ -682,6 +1121,73 @@ def compute_layout(
     return layout_obj
 
 
+def build_sheet_configs(
+    cfg: BlueprintConfig,
+    main_tiles: int = 1,
+    model_name: str = "",
+) -> Tuple[BlueprintConfig, BlueprintConfig]:
+    """Build independent (Sheet 1 main blueprint, Sheet 2 assembly/BOM) BlueprintConfig instances."""
+    total_sheets = max(1, int(main_tiles)) + 1
+
+    tb_main = replace(cfg.title_block)
+    sn_main = tb_main.sheet_no.strip()
+    if not sn_main or sn_main.upper() in ("LÁMINA Nº 1", "LAMINA N° 1", "HOJA 1/1"):
+        tb_main.sheet_no = f"LÁMINA 1/{total_sheets}" if tb_main.style == "iram" else f"HOJA 1/{total_sheets}"
+
+    cfg_main = replace(
+        cfg,
+        exploded_enabled=False,
+        show_bom=False,
+        show_balloons=False,
+        custom_dims=[cd for cd in cfg.custom_dims if getattr(cd, "view_name", "") != "exploded"],
+        view_offsets={k: v for k, v in cfg.view_offsets.items() if k != "exploded"},
+        title_block=tb_main,
+    )
+
+    tb_asm = replace(cfg.title_block)
+    base_title = tb_asm.title.strip() or (os.path.splitext(model_name)[0] if model_name else "")
+    if base_title and "ENSAMBLE" not in base_title.upper():
+        tb_asm.title = f"{base_title} — ENSAMBLE"
+    tb_asm.sheet_no = f"LÁMINA {total_sheets}/{total_sheets}" if tb_asm.style == "iram" else f"HOJA {total_sheets}/{total_sheets}"
+
+    cfg_asm = replace(
+        cfg,
+        scale=0.0,
+        exploded_enabled=True,
+        show_balloons=cfg.show_balloons,
+        show_bom=cfg.show_bom,
+        bom_entries=list(cfg.bom_entries),
+        section_enabled=False,
+        custom_dims=[cd for cd in cfg.custom_dims if getattr(cd, "view_name", "") == "exploded"],
+        view_offsets=({"exploded": cfg.view_offsets["exploded"]} if "exploded" in cfg.view_offsets else {}),
+        title_block=tb_asm,
+    )
+    return cfg_main, cfg_asm
+
+
+def compute_layouts_with_assembly(
+    views: Dict[str, ProjectedView],
+    config: BlueprintConfig,
+    model_dims_mm: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    model_name: str = "",
+) -> Tuple[BlueprintLayout, BlueprintConfig, Optional[BlueprintLayout], Optional[BlueprintConfig]]:
+    """
+    Compute either a single combined layout or two independent layouts:
+    Sheet 1 (orthographic/section/3D plan) and Sheet 2 (exploded view + balloons + BOM).
+    """
+    if getattr(config, "exploded_separate_sheet", False) and "exploded" in views and any(k != "exploded" for k in views):
+        main_views = {k: v for k, v in views.items() if k != "exploded"}
+        asm_views = {"exploded": views["exploded"]}
+        cfg_main, cfg_asm = build_sheet_configs(config, main_tiles=1, model_name=model_name)
+        main_layout = compute_layout(main_views, cfg_main, model_dims_mm)
+        if len(main_layout.tiles) != 1:
+            cfg_main, cfg_asm = build_sheet_configs(config, main_tiles=len(main_layout.tiles), model_name=model_name)
+        asm_layout = compute_layout(asm_views, cfg_asm, model_dims_mm)
+        return main_layout, cfg_main, asm_layout, cfg_asm
+    main_layout = compute_layout(views, config, model_dims_mm)
+    return main_layout, config, None, None
+
+
 def view_clearance_rect(
     pv: PlacedView,
     cfg: BlueprintConfig,
@@ -689,10 +1195,19 @@ def view_clearance_rect(
 ) -> Tuple[float, float, float, float]:
     """Return full footprint (x0, y0, x1, y1) in canvas mm including label, auto-dims, and anchored custom dims."""
     top_pad = 6.8 if cfg.show_labels else 1.5
-    has_auto_dims = bool(cfg.show_dimensions and pv.view.name not in ("iso", "cavalier"))
+    has_auto_dims = bool(cfg.show_dimensions and pv.view.name not in ("iso", "cavalier", "exploded"))
     left_pad = 8.5 if has_auto_dims else 1.5
     bot_pad = 8.5 if has_auto_dims else 1.5
     right_pad = 2.0
+
+    if pv.view.name == "exploded" and getattr(cfg, "show_balloons", True) and getattr(pv.view, "part_anchors", None):
+        n_items = len({getattr(a, "item_no", idx) for idx, a in enumerate(pv.view.part_anchors)})
+        b_side = 13.5 if n_items <= 10 else 15.5
+        b_top = 16.5 if n_items <= 10 else 18.5
+        left_pad = max(left_pad, b_side)
+        right_pad = max(right_pad, b_side)
+        top_pad = max(top_pad, b_top)
+        bot_pad = max(bot_pad, b_side)
 
     # Account for Corte A-A cutting line extension & "A" markers
     if cfg.section_enabled and pv.view.name in ("front", "top", "right", "left"):
@@ -771,12 +1286,20 @@ def validate_view_placement(
             if x1 > tb_x0 and y1 > tb_y0:
                 return False, "Invade el rótulo técnico (IRAM 4508)"
 
-    # 2) Calibration bar guard (top-left of sheet A1)
+    # 2) Calibration bar & BOM table guard (top-left of sheet A1)
     if cfg.show_calibration:
         cx0, cy0, cx1, cy1 = 2.5, 2.0, 125.0, 7.6
         for (x0, y0, x1, y1) in moved_rects:
             if min(x1, cx1) - max(x0, cx0) > 0.0 and min(y1, cy1) - max(y0, cy0) > 0.0:
                 return False, "Pisa la barra de calibración (50 mm)"
+
+    has_exp = any(pv.view.name == "exploded" for pv in layout.placed_views)
+    bom_r = bom_table_rect_mm(cfg, layout.draw_w, has_exploded=has_exp)
+    if bom_r is not None:
+        bx0, by0, bx1, by1 = bom_r[0] - 1.5, bom_r[1] - 1.5, bom_r[2] + 3.0, bom_r[3] + 3.0
+        for (x0, y0, x1, y1) in moved_rects:
+            if min(x1, bx1) - max(x0, bx0) > 0.0 and min(y1, by1) - max(y0, by0) > 0.0:
+                return False, "Se superpone con la tabla BOM"
 
     # 3) Collisions against stationary views (including their labels and custom dims)
     gap_guard = 2.0
@@ -826,6 +1349,12 @@ def _check_single_rect_bounds(
         cx0, cy0, cx1, cy1 = 2.5, 2.0, 125.0, 7.6
         if min(x1, cx1) - max(x0, cx0) > 0.0 and min(y1, cy1) - max(y0, cy0) > 0.0:
             return False, "Pisa la barra de calibración (50 mm)"
+    has_exp = any(pv.view.name == "exploded" for pv in layout.placed_views)
+    bom_r = bom_table_rect_mm(cfg, layout.draw_w, has_exploded=has_exp)
+    if bom_r is not None:
+        bx0, by0, bx1, by1 = bom_r[0] - 1.5, bom_r[1] - 1.5, bom_r[2] + 3.0, bom_r[3] + 3.0
+        if min(x1, bx1) - max(x0, bx0) > 0.0 and min(y1, by1) - max(y0, by0) > 0.0:
+            return False, "Se superpone con la tabla BOM"
     return True, "Posición válida"
 
 

@@ -8,7 +8,7 @@ BIN_DIR="$HOME/.local/bin"
 DESKTOP_DIR="$HOME/.local/share/applications"
 
 echo "===================================================="
-echo "  Instalando Cota3D v1.3.0 para Linux (Bazzite/Debian)"
+echo "  Instalando Cota3D v1.4.0 para Linux (Bazzite/Debian)"
 echo "===================================================="
 
 # Preferir Python 3.11/3.12 si existe (mejor compatibilidad de wheels cadquery-ocp)

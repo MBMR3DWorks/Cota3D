@@ -4,6 +4,30 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [v1.4.0] — 2026-12-08
+
+### Novedades principales
+- **Ensambles STEP (`XCAFDoc` / `STEPCAFControl_Reader`) y Vista Explotada:**
+  - Lectura multi-pieza de ensambles `.STEP`/`.STP` preservando jerarquía, nombres de instancia/definición, colores y transformaciones reales sin romper modelos de una sola pieza.
+  - Proyección de **Vista Explotada** en modo **`Automático (Smart)`**, **`Eje X`**, **`Eje Y`**, **`Eje Z`** o **`Radial 3D`**, sobre vista base **Isométrica (ISO)** o **Caballera (45°)**, con separación ajustable `0–200 %` y trazas de explosión punteadas.
+- **Globos numerados y Tabla BOM (Lista de Materiales):**
+  - **Globos perimetrales numerados (`1, 2, 3...`)** con detección de colisiones y punteros hacia cada componente del ensamble.
+  - **Tabla BOM automática** en lámina con agrupación inteligente de piezas repetidas, botón **`⚡ Solo Lámina de Ensamble`** y diálogo **`Editar Tabla BOM...`** para personalizar nombres y materiales con persistencia y `Ctrl+Z` / `Ctrl+Y`.
+- **Vista de ensamble en hoja aparte (dentro de la misma pestaña):**
+  - Nuevo modo **`Vista de ensamble en hoja aparte`** que separa el plano en **Hoja 1: Plano** (vistas ortográficas y cortes) y **Hoja 2: Ensamble** (vista explosionada + globos + tabla BOM auto-ajustados a 1 hoja).
+  - Navegable desde la barra superior (`Hoja 1: Plano` / `Hoja 2: Ensamble` y `‹ Anterior` / `Siguiente ›`), y exportable en el **mismo PDF vectorial / impresión 1:1** (respetando orientaciones independientes por hoja) o en PNGs diferenciados (`_Plano` / `_Ensamble`).
+- **Sombreado técnico en vistas 3D:**
+  - Sombreado suave opcional en vistas **Isométrica**, **Caballera** y **Explotada** para mejorar la lectura volumétrica de conjuntos complejos.
+
+### Artefactos incluidos (`release/v1.4.0/`)
+- `Instalar_Cota3D_v1.4.0.exe` *(Instalador Windows x64)*
+- `Cota3D_v1.4.0_Portable_Win64.zip` *(Portable Windows x64)*
+- `Cota3D_v1.4.0_Linux_x64.tar.gz` *(Portable Linux x64)*
+- `Cota3D_v1.4.0_macOS_AppleSilicon.dmg` *(macOS M1/M2/M3/M4)*
+- `Cota3D_v1.4.0_macOS_Intel.dmg` *(macOS x86_64)*
+
+---
+
 ## [v1.3.0] — 2026-12-04
 
 ### Novedades principales

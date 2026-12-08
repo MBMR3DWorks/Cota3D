@@ -6,7 +6,7 @@ on:
       release_tag:
         description: "Release tag to attach macOS .dmg files to (leave empty to only upload workflow artifacts)"
         required: false
-        default: "v1.3.0"
+        default: "v1.4.0"
   push:
     branches:
       - main
@@ -47,20 +47,20 @@ jobs:
           DMG_SUFFIX=${{ matrix.arch_label }} ./compilar_macos.sh
           test -f "dist/Cota3D.app/Contents/MacOS/Cota3D"
           find "dist/Cota3D.app" -name "help_*.png" | grep -q "help_interfaz.png"
-          ls -lh "release/Cota3D_v1.3.0_macOS_${{ matrix.arch_label }}.dmg"
+          ls -lh "release/Cota3D_v1.4.0_macOS_${{ matrix.arch_label }}.dmg"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Cota3D_v1.3.0_macOS_${{ matrix.arch_label }}
-          path: release/Cota3D_v1.3.0_macOS_${{ matrix.arch_label }}.dmg
+          name: Cota3D_v1.4.0_macOS_${{ matrix.arch_label }}
+          path: release/Cota3D_v1.4.0_macOS_${{ matrix.arch_label }}.dmg
 
       - name: Update GitHub Release asset
         if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' || github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.3.0' }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.4.0' }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "release/Cota3D_v1.3.0_macOS_${{ matrix.arch_label }}.dmg" --clobber
+            gh release upload "$TAG" "release/Cota3D_v1.4.0_macOS_${{ matrix.arch_label }}.dmg" --clobber
           fi

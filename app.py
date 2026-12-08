@@ -89,11 +89,13 @@ from PySide6.QtWidgets import (
 )
 
 from engine import (
+    BomEntry,
     LoadedModel,
     ProjectedView,
     ProjectionCancelled,
     fit_and_validate_circle,
     load_model,
+    project_exploded_view,
     project_model,
     project_section,
 )
@@ -106,6 +108,7 @@ from layout import (
     SECONDARY_VIEWS,
     TitleBlockData,
     compute_layout,
+    compute_layouts_with_assembly,
     format_dim_value,
     solve_view_move,
     validate_view_placement,
@@ -156,6 +159,7 @@ from canvas import BlueprintCanvas, _find_view_for_point
 from dialogs import (
     AboutDialog,
     AnimatedProgressBar,
+    BomEditorDialog,
     CollapsibleSection,
     EditDimensionDialog,
     ParamSearchDialog,
@@ -490,6 +494,8 @@ class ProjectWorker(QThread):
         rot_deg: Tuple[int, int, int],
         crease_angle: float,
         include_hidden: bool,
+        compute_shading: bool = False,
+        exploded_cfg: Optional[Tuple[float, str, str]] = None,
     ):
         super().__init__()
         self.req_id = req_id
@@ -500,6 +506,8 @@ class ProjectWorker(QThread):
         self.rot_deg = rot_deg
         self.crease_angle = crease_angle
         self.include_hidden = include_hidden
+        self.compute_shading = bool(compute_shading)
+        self.exploded_cfg = exploded_cfg
         self._cancelled = False
 
     def cancel(self):
@@ -517,22 +525,46 @@ class ProjectWorker(QThread):
                 return
 
             def _on_proj_cb(cur: int, tot: int, lbl: str):
-                pct = 10 + int(70.0 * cur / max(tot, 1))
+                pct = 10 + int(60.0 * cur / max(tot, 1))
                 self.progress.emit(self.req_id, pct, 100, f"Proyectando vista ({max(1, cur)}/{tot}): {lbl}...")
 
-            res = project_model(
-                self.model,
-                self.views_to_compute,
-                up_axis=self.up_axis,
-                unit_scale=self.unit_scale,
-                rot_deg=self.rot_deg,
-                crease_angle_deg=self.crease_angle,
-                include_hidden=self.include_hidden,
-                cancel_check=self.is_cancelled,
-                progress_cb=_on_proj_cb,
-            )
-            if self._cancelled:
-                return
+            res: Dict[str, ProjectedView] = {}
+            if self.views_to_compute:
+                res = project_model(
+                    self.model,
+                    self.views_to_compute,
+                    up_axis=self.up_axis,
+                    unit_scale=self.unit_scale,
+                    rot_deg=self.rot_deg,
+                    crease_angle_deg=self.crease_angle,
+                    include_hidden=self.include_hidden,
+                    cancel_check=self.is_cancelled,
+                    progress_cb=_on_proj_cb,
+                    compute_shading=self.compute_shading,
+                )
+                if self._cancelled:
+                    return
+
+            if self.exploded_cfg is not None:
+                ef, em, ev = self.exploded_cfg
+                self.progress.emit(self.req_id, 72, 100, "Proyectando vista explotada...")
+                pv_exp = project_exploded_view(
+                    self.model,
+                    explode_factor=ef,
+                    explode_mode=em,
+                    view_name=ev,
+                    up_axis=self.up_axis,
+                    unit_scale=self.unit_scale,
+                    rot_deg=self.rot_deg,
+                    crease_angle_deg=self.crease_angle,
+                    include_hidden=False,
+                    cancel_check=self.is_cancelled,
+                    compute_shading=self.compute_shading,
+                )
+                if self._cancelled:
+                    return
+                if pv_exp is not None:
+                    res["exploded"] = pv_exp
 
             # Prebuild heavy QPainterPaths inside background worker so Qt UI thread never freezes!
             n_res = max(1, len(res))
@@ -593,6 +625,7 @@ class _UndoEntry:
     title_block: TitleBlockData
     custom_dims: List[CustomDimension]
     view_offsets: Dict[str, Tuple[float, float]]
+    bom_overrides: Dict[str, Tuple[str, str]] = dataclasses.field(default_factory=dict)
     timestamp: float = 0.0
     coalesce_key: str = ""
 
@@ -607,9 +640,14 @@ class TabState:
     projected_views: Dict[str, ProjectedView] = dataclasses.field(default_factory=dict)
     model_dims: Tuple[float, float, float] = (0.0, 0.0, 0.0)
     current_layout: Optional[BlueprintLayout] = None
+    assembly_layout: Optional[BlueprintLayout] = None
+    main_cfg: Optional[BlueprintConfig] = None
+    assembly_cfg: Optional[BlueprintConfig] = None
+    active_sheet_kind: str = "main"
     rot_deg: List[int] = dataclasses.field(default_factory=lambda: [0, 0, 0])
     custom_dims: List[CustomDimension] = dataclasses.field(default_factory=list)
     view_offsets: Dict[str, Tuple[float, float]] = dataclasses.field(default_factory=dict)
+    bom_overrides: Dict[str, Tuple[str, str]] = dataclasses.field(default_factory=dict)
     history_undo: List[_UndoEntry] = dataclasses.field(default_factory=list)
     history_redo: List[_UndoEntry] = dataclasses.field(default_factory=list)
     view_cache: Dict[tuple, ProjectedView] = dataclasses.field(default_factory=dict)
@@ -688,9 +726,14 @@ class MainWindow(QMainWindow):
         self.projected_views: Dict[str, ProjectedView] = {}
         self.model_dims: Tuple[float, float, float] = (0.0, 0.0, 0.0)
         self.current_layout: Optional[BlueprintLayout] = None
+        self.assembly_layout: Optional[BlueprintLayout] = None
+        self._main_cfg: Optional[BlueprintConfig] = None
+        self._assembly_cfg: Optional[BlueprintConfig] = None
+        self.active_sheet_kind: str = "main"
         self.rot_deg: List[int] = [0, 0, 0]
         self.custom_dims: List[CustomDimension] = []
         self.view_offsets: Dict[str, Tuple[float, float]] = {}
+        self.bom_overrides: Dict[str, Tuple[str, str]] = {}
         self._history_undo: List[_UndoEntry] = []
         self._history_redo: List[_UndoEntry] = []
         self._last_undo_state: Optional[_UndoEntry] = None
@@ -820,10 +863,19 @@ class MainWindow(QMainWindow):
         rf.register(self.chk_dims, "Cotas generales automáticas", lambda: self.chk_dims.setChecked(True))
         rf.register(self.cmb_dim_unit, "Unidad de cotas", lambda: self.cmb_dim_unit.setCurrentIndex(0))
         rf.register(self.chk_cal, "Barra de calibración 50 mm", lambda: self.chk_cal.setChecked(True))
+        rf.register(self.chk_shaded, "Sombreado técnico en vistas 3D", lambda: self.chk_shaded.setChecked(False))
         rf.register(self.cmb_up, "Eje vertical", lambda: self.cmb_up.setCurrentIndex(0))
         rf.register(self.cmb_units, "Unidades del archivo", lambda: self.cmb_units.setCurrentIndex(0))
         for w_cr in (self.spn_crease, self.sld_crease):
             rf.register(w_cr, "Ángulo aristas malla", lambda: self.spn_crease.setValue(25))
+        rf.register(self.chk_exploded, "Activar Vista Explotada", lambda: self.chk_exploded.setChecked(False))
+        rf.register(self.chk_exp_separate, "Vista de ensamble en hoja aparte", lambda: self.chk_exp_separate.setChecked(False))
+        rf.register(self.cmb_exp_mode, "Modo de explosión", lambda: self.cmb_exp_mode.setCurrentIndex(0))
+        rf.register(self.cmb_exp_view, "Vista de explosión", lambda: self.cmb_exp_view.setCurrentIndex(0))
+        for w_exp in (self.spn_exp_pct, self.sld_exp_pct):
+            rf.register(w_exp, "Factor de explosión", lambda: self.spn_exp_pct.setValue(100))
+        rf.register(self.chk_balloons, "Globos numerados", lambda: self.chk_balloons.setChecked(True))
+        rf.register(self.chk_bom, "Tabla BOM", lambda: self.chk_bom.setChecked(True))
 
     def _collect_profile_prefs(self) -> Dict[str, Any]:
         return {
@@ -848,6 +900,7 @@ class MainWindow(QMainWindow):
             "show_dims": self.chk_dims.isChecked(),
             "dim_unit": self.cmb_dim_unit.currentIndex(),
             "show_cal": self.chk_cal.isChecked(),
+            "show_shaded": self.chk_shaded.isChecked(),
             "up_axis": self.cmb_up.currentIndex(),
             "units": self.cmb_units.currentIndex(),
             "crease": int(self.sld_crease.value()),
@@ -856,6 +909,13 @@ class MainWindow(QMainWindow):
             "hid_w": float(self.spn_hid_w.value()),
             "dim_w": float(self.spn_dim_w.value()),
             "dim_txt": float(self.spn_dim_txt.value()),
+            "exploded_active": self.chk_exploded.isChecked(),
+            "exploded_separate_sheet": self.chk_exp_separate.isChecked(),
+            "exploded_pct": int(self.sld_exp_pct.value()),
+            "exploded_mode": self.cmb_exp_mode.currentIndex(),
+            "exploded_view": self.cmb_exp_view.currentIndex(),
+            "show_balloons": self.chk_balloons.isChecked(),
+            "show_bom": self.chk_bom.isChecked(),
         }
 
     def _apply_prefs_dict(self, prefs: Dict[str, Any], include_ui_flags: bool = False):
@@ -866,9 +926,11 @@ class MainWindow(QMainWindow):
             self.cmb_standard, self.cmb_scale, self.cmb_paper, self.cmb_orient,
             self.chk_autotile, self.spn_overlap, self.spn_gap,
             self.chk_section, self.cmb_sec_axis, self.sld_sec_pos, self.spn_sec_pct, self.spn_sec_mm,
+            self.chk_exploded, self.chk_exp_separate, self.cmb_exp_mode, self.cmb_exp_view, self.spn_exp_pct, self.sld_exp_pct,
+            self.chk_balloons, self.chk_bom,
             self.cmb_tb_style,
             self.cmb_theme, self.spn_grid_step, self.chk_grid, self.chk_hidden,
-            self.chk_dims, self.cmb_dim_unit, self.chk_cal,
+            self.chk_dims, self.cmb_dim_unit, self.chk_cal, self.chk_shaded,
             self.cmb_up, self.cmb_units, self.sld_crease, self.spn_crease,
             self.cmb_line_preset, self.spn_vis_w, self.spn_hid_w,
             self.spn_dim_w, self.spn_dim_txt, self.spn_cal_x, self.spn_cal_y,
@@ -906,6 +968,16 @@ class MainWindow(QMainWindow):
             self.chk_dims.setChecked(bool(prefs.get("show_dims", True)))
             self.cmb_dim_unit.setCurrentIndex(int(prefs.get("dim_unit", 0)))
             self.chk_cal.setChecked(bool(prefs.get("show_cal", True)))
+            self.chk_shaded.setChecked(bool(prefs.get("show_shaded", False)))
+            self.chk_exploded.setChecked(bool(prefs.get("exploded_active", False)))
+            self.chk_exp_separate.setChecked(bool(prefs.get("exploded_separate_sheet", False)))
+            exp_pct_v = max(0, min(200, int(prefs.get("exploded_pct", 100))))
+            self.spn_exp_pct.setValue(exp_pct_v)
+            self.sld_exp_pct.setValue(exp_pct_v)
+            self.cmb_exp_mode.setCurrentIndex(max(0, min(4, int(prefs.get("exploded_mode", 0)))))
+            self.cmb_exp_view.setCurrentIndex(max(0, min(1, int(prefs.get("exploded_view", 0)))))
+            self.chk_balloons.setChecked(bool(prefs.get("show_balloons", True)))
+            self.chk_bom.setChecked(bool(prefs.get("show_bom", True)))
             if include_ui_flags:
                 hud_on = bool(prefs.get("show_hud", False))
                 self.btn_hud.setChecked(hud_on)
@@ -1388,6 +1460,99 @@ class MainWindow(QMainWindow):
         lay_sec.addWidget(self.sld_sec_pos, 3, 0, 1, 2)
         sec_cut.content_layout.addLayout(lay_sec)
 
+        # 4b) Assembly & Exploded View + BOM (Collapsible)
+        sec_asm = self._add_section(ctrl_lay, "assembly", "Ensamble y Vista Explotada", default_expanded=False)
+        lay_asm = QGridLayout()
+
+        self.chk_exploded = QCheckBox("Activar Vista Explotada")
+        self.chk_exploded.setChecked(False)
+        self.chk_exploded.stateChanged.connect(self._on_projection_param_changed)
+        self._bind_check_param(
+            "assembly", lay_asm, 0, 0, 2, self.chk_exploded,
+            "exploded_active", "Activar Vista Explotada", FACTORY_PREFS["exploded_active"],
+        )
+
+        self.chk_exp_separate = QCheckBox("Vista de ensamble en hoja aparte")
+        self.chk_exp_separate.setChecked(False)
+        self.chk_exp_separate.setToolTip(
+            "Separa en 2 hojas dentro de la misma pestaña:\n"
+            "• Hoja 1: Plano técnico (vistas ortográficas y cortes)\n"
+            "• Hoja 2: Vista explosionada + globos + tabla BOM (navegable y exportable en el mismo PDF/impresión)"
+        )
+        self.chk_exp_separate.stateChanged.connect(self._on_exp_separate_changed)
+        self._bind_check_param(
+            "assembly", lay_asm, 1, 0, 2, self.chk_exp_separate,
+            "exploded_separate_sheet", "Vista de ensamble en hoja aparte", FACTORY_PREFS["exploded_separate_sheet"],
+        )
+
+        self.btn_assembly_sheet = QPushButton("⚡ Solo Lámina de Ensamble")
+        self.btn_assembly_sheet.setToolTip("Oculta las vistas ortográficas, activa Vista Explotada + Globos + Tabla BOM y ajusta a 1 hoja.")
+        self.btn_assembly_sheet.clicked.connect(self._on_preset_assembly_sheet)
+        lay_asm.addWidget(self.btn_assembly_sheet, 2, 0, 1, 2)
+
+        self.cmb_exp_mode = QComboBox()
+        self.cmb_exp_mode.addItems(["Automático (Smart)", "Eje X", "Eje Y", "Eje Z", "Radial 3D"])
+        self.cmb_exp_mode.currentIndexChanged.connect(self._on_projection_param_changed)
+        self._bind_grid_param(
+            "assembly", lay_asm, 3, QLabel("Dirección:"), self.cmb_exp_mode,
+            "exploded_mode", "Modo de explosión",
+            lambda: self.cmb_exp_mode.currentIndex(),
+            lambda v: self.cmb_exp_mode.setCurrentIndex(int(v)),
+            FACTORY_PREFS["exploded_mode"],
+        )
+
+        self.cmb_exp_view = QComboBox()
+        self.cmb_exp_view.addItems(["Isométrica (ISO)", "Caballera (45°)"])
+        self.cmb_exp_view.currentIndexChanged.connect(self._on_projection_param_changed)
+        self._bind_grid_param(
+            "assembly", lay_asm, 4, QLabel("Vista base:"), self.cmb_exp_view,
+            "exploded_view", "Vista de explosión",
+            lambda: self.cmb_exp_view.currentIndex(),
+            lambda v: self.cmb_exp_view.setCurrentIndex(int(v)),
+            FACTORY_PREFS["exploded_view"],
+        )
+
+        self.spn_exp_pct = QSpinBox()
+        self.spn_exp_pct.setRange(0, 200)
+        self.spn_exp_pct.setSuffix(" %")
+        self.spn_exp_pct.setValue(100)
+        self.spn_exp_pct.setKeyboardTracking(False)
+        self.spn_exp_pct.valueChanged.connect(self._on_exp_pct_spin_changed)
+        self._bind_grid_param(
+            "assembly", lay_asm, 5, QLabel("Separación:"), self.spn_exp_pct,
+            "exploded_pct", "Factor de explosión (%)",
+            lambda: int(self.sld_exp_pct.value()),
+            lambda v: self.spn_exp_pct.setValue(int(v)),
+            FACTORY_PREFS["exploded_pct"],
+        )
+
+        self.sld_exp_pct = QSlider(Qt.Horizontal)
+        self.sld_exp_pct.setRange(0, 200)
+        self.sld_exp_pct.setValue(100)
+        self.sld_exp_pct.valueChanged.connect(self._on_exp_pct_changed)
+        lay_asm.addWidget(self.sld_exp_pct, 6, 0, 1, 2)
+
+        self.chk_balloons = QCheckBox("Globos numerados (1, 2, 3...)")
+        self.chk_balloons.setChecked(True)
+        self.chk_balloons.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_check_param(
+            "assembly", lay_asm, 7, 0, 2, self.chk_balloons,
+            "show_balloons", "Globos numerados", FACTORY_PREFS["show_balloons"],
+        )
+
+        self.chk_bom = QCheckBox("Tabla BOM (Lista de Materiales)")
+        self.chk_bom.setChecked(True)
+        self.chk_bom.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_check_param(
+            "assembly", lay_asm, 8, 0, 2, self.chk_bom,
+            "show_bom", "Tabla BOM", FACTORY_PREFS["show_bom"],
+        )
+
+        self.btn_edit_bom = QPushButton("Editar Tabla BOM...")
+        self.btn_edit_bom.clicked.connect(self._on_edit_bom)
+        lay_asm.addWidget(self.btn_edit_bom, 9, 0, 1, 2)
+        sec_asm.content_layout.addLayout(lay_asm)
+
         # 5) Scale, Paper & Auto-Tiling (Collapsible)
         sec_page = self._add_section(ctrl_lay, "page", "Escala, Hoja y Auto-Tiling", default_expanded=True)
         lay_page = QGridLayout()
@@ -1715,6 +1880,15 @@ class MainWindow(QMainWindow):
         self.sld_crease.setValue(25)
         self.sld_crease.valueChanged.connect(self._on_crease_changed)
         lay_style.addWidget(self.sld_crease, 9, 0, 1, 2)
+
+        self.chk_shaded = QCheckBox("Sombreado técnico en vistas 3D")
+        self.chk_shaded.setChecked(False)
+        self.chk_shaded.setToolTip("Aplica sombreado plano con colores del modelo en Isométrica, Caballera y Vista Explotada.")
+        self.chk_shaded.stateChanged.connect(self._on_projection_param_changed)
+        self._bind_check_param(
+            "style", lay_style, 10, 0, 2, self.chk_shaded,
+            "show_shaded", "Sombreado técnico en vistas 3D", FACTORY_PREFS["show_shaded"],
+        )
         sec_style.content_layout.addLayout(lay_style)
 
         ctrl_lay.addStretch(1)
@@ -1853,6 +2027,24 @@ class MainWindow(QMainWindow):
         nav_bar.addWidget(self.btn_compare)
 
         nav_bar.addStretch(1)
+
+        self.btn_sheet_main = QPushButton("Hoja 1: Plano")
+        self.btn_sheet_main.setObjectName("flatBtn")
+        self.btn_sheet_main.setCheckable(True)
+        self.btn_sheet_main.setChecked(True)
+        self.btn_sheet_main.setToolTip("Ver Hoja 1 (Plano técnico con vistas ortográficas y cortes)")
+        self.btn_sheet_main.clicked.connect(lambda: self._switch_active_sheet("main"))
+        self.btn_sheet_main.hide()
+        nav_bar.addWidget(self.btn_sheet_main)
+
+        self.btn_sheet_asm = QPushButton("Hoja 2: Ensamble")
+        self.btn_sheet_asm.setObjectName("flatBtn")
+        self.btn_sheet_asm.setCheckable(True)
+        self.btn_sheet_asm.setChecked(False)
+        self.btn_sheet_asm.setToolTip("Ver Hoja 2 independiente (Vista explosionada + globos + tabla BOM)")
+        self.btn_sheet_asm.clicked.connect(lambda: self._switch_active_sheet("assembly"))
+        self.btn_sheet_asm.hide()
+        nav_bar.addWidget(self.btn_sheet_asm)
 
         self.btn_prev_page = QPushButton("‹ Anterior")
         self.btn_prev_page.setObjectName("flatBtn")
@@ -2246,7 +2438,7 @@ class MainWindow(QMainWindow):
         self._refresh_param_indicators()
         self._save_all_prefs()
         self._record_undo_checkpoint(f"Restaurar sección")
-        if self.model is not None and section_key not in ("views", "section", "style"):
+        if self.model is not None and section_key not in ("views", "section", "style", "assembly"):
             self._rebuild_layout_only(reset_view=False)
         else:
             self._save_active_tab_state()
@@ -2330,6 +2522,7 @@ class MainWindow(QMainWindow):
         for lbl in self.lbl_rot_vals:
             lbl.setText("0°")
         self.view_offsets.clear()
+        self.bom_overrides.clear()
         self._apply_prefs_dict(copy.deepcopy(FACTORY_PREFS), include_ui_flags=False)
         self._refresh_param_indicators()
         self._save_all_prefs()
@@ -2358,6 +2551,8 @@ class MainWindow(QMainWindow):
         sec_ax = ax_map[min(2, max(0, int(p.get("sec_axis", 0))))]
         unit_map = ["mm", "cm", "m", "in"]
         dunit = unit_map[min(3, max(0, int(p.get("dim_unit", 0))))]
+        exp_mode_map = ["auto", "axis_x", "axis_y", "axis_z", "radial"]
+        exp_mode = exp_mode_map[min(4, max(0, int(p.get("exploded_mode", 0))))]
         return BlueprintConfig(
             standard=std,
             scale=scale,
@@ -2386,6 +2581,14 @@ class MainWindow(QMainWindow):
             dim_unit=dunit,
             dim_decimals=int(self.app_settings.get("dim_decimals", 2)),
             view_offsets=dict(tab.view_offsets),
+            exploded_enabled=bool(p.get("exploded_active", False)),
+            exploded_separate_sheet=bool(p.get("exploded_separate_sheet", False)),
+            exploded_factor=max(0.0, float(p.get("exploded_pct", 100)) / 100.0),
+            exploded_mode=exp_mode,
+            show_balloons=bool(p.get("show_balloons", True)),
+            show_bom=bool(p.get("show_bom", True)),
+            bom_entries=self._current_bom_entries(tab.model, tab.bom_overrides),
+            show_shaded=bool(p.get("show_shaded", False)),
         )
 
     def _find_tab_by_id(self, tab_id: int) -> Optional[TabState]:
@@ -2437,9 +2640,14 @@ class MainWindow(QMainWindow):
         t.projected_views = dict(self.projected_views)
         t.model_dims = tuple(self.model_dims)
         t.current_layout = self.current_layout
+        t.assembly_layout = self.assembly_layout
+        t.main_cfg = self._main_cfg
+        t.assembly_cfg = self._assembly_cfg
+        t.active_sheet_kind = self.active_sheet_kind
         t.rot_deg = list(self.rot_deg)
         t.custom_dims = self._snapshot_dims()
         t.view_offsets = dict(self.view_offsets)
+        t.bom_overrides = dict(self.bom_overrides)
         t.history_undo = [self._clone_undo_entry(e) for e in self._history_undo]
         t.history_redo = [self._clone_undo_entry(e) for e in self._history_redo]
         t.view_cache = self._view_cache
@@ -2467,11 +2675,16 @@ class MainWindow(QMainWindow):
             self.projected_views = dict(t.projected_views)
             self.model_dims = tuple(t.model_dims)
             self.current_layout = t.current_layout
+            self.assembly_layout = t.assembly_layout
+            self._main_cfg = t.main_cfg
+            self._assembly_cfg = t.assembly_cfg
+            self.active_sheet_kind = t.active_sheet_kind if t.assembly_layout is not None else "main"
             self.rot_deg = list(t.rot_deg)
             for i, lbl in enumerate(self.lbl_rot_vals):
                 lbl.setText(f"{self.rot_deg[i]}°")
             self.custom_dims = [dataclasses.replace(cd) for cd in t.custom_dims]
             self.view_offsets = dict(t.view_offsets)
+            self.bom_overrides = dict(t.bom_overrides)
             self._history_undo = [self._clone_undo_entry(e) for e in t.history_undo]
             self._history_redo = [self._clone_undo_entry(e) for e in t.history_redo]
             self._view_cache = t.view_cache
@@ -2532,14 +2745,22 @@ class MainWindow(QMainWindow):
 
             cfg = self._read_config()
             mname = self.model.filename if self.model is not None else ""
-            self.canvas.set_blueprint(self.current_layout, cfg, mname, reset_view=t.need_fit)
+            show_asm = (self.active_sheet_kind == "assembly" and self.assembly_layout is not None)
+            disp_lay = self.assembly_layout if show_asm else self.current_layout
+            disp_cfg = (self._assembly_cfg if show_asm else self._main_cfg) or cfg
+            self.canvas.set_blueprint(disp_lay, disp_cfg, mname, reset_view=t.need_fit)
             if self.current_layout is not None and not t.need_fit:
                 self.canvas.set_viewport(t.zoom, t.pan_x, t.pan_y)
-                n = len(self.current_layout.tiles)
+                n_main = len(self.current_layout.tiles)
+                n_asm = len(self.assembly_layout.tiles) if self.assembly_layout is not None else 0
+                n_tot = n_main + n_asm
                 ori_es = "Horizontal" if self.current_layout.orientation_used == "Landscape" else "Vertical"
-                self.lbl_sheets_badge.setText(
-                    f"1 hoja {cfg.paper_size} ({ori_es})" if n == 1 else f"{n} hojas {cfg.paper_size} ({self.current_layout.cols}×{self.current_layout.rows} {ori_es})"
-                )
+                if n_asm > 0:
+                    self.lbl_sheets_badge.setText(f"{n_tot} hojas {cfg.paper_size} (Plano + Ensamble)")
+                else:
+                    self.lbl_sheets_badge.setText(
+                        f"1 hoja {cfg.paper_size} ({ori_es})" if n_main == 1 else f"{n_main} hojas {cfg.paper_size} ({self.current_layout.cols}×{self.current_layout.rows} {ori_es})"
+                    )
                 self.lbl_sheets_badge.show()
             else:
                 self.lbl_sheets_badge.hide()
@@ -2618,9 +2839,14 @@ class MainWindow(QMainWindow):
                 projected_views=dict(src.projected_views),
                 model_dims=tuple(src.model_dims),
                 current_layout=src.current_layout,
+                assembly_layout=src.assembly_layout,
+                main_cfg=src.main_cfg,
+                assembly_cfg=src.assembly_cfg,
+                active_sheet_kind=src.active_sheet_kind,
                 rot_deg=list(src.rot_deg),
                 custom_dims=[dataclasses.replace(cd) for cd in src.custom_dims],
                 view_offsets=dict(src.view_offsets),
+                bom_overrides=dict(src.bom_overrides),
                 history_undo=[],
                 history_redo=[],
                 view_cache=dict(src.view_cache),
@@ -2661,6 +2887,10 @@ class MainWindow(QMainWindow):
             t.projected_views = {}
             t.model_dims = (0.0, 0.0, 0.0)
             t.current_layout = None
+            t.assembly_layout = None
+            t.main_cfg = None
+            t.assembly_cfg = None
+            t.active_sheet_kind = "main"
             t.rot_deg = [0, 0, 0]
             t.custom_dims = []
             t.dims_undo_stack = []
@@ -2991,7 +3221,13 @@ class MainWindow(QMainWindow):
 
         cfg_b = self._build_config_from_tab(tab_b)
         if tab_b.current_layout is None and tab_b.model is not None and tab_b.projected_views:
-            tab_b.current_layout = compute_layout(tab_b.projected_views, cfg_b, tab_b.model_dims)
+            m_b, cm_b, a_b, ca_b = compute_layouts_with_assembly(
+                tab_b.projected_views, cfg_b, tab_b.model_dims, model_name=tab_b.model.filename
+            )
+            tab_b.current_layout = m_b
+            tab_b.main_cfg = cm_b
+            tab_b.assembly_layout = a_b
+            tab_b.assembly_cfg = ca_b
         self.compare_canvas.mosaic_mode = tab_b.mosaic_mode
         if tab_b.current_layout is not None:
             self.compare_canvas.current_page = min(tab_b.current_page, max(0, len(tab_b.current_layout.tiles) - 1))
@@ -3139,6 +3375,10 @@ class MainWindow(QMainWindow):
         self.btn_compare.setText(_tr(lang, "compare"))
         self.btn_prev_page.setText(_tr(lang, "prev"))
         self.btn_next_page.setText(_tr(lang, "next"))
+        if hasattr(self, "btn_sheet_main"):
+            self.btn_sheet_main.setText(_tr(lang, "sheet_main"))
+        if hasattr(self, "btn_sheet_asm"):
+            self.btn_sheet_asm.setText(_tr(lang, "sheet_asm"))
         self.btn_dup_tab.setText(_tr(lang, "duplicate"))
         self.lbl_cotas_hdr.setText(_tr(lang, "cotas_hdr"))
         self.lbl_compare_title.setText(_tr(lang, "compare_hdr"))
@@ -3339,6 +3579,7 @@ class MainWindow(QMainWindow):
             "title_block": dataclasses.asdict(tab.title_block),
             "custom_dims": [dataclasses.asdict(cd) for cd in tab.custom_dims],
             "view_offsets": {k: [float(v[0]), float(v[1])] for k, v in tab.view_offsets.items()},
+            "bom_overrides": {k: [v[0], v[1]] for k, v in tab.bom_overrides.items()},
             "view_state": {
                 "mosaic_mode": bool(tab.mosaic_mode),
                 "show_hud": bool(tab.show_hud),
@@ -3608,6 +3849,7 @@ class MainWindow(QMainWindow):
             title_block=dataclasses.replace(e.title_block),
             custom_dims=[dataclasses.replace(cd) for cd in e.custom_dims],
             view_offsets={k: (float(v[0]), float(v[1])) for k, v in e.view_offsets.items()},
+            bom_overrides=dict(e.bom_overrides),
             timestamp=float(e.timestamp),
             coalesce_key=e.coalesce_key,
         )
@@ -3622,6 +3864,7 @@ class MainWindow(QMainWindow):
             title_block=dataclasses.replace(self.title_block),
             custom_dims=self._snapshot_dims(),
             view_offsets={k: (float(v[0]), float(v[1])) for k, v in self.view_offsets.items()},
+            bom_overrides=dict(self.bom_overrides),
             timestamp=time.monotonic(),
             coalesce_key=coalesce_key,
         )
@@ -3635,6 +3878,7 @@ class MainWindow(QMainWindow):
             and a.title_block == b.title_block
             and a.custom_dims == b.custom_dims
             and _values_equal(a.view_offsets, b.view_offsets)
+            and a.bom_overrides == b.bom_overrides
         )
 
     def _update_dim_undo_buttons(self):
@@ -3665,7 +3909,7 @@ class MainWindow(QMainWindow):
             } - {"line_preset"}
             if len(diff_keys) == 1:
                 dk = next(iter(diff_keys))
-                if dk in ("gap", "overlap", "cal_x", "cal_y", "grid_step", "vis_w", "hid_w", "dim_w", "dim_txt", "crease", "sec_pos"):
+                if dk in ("gap", "overlap", "cal_x", "cal_y", "grid_step", "vis_w", "hid_w", "dim_w", "dim_txt", "crease", "sec_pos", "exploded_pct"):
                     coalesce_key = f"pref_{dk}"
                     cur.coalesce_key = coalesce_key
         if (
@@ -3702,6 +3946,11 @@ class MainWindow(QMainWindow):
             or prev.prefs.get("units") != target.prefs.get("units")
             or prev.prefs.get("crease") != target.prefs.get("crease")
             or prev.prefs.get("show_hidden") != target.prefs.get("show_hidden")
+            or prev.prefs.get("show_shaded") != target.prefs.get("show_shaded")
+            or prev.prefs.get("exploded_active") != target.prefs.get("exploded_active")
+            or prev.prefs.get("exploded_pct") != target.prefs.get("exploded_pct")
+            or prev.prefs.get("exploded_mode") != target.prefs.get("exploded_mode")
+            or prev.prefs.get("exploded_view") != target.prefs.get("exploded_view")
             or prev.rot_deg != target.rot_deg
             or prev.parts_enabled != target.parts_enabled
         )
@@ -3720,6 +3969,7 @@ class MainWindow(QMainWindow):
             self._sec_ratio = float(target.sec_ratio)
             self.custom_dims = [dataclasses.replace(cd) for cd in target.custom_dims]
             self.view_offsets = {k: (float(v[0]), float(v[1])) for k, v in target.view_offsets.items()}
+            self.bom_overrides = dict(target.bom_overrides)
             if self.model is not None and len(target.parts_enabled) == len(self.model.parts):
                 self._apply_tab_parts_mask(self.model, target.parts_enabled)
                 cur_t = self._active_tab()
@@ -3925,8 +4175,9 @@ class MainWindow(QMainWindow):
             lines.append(f"Malla:   {n_tri:,} triángulos • {n_v:,} vértices")
         dx, dy, dz = self.model_dims
         lines.append(f"BBox:    {dx:.2f} × {dy:.2f} × {dz:.2f} mm")
-        if self.current_layout:
-            s = self.current_layout.effective_scale
+        active_lay = self.assembly_layout if (self.active_sheet_kind == "assembly" and self.assembly_layout is not None) else self.current_layout
+        if active_lay:
+            s = active_lay.effective_scale
             s_str = "1:1" if abs(s - 1.0) < 1e-3 else f"{s:.3f}:1"
             lines.append(f"Escala:  {s_str} • Rot: ({self.rot_deg[0]}°, {self.rot_deg[1]}°, {self.rot_deg[2]}°)")
         self.canvas.set_metadata(lines)
@@ -4073,7 +4324,7 @@ class MainWindow(QMainWindow):
     def dragEnterEvent(self, event: QDragEnterEvent):
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
-                if url.toLocalFile().lower().endswith(SUPPORTED_EXTS):
+                if url.toLocalFile().lower().endswith(SUPPORTED_EXTS + (".sldprt", ".sldasm")):
                     event.acceptProposedAction()
                     return
         event.ignore()
@@ -4081,7 +4332,7 @@ class MainWindow(QMainWindow):
     def dropEvent(self, event: QDropEvent):
         for url in event.mimeData().urls():
             path = url.toLocalFile()
-            if path.lower().endswith(SUPPORTED_EXTS):
+            if path.lower().endswith(SUPPORTED_EXTS + (".sldprt", ".sldasm")):
                 self.open_file(path)
                 return
 
@@ -4172,6 +4423,15 @@ class MainWindow(QMainWindow):
             self.open_file(path)
 
     def open_file(self, filepath: str, project_payload: Optional[Tuple[str, Dict[str, Any]]] = None):
+        if filepath.lower().endswith((".sldprt", ".sldasm")):
+            msg = (
+                "Los archivos nativos de SolidWorks (.SLDPRT / .SLDASM) usan un formato propietario cerrado.\n\n"
+                "Exportá tu pieza o ensamble desde SolidWorks como .STEP (AP214 o AP242) para abrirlo en Cota3D "
+                "con geometría exacta, nombres de piezas, colores y vista explotada."
+            )
+            self._set_status("SolidWorks nativo (.SLDPRT/.SLDASM): exportá como .STEP AP214/AP242.")
+            QMessageBox.information(self, "Formato nativo de SolidWorks", msg)
+            return
         if project_payload is None and filepath.lower().endswith(PROJECT_EXT):
             self.open_project_file(filepath)
             return
@@ -4325,15 +4585,24 @@ class MainWindow(QMainWindow):
                 for k, v in raw_vo.items()
                 if isinstance(v, (list, tuple)) and len(v) >= 2
             } if isinstance(raw_vo, dict) else {}
+            raw_bo = payload.get("bom_overrides", {})
+            self.bom_overrides = {
+                str(k): (str(v[0]), str(v[1]))
+                for k, v in raw_bo.items()
+                if isinstance(v, (list, tuple)) and len(v) >= 2
+            } if isinstance(raw_bo, dict) else {}
             if cur_tab is not None:
                 cur_tab.parts_enabled = [p.enabled for p in model.parts]
+                cur_tab.bom_overrides = dict(self.bom_overrides)
                 cur_tab.project_path = proj_path
                 cur_tab.project_dirty = False
                 cur_tab.title = str(payload.get("tab_title") or os.path.splitext(os.path.basename(proj_path))[0])
                 cur_tab.custom_title = True
                 self._update_tab_title_display(self._active_tab_idx)
         else:
+            self.bom_overrides = {}
             if cur_tab is not None:
+                cur_tab.bom_overrides = {}
                 cur_tab.parts_enabled = [p.enabled for p in model.parts]
                 cur_tab.project_path = ""
                 cur_tab.project_dirty = False
@@ -4440,6 +4709,109 @@ class MainWindow(QMainWindow):
         self._record_undo_checkpoint("Piezas activas")
         self._schedule_projection()
 
+    def _current_bom_entries(
+        self,
+        model: Optional[LoadedModel] = None,
+        overrides: Optional[Dict[str, Tuple[str, str]]] = None,
+    ) -> List[BomEntry]:
+        m = model if model is not None else self.model
+        if m is None:
+            return []
+        ov = overrides if overrides is not None else self.bom_overrides
+        base = m.build_bom(only_enabled=True)
+        if not ov:
+            return base
+        out: List[BomEntry] = []
+        for e in base:
+            key = (e.name or "").strip().lower()
+            if key in ov:
+                n_name, n_mat = ov[key]
+                out.append(
+                    BomEntry(
+                        item_no=e.item_no,
+                        name=n_name or e.name,
+                        material=n_mat,
+                        quantity=e.quantity,
+                        part_indices=list(e.part_indices),
+                        color_rgb=e.color_rgb,
+                    )
+                )
+            else:
+                out.append(e)
+        return out
+
+    def _on_preset_assembly_sheet(self):
+        for cb in self.chk_views.values():
+            cb.blockSignals(True)
+            cb.setChecked(False)
+            cb.blockSignals(False)
+        for w, val in (
+            (self.chk_exploded, True),
+            (self.chk_exp_separate, False),
+            (self.chk_balloons, True),
+            (self.chk_bom, True),
+        ):
+            w.blockSignals(True)
+            w.setChecked(val)
+            w.blockSignals(False)
+        self.cmb_scale.blockSignals(True)
+        self.cmb_scale.setCurrentIndex(6)  # Ajustar a 1 hoja
+        self.cmb_scale.blockSignals(False)
+        self.view_offsets.clear()
+        self.active_sheet_kind = "main"
+        self._refresh_param_indicators()
+        self._record_undo_checkpoint("Solo Lámina de Ensamble")
+        self._save_all_prefs()
+        if self.model is not None:
+            self._start_projection()
+            self._set_status("Lámina de Ensamble activada (Vista Explotada + Globos + Tabla BOM).")
+        else:
+            self._save_active_tab_state()
+
+    def _on_exp_separate_changed(self, _state: int = 0):
+        if self.chk_exp_separate.isChecked() and not self.chk_exploded.isChecked():
+            self.chk_exploded.blockSignals(True)
+            self.chk_exploded.setChecked(True)
+            self.chk_exploded.blockSignals(False)
+            self._on_projection_param_changed()
+            return
+        self._save_all_prefs()
+        self._rebuild_layout_only(reset_view=True, undo_label="Vista de ensamble en hoja aparte")
+
+    def _on_edit_bom(self):
+        if self.model is None:
+            QMessageBox.information(self, "Tabla BOM", "Cargá un modelo o ensamble 3D primero para editar su Lista de Materiales.")
+            return
+        orig = self.model.build_bom(only_enabled=True)
+        cur = self._current_bom_entries()
+        if not cur:
+            QMessageBox.information(self, "Tabla BOM", "No hay piezas activas en el modelo.")
+            return
+        dlg = BomEditorDialog(cur, orig_entries=orig, parent=self)
+        if dlg.exec() == QDialog.Accepted:
+            self.bom_overrides = dlg.get_overrides()
+            self._save_active_tab_state()
+            self._rebuild_layout_only(reset_view=False, undo_label="Editar Tabla BOM")
+            self._set_status("Tabla BOM actualizada.")
+
+    def _on_exp_pct_changed(self, val: int):
+        self.spn_exp_pct.blockSignals(True)
+        self.spn_exp_pct.setValue(val)
+        self.spn_exp_pct.blockSignals(False)
+        self._refresh_param_indicators()
+        self._record_undo_checkpoint("Separación de explosión", coalesce_key="exploded_pct")
+        if self.chk_exploded.isChecked():
+            self._schedule_projection()
+
+    def _on_exp_pct_spin_changed(self, val: int):
+        self.sld_exp_pct.blockSignals(True)
+        self.sld_exp_pct.setValue(val)
+        self.sld_exp_pct.blockSignals(False)
+        self._refresh_param_indicators()
+        self._record_undo_checkpoint("Separación de explosión", coalesce_key="exploded_pct")
+        if self.chk_exploded.isChecked():
+            self._schedule_projection()
+
     def _on_crease_changed(self, val: int):
         self.spn_crease.blockSignals(True)
         self.spn_crease.setValue(val)
@@ -4468,7 +4840,8 @@ class MainWindow(QMainWindow):
             self._apply_tab_parts_mask(self.model, cur_tab.parts_enabled)
 
         views = [k for k, cb in self.chk_views.items() if cb.isChecked()]
-        if not views:
+        exp_active = self.chk_exploded.isChecked()
+        if not views and not exp_active:
             self.projected_views = {}
             self._hide_progress_ui()
             self._rebuild_layout_only()
@@ -4480,14 +4853,34 @@ class MainWindow(QMainWindow):
         rot_tuple = (self.rot_deg[0], self.rot_deg[1], self.rot_deg[2])
         crease = float(self.sld_crease.value()) if self.model.kind == "mesh" else 0.0
         inc_hidden = self.chk_hidden.isChecked()
+        show_shaded = self.chk_shaded.isChecked()
 
-        cache_prefix = (parts_mask, up_axis, unit_scale, rot_tuple, crease, inc_hidden)
-        missing = [vn for vn in views if (*cache_prefix, vn) not in self._view_cache]
+        base_prefix = (parts_mask, up_axis, unit_scale, rot_tuple, crease, inc_hidden)
+        req_keys: Dict[str, tuple] = {}
+        for vn in views:
+            if vn in ("iso", "cavalier"):
+                req_keys[vn] = (*base_prefix, show_shaded, vn)
+            else:
+                req_keys[vn] = (*base_prefix, vn)
 
-        if not missing and cache_prefix in self._cached_dims:
+        exploded_cfg: Optional[Tuple[float, str, str]] = None
+        need_exploded = False
+        if exp_active:
+            exp_mode_map = ["auto", "axis_x", "axis_y", "axis_z", "radial"]
+            exp_view_map = ["iso", "cavalier"]
+            exp_pct = int(self.sld_exp_pct.value())
+            exp_mode = exp_mode_map[self.cmb_exp_mode.currentIndex()]
+            exp_view = exp_view_map[self.cmb_exp_view.currentIndex()]
+            req_keys["exploded"] = (parts_mask, up_axis, unit_scale, rot_tuple, crease, show_shaded, exp_pct, exp_mode, exp_view, "exploded")
+            exploded_cfg = (exp_pct / 100.0, exp_mode, exp_view)
+            need_exploded = req_keys["exploded"] not in self._view_cache
+
+        missing_norm = [vn for vn in views if req_keys[vn] not in self._view_cache]
+
+        if not missing_norm and not need_exploded and base_prefix in self._cached_dims:
             self._hide_progress_ui()
-            self.projected_views = {vn: self._view_cache[(*cache_prefix, vn)] for vn in views}
-            self.model_dims = self._cached_dims[cache_prefix]
+            self.projected_views = {vn: self._view_cache[ck] for vn, ck in req_keys.items()}
+            self.model_dims = self._cached_dims[base_prefix]
             self.lbl_dims.setText(f"Dimensiones: {self.model_dims[0]:.2f} × {self.model_dims[1]:.2f} × {self.model_dims[2]:.2f} mm")
             self._update_section_label()
             if self.chk_section.isChecked():
@@ -4519,17 +4912,29 @@ class MainWindow(QMainWindow):
         self._pending_start_proj = False
         self._proj_req_id += 1
         req_id = self._proj_req_id
-        self._pending_views_req = views
-        self._pending_cache_prefix = cache_prefix
-        self._proj_req_meta[req_id] = (cur_tab.tab_id if cur_tab else 0, list(views), cache_prefix)
+        self._pending_views_req = list(req_keys.keys())
+        self._pending_cache_prefix = base_prefix
+        self._proj_req_meta[req_id] = (cur_tab.tab_id if cur_tab else 0, req_keys, base_prefix)
 
+        n_jobs = len(missing_norm) + (1 if need_exploded else 0)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(2)
         self.progress_bar.show()
         self.btn_cancel_op.show()
-        self._set_status(f"Proyectando {len(missing)} vista(s) nueva(s)... (Esc para cancelar)")
+        self._set_status(f"Proyectando {n_jobs} vista(s) nueva(s)... (Esc para cancelar)")
 
-        worker = ProjectWorker(req_id, self.model, missing, up_axis, unit_scale, rot_tuple, crease, inc_hidden)
+        worker = ProjectWorker(
+            req_id,
+            self.model,
+            missing_norm,
+            up_axis,
+            unit_scale,
+            rot_tuple,
+            crease,
+            inc_hidden,
+            compute_shading=show_shaded,
+            exploded_cfg=(exploded_cfg if need_exploded else None),
+        )
         worker.progress.connect(self._on_proj_progress)
         worker.projected.connect(self._on_projection_done)
         worker.failed.connect(self._on_proj_error)
@@ -4554,7 +4959,13 @@ class MainWindow(QMainWindow):
         self.btn_cancel_op.hide()
         QTimer.singleShot(350, lambda r=req_id: self._hide_progress_if_proj_req(r))
 
-        target_tab_id, req_views, prefix = meta if meta is not None else (None, self._pending_views_req, self._pending_cache_prefix)
+        if meta is not None:
+            target_tab_id, req_keys, prefix = meta
+        else:
+            target_tab_id = None
+            prefix = self._pending_cache_prefix
+            req_keys = {vn: (*prefix, vn) for vn in self._pending_views_req}
+
         cur_tab = self._active_tab()
         cur_tab_id = cur_tab.tab_id if cur_tab else None
 
@@ -4563,22 +4974,33 @@ class MainWindow(QMainWindow):
             if bg_tab is not None:
                 bg_tab.cached_dims[prefix] = dims
                 for vn, pv in new_views.items():
-                    bg_tab.view_cache[(*prefix, vn)] = pv
-                bg_tab.projected_views = {vn: bg_tab.view_cache[(*prefix, vn)] for vn in req_views if (*prefix, vn) in bg_tab.view_cache}
+                    if vn in req_keys:
+                        bg_tab.view_cache[req_keys[vn]] = pv
+                bg_tab.projected_views = {vn: bg_tab.view_cache[ck] for vn, ck in req_keys.items() if ck in bg_tab.view_cache}
                 bg_tab.model_dims = dims
-                bg_tab.current_layout = compute_layout(bg_tab.projected_views, self._build_config_from_tab(bg_tab), dims)
+                mname_bg = bg_tab.model.filename if bg_tab.model is not None else ""
+                lay_bg, cfg_m_bg, asm_bg, cfg_a_bg = compute_layouts_with_assembly(
+                    bg_tab.projected_views, self._build_config_from_tab(bg_tab), dims, model_name=mname_bg
+                )
+                bg_tab.current_layout = lay_bg
+                bg_tab.main_cfg = cfg_m_bg
+                bg_tab.assembly_layout = asm_bg
+                bg_tab.assembly_cfg = cfg_a_bg
+                if asm_bg is None:
+                    bg_tab.active_sheet_kind = "main"
                 self._refresh_compare_view()
             return
 
         self._cached_dims[prefix] = dims
         for vn, pv in new_views.items():
-            self._view_cache[(*prefix, vn)] = pv
+            if vn in req_keys:
+                self._view_cache[req_keys[vn]] = pv
 
         first_render = not bool(self.projected_views)
         self.projected_views = {
-            vn: self._view_cache[(*prefix, vn)]
-            for vn in req_views
-            if (*prefix, vn) in self._view_cache
+            vn: self._view_cache[ck]
+            for vn, ck in req_keys.items()
+            if ck in self._view_cache
         }
         self.model_dims = dims
         self.lbl_dims.setText(f"Dimensiones: {dims[0]:.2f} × {dims[1]:.2f} × {dims[2]:.2f} mm")
@@ -4628,6 +5050,8 @@ class MainWindow(QMainWindow):
         ori = ori_map[self.cmb_orient.currentIndex()]
         theme_map = ["white", "blueprint", "dark"]
         theme = theme_map[self.cmb_theme.currentIndex()]
+        exp_mode_map = ["auto", "axis_x", "axis_y", "axis_z", "radial"]
+        exp_mode = exp_mode_map[self.cmb_exp_mode.currentIndex()]
 
         return BlueprintConfig(
             standard=std,
@@ -4657,6 +5081,14 @@ class MainWindow(QMainWindow):
             dim_unit=self._current_dim_unit(),
             dim_decimals=int(self.app_settings.get("dim_decimals", 2)),
             view_offsets=dict(self.view_offsets),
+            exploded_enabled=self.chk_exploded.isChecked(),
+            exploded_separate_sheet=self.chk_exp_separate.isChecked(),
+            exploded_factor=max(0.0, float(self.sld_exp_pct.value()) / 100.0),
+            exploded_mode=exp_mode,
+            show_balloons=self.chk_balloons.isChecked(),
+            show_bom=self.chk_bom.isChecked(),
+            bom_entries=self._current_bom_entries(),
+            show_shaded=self.chk_shaded.isChecked(),
         )
 
     def _rebuild_layout_only(
@@ -4669,8 +5101,13 @@ class MainWindow(QMainWindow):
         self._mark_active_tab_dirty()
         if self.model is None or not self.projected_views:
             self.current_layout = None
+            self.assembly_layout = None
+            self._main_cfg = None
+            self._assembly_cfg = None
+            self.active_sheet_kind = "main"
             self.canvas.set_blueprint(None, self._read_config(), "", reset_view=True)
             self.lbl_sheets_badge.hide()
+            self._update_page_controls()
             self._refresh_metadata_hud()
             self._save_active_tab_state()
             self._refresh_compare_view()
@@ -4679,13 +5116,24 @@ class MainWindow(QMainWindow):
             return
 
         prev_layout = self.current_layout
+        prev_asm = self.assembly_layout
         was_just_loaded = self._just_loaded_model
         cfg = self._read_config()
-        layout_data = compute_layout(self.projected_views, cfg, self.model_dims)
-        if layout_data.invalidated_offsets:
-            for k_inv in layout_data.invalidated_offsets:
+        layout_data, cfg_main, asm_layout, cfg_asm = compute_layouts_with_assembly(
+            self.projected_views, cfg, self.model_dims, model_name=self.model.filename
+        )
+        inv_keys: List[str] = list(layout_data.invalidated_offsets)
+        if asm_layout is not None:
+            inv_keys.extend(asm_layout.invalidated_offsets)
+        if inv_keys:
+            for k_inv in inv_keys:
                 self.view_offsets.pop(k_inv, None)
             cfg.view_offsets = dict(self.view_offsets)
+            cfg_main.view_offsets = {k: v for k, v in self.view_offsets.items() if k != "exploded"}
+            if cfg_asm is not None:
+                cfg_asm.view_offsets = (
+                    {"exploded": self.view_offsets["exploded"]} if "exploded" in self.view_offsets else {}
+                )
             self._set_status("Vista(s) reacomodadas automáticamente al cambiar la lámina para evitar superposiciones.")
         if self._just_loaded_model:
             self._just_loaded_model = False
@@ -4708,17 +5156,26 @@ class MainWindow(QMainWindow):
                     self.cmb_scale.setCurrentIndex(6)
                     self.cmb_scale.blockSignals(False)
                     cfg = self._read_config()
-                    layout_data = compute_layout(self.projected_views, cfg, self.model_dims)
+                    layout_data, cfg_main, asm_layout, cfg_asm = compute_layouts_with_assembly(
+                        self.projected_views, cfg, self.model_dims, model_name=self.model.filename
+                    )
                     msg = f"Modelo grande ({orig_n} hojas en escala anterior) → ajustado automáticamente a 1 hoja para evitar sobrecarga."
                     self._auto_fit_guard_msg = msg
                     self._set_status(msg)
 
         if prev_layout is not None and self.custom_dims:
             old_map = {pv.view.name: pv for pv in prev_layout.placed_views}
+            if prev_asm is not None:
+                for pv in prev_asm.placed_views:
+                    old_map[pv.view.name] = pv
             new_map = {pv.view.name: pv for pv in layout_data.placed_views}
+            if asm_layout is not None:
+                for pv in asm_layout.placed_views:
+                    new_map[pv.view.name] = pv
             for cd in self.custom_dims:
                 if not cd.view_name:
-                    cd.view_name = _find_view_for_point(prev_layout, cd.x1, cd.y1)
+                    src_lay = prev_asm if (prev_asm is not None and self.active_sheet_kind == "assembly") else prev_layout
+                    cd.view_name = _find_view_for_point(src_lay, cd.x1, cd.y1)
                 if cd.view_name in old_map and cd.view_name in new_map:
                     opv = old_map[cd.view_name]
                     npv = new_map[cd.view_name]
@@ -4730,19 +5187,36 @@ class MainWindow(QMainWindow):
                         cd.y2 = npv.y + (cd.y2 - opv.y) * ratio
                         cd.offset_mm *= ratio
                         cd.radius_mm *= ratio
-            cfg.custom_dims = list(self.custom_dims)
+            if asm_layout is not None:
+                cfg_main.custom_dims = [cd for cd in self.custom_dims if getattr(cd, "view_name", "") != "exploded"]
+                if cfg_asm is not None:
+                    cfg_asm.custom_dims = [cd for cd in self.custom_dims if getattr(cd, "view_name", "") == "exploded"]
+            else:
+                cfg_main.custom_dims = list(self.custom_dims)
 
         self.current_layout = layout_data
+        self.assembly_layout = asm_layout
+        self._main_cfg = cfg_main
+        self._assembly_cfg = cfg_asm
+        if asm_layout is None:
+            self.active_sheet_kind = "main"
 
-        n = len(layout_data.tiles)
+        n_main = len(layout_data.tiles)
+        n_asm = len(asm_layout.tiles) if asm_layout is not None else 0
+        n_tot = n_main + n_asm
         ori_es = "Horizontal" if layout_data.orientation_used == "Landscape" else "Vertical"
-        if n == 1:
+        if n_asm > 0:
+            self.lbl_sheets_badge.setText(f"{n_tot} hojas {cfg.paper_size} (Plano + Ensamble)")
+        elif n_main == 1:
             self.lbl_sheets_badge.setText(f"1 hoja {cfg.paper_size} ({ori_es})")
         else:
-            self.lbl_sheets_badge.setText(f"{n} hojas {cfg.paper_size} ({layout_data.cols}×{layout_data.rows} {ori_es})")
+            self.lbl_sheets_badge.setText(f"{n_main} hojas {cfg.paper_size} ({layout_data.cols}×{layout_data.rows} {ori_es})")
         self.lbl_sheets_badge.show()
 
-        self.canvas.set_blueprint(layout_data, cfg, self.model.filename, reset_view=reset_view)
+        show_asm = (self.active_sheet_kind == "assembly" and asm_layout is not None)
+        disp_lay = asm_layout if show_asm else layout_data
+        disp_cfg = cfg_asm if (show_asm and cfg_asm is not None) else cfg_main
+        self.canvas.set_blueprint(disp_lay, disp_cfg, self.model.filename, reset_view=reset_view)
         self._refresh_metadata_hud()
         self._update_page_controls()
         self._save_active_tab_state()
@@ -4752,6 +5226,24 @@ class MainWindow(QMainWindow):
         elif undo_label:
             self._record_undo_checkpoint(undo_label, coalesce_key=undo_coalesce)
 
+    def _switch_active_sheet(self, kind: str, reset_view: bool = True, page_idx: int = 0):
+        target_kind = "assembly" if (kind == "assembly" and self.assembly_layout is not None) else "main"
+        self.active_sheet_kind = target_kind
+        lay = self.assembly_layout if target_kind == "assembly" else self.current_layout
+        cfg = (
+            (self._assembly_cfg if target_kind == "assembly" else self._main_cfg)
+            or self._read_config()
+        )
+        if lay and lay.tiles:
+            self.canvas.current_page = max(0, min(int(page_idx), len(lay.tiles) - 1))
+        else:
+            self.canvas.current_page = 0
+        mname = self.model.filename if self.model is not None else ""
+        self.canvas.set_blueprint(lay, cfg, mname, reset_view=reset_view)
+        self._update_page_controls()
+        self._refresh_metadata_hud()
+        self._save_active_tab_state()
+
     def _on_mosaic_toggled(self, checked: bool):
         lang = self.app_settings.get("language", "es")
         self.btn_mode_mosaic.setText(_tr(lang, "mosaic" if checked else "single_page"))
@@ -4759,11 +5251,44 @@ class MainWindow(QMainWindow):
         self._update_page_controls()
 
     def _update_page_controls(self):
+        has_asm = (self.assembly_layout is not None and self.current_layout is not None)
+        if hasattr(self, "btn_sheet_main"):
+            self.btn_sheet_main.setVisible(has_asm)
+            self.btn_sheet_main.setChecked(self.active_sheet_kind != "assembly")
+        if hasattr(self, "btn_sheet_asm"):
+            self.btn_sheet_asm.setVisible(has_asm)
+            self.btn_sheet_asm.setChecked(self.active_sheet_kind == "assembly")
+
         if not self.current_layout:
             self.btn_prev_page.setEnabled(False)
             self.btn_next_page.setEnabled(False)
             self.lbl_page.setText("Hoja 0 / 0")
             return
+
+        if has_asm:
+            n_main = len(self.current_layout.tiles)
+            n_asm = len(self.assembly_layout.tiles)
+            n_tot = n_main + n_asm
+            if self.canvas.mosaic_mode:
+                self.btn_prev_page.setEnabled(self.active_sheet_kind == "assembly")
+                self.btn_next_page.setEnabled(self.active_sheet_kind == "main")
+                if self.active_sheet_kind == "assembly":
+                    self.lbl_page.setText(f"Hoja {n_tot}/{n_tot} — Ensamble")
+                else:
+                    self.lbl_page.setText("Hoja 1/2 — Plano" if n_main == 1 else f"Plano ({n_main} hojas) • 1/2")
+            else:
+                cur_global = (n_main + self.canvas.current_page) if self.active_sheet_kind == "assembly" else self.canvas.current_page
+                self.btn_prev_page.setEnabled(cur_global > 0)
+                self.btn_next_page.setEnabled(cur_global < n_tot - 1)
+                if self.active_sheet_kind == "assembly":
+                    code = self.assembly_layout.tiles[self.canvas.current_page].code
+                    tag = "Ensamble" if n_asm == 1 else f"{code} • Ensamble"
+                else:
+                    code = self.current_layout.tiles[self.canvas.current_page].code
+                    tag = f"{code} • Plano"
+                self.lbl_page.setText(f"Hoja {cur_global + 1}/{n_tot} ({tag})")
+            return
+
         n = len(self.current_layout.tiles)
         single = not self.canvas.mosaic_mode
         self.btn_prev_page.setEnabled(single and self.canvas.current_page > 0)
@@ -4775,16 +5300,57 @@ class MainWindow(QMainWindow):
             self.lbl_page.setText(f"Mosaico ({n} hoja{'s' if n > 1 else ''})")
 
     def _on_prev_page(self):
+        if self.assembly_layout is not None and self.current_layout is not None:
+            if self.canvas.mosaic_mode:
+                if self.active_sheet_kind == "assembly":
+                    self._switch_active_sheet("main", reset_view=True, page_idx=0)
+                return
+            if self.active_sheet_kind == "assembly":
+                if self.canvas.current_page > 0:
+                    self.canvas.set_current_page(self.canvas.current_page - 1)
+                    self._update_page_controls()
+                else:
+                    self._switch_active_sheet("main", reset_view=True, page_idx=max(0, len(self.current_layout.tiles) - 1))
+                return
+            if self.canvas.current_page > 0:
+                self.canvas.set_current_page(self.canvas.current_page - 1)
+                self._update_page_controls()
+            return
         self.canvas.set_current_page(self.canvas.current_page - 1)
         self._update_page_controls()
 
     def _on_next_page(self):
+        if self.assembly_layout is not None and self.current_layout is not None:
+            if self.canvas.mosaic_mode:
+                if self.active_sheet_kind == "main":
+                    self._switch_active_sheet("assembly", reset_view=True, page_idx=0)
+                return
+            if self.active_sheet_kind == "main":
+                if self.canvas.current_page < len(self.current_layout.tiles) - 1:
+                    self.canvas.set_current_page(self.canvas.current_page + 1)
+                    self._update_page_controls()
+                else:
+                    self._switch_active_sheet("assembly", reset_view=True, page_idx=0)
+                return
+            if self.canvas.current_page < len(self.assembly_layout.tiles) - 1:
+                self.canvas.set_current_page(self.canvas.current_page + 1)
+                self._update_page_controls()
+            return
         self.canvas.set_current_page(self.canvas.current_page + 1)
         self._update_page_controls()
 
     # ------------------------------------------------------------------
     # Export Actions (Dropdown Menu)
     # ------------------------------------------------------------------
+
+    def _export_sheets_args(self) -> Tuple[BlueprintLayout, BlueprintConfig, Optional[List[Tuple[BlueprintLayout, BlueprintConfig]]]]:
+        assert self.current_layout is not None
+        main_lay = self.current_layout
+        main_cfg = self._main_cfg or self._read_config()
+        extra: Optional[List[Tuple[BlueprintLayout, BlueprintConfig]]] = None
+        if self.assembly_layout is not None and self._assembly_cfg is not None:
+            extra = [(self.assembly_layout, self._assembly_cfg)]
+        return main_lay, main_cfg, extra
 
     def _on_print_dialog(self):
         if not self.current_layout or not self.model:
@@ -4793,7 +5359,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtGui import QPageLayout, QPageSize
         from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 
-        lay = self.current_layout
+        lay, main_cfg, extra_sheets = self._export_sheets_args()
         printer = QPrinter(QPrinter.HighResolution)
         printer.setDocName(f"Blueprint3D - {self.model.filename}")
         page_size = QPageSize(QSizeF(lay.paper_w, lay.paper_h), QPageSize.Millimeter, "BlueprintSheet")
@@ -4805,8 +5371,9 @@ class MainWindow(QMainWindow):
         dlg.setWindowTitle("Imprimir Plano 1:1")
         if dlg.exec() == QDialog.Accepted:
             try:
-                print_blueprint(printer, lay, self._read_config(), self.model.filename)
-                self._set_status(f"Enviado a impresora ({len(lay.tiles)} hoja/s).")
+                print_blueprint(printer, lay, main_cfg, self.model.filename, extra_sheets=extra_sheets)
+                tot = len(lay.tiles) + sum(len(el.tiles) for el, _ in (extra_sheets or []))
+                self._set_status(f"Enviado a impresora ({tot} hoja/s).")
             except Exception as e:
                 log_event("PRINT_ERROR", traceback.format_exc())
                 QMessageBox.critical(self, "Error de impresión", str(e))
@@ -4821,12 +5388,15 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            export_pdf(path, self.current_layout, self._read_config(), self.model.filename)
-            self._set_status(f"PDF exportado: {path}")
+            lay, main_cfg, extra_sheets = self._export_sheets_args()
+            export_pdf(path, lay, main_cfg, self.model.filename, extra_sheets=extra_sheets)
+            tot = len(lay.tiles) + sum(len(el.tiles) for el, _ in (extra_sheets or []))
+            self._set_status(f"PDF exportado ({tot} página/s): {path}")
+            extra_txt = f"\nIncluye {tot} hojas (Plano + Ensamble/BOM)." if extra_sheets else ""
             QMessageBox.information(
                 self,
                 "PDF 1:1 Exportado",
-                f"Se guardó correctamente en:\n{path}\n\n"
+                f"Se guardó correctamente en:\n{path}{extra_txt}\n\n"
                 "Recordá imprimir al 100% / 'Tamaño real' (sin 'Ajustar a página') "
                 "y verificar la barra de 50.0 mm en la Hoja A1 con regla.",
             )
@@ -4844,7 +5414,8 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            saved = export_pngs(path, self.current_layout, self._read_config(), self.model.filename, dpi=dpi)
+            lay, main_cfg, extra_sheets = self._export_sheets_args()
+            saved = export_pngs(path, lay, main_cfg, self.model.filename, dpi=dpi, extra_sheets=extra_sheets)
             self._set_status(f"Exportadas {len(saved)} imagen(es) PNG {dpi} DPI.")
             QMessageBox.information(
                 self,
@@ -4860,15 +5431,22 @@ class MainWindow(QMainWindow):
             return
         stem = os.path.splitext(self.model.filename)[0]
         default_dir = os.path.dirname(self.model.filepath)
+        show_asm = (self.active_sheet_kind == "assembly" and self.assembly_layout is not None and self._assembly_cfg is not None)
+        lay = self.assembly_layout if show_asm else self.current_layout
+        cfg = (self._assembly_cfg if show_asm else self._main_cfg) or self._read_config()
         tile_idx = self.canvas.current_page if not self.canvas.mosaic_mode else 0
-        code = self.current_layout.tiles[tile_idx].code
-        suffix = "" if len(self.current_layout.tiles) == 1 else f"_{code}"
+        tile_idx = max(0, min(tile_idx, len(lay.tiles) - 1))
+        code = lay.tiles[tile_idx].code
+        if show_asm:
+            suffix = "_Ensamble" if len(lay.tiles) == 1 else f"_Ensamble_{code}"
+        else:
+            suffix = "" if len(lay.tiles) == 1 else f"_{code}"
         default_path = os.path.join(default_dir, f"{stem}_Blueprint{suffix}.svg")
         path, _ = QFileDialog.getSaveFileName(self, "Guardar SVG Vectorial", default_path, "SVG (*.svg)")
         if not path:
             return
         try:
-            export_svg(path, self.current_layout, tile_idx, self._read_config(), self.model.filename)
+            export_svg(path, lay, tile_idx, cfg, self.model.filename)
             self._set_status(f"SVG exportado: {path}")
             QMessageBox.information(self, "SVG Exportado", f"Archivo vectorial guardado:\n{path}")
         except Exception as e:
