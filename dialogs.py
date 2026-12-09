@@ -2092,11 +2092,23 @@ class UpdateDialog(QDialog):
         if should_close:
             if self._main is not None and hasattr(self._main, "_set_status"):
                 self._main._set_status(msg)
+            parent_dlg = self.parent()
             self.accept()
-            if self._main is not None:
-                QTimer.singleShot(150, self._main.close)
-            else:
-                QTimer.singleShot(150, QApplication.quit)
+
+            def _quit_for_update():
+                if isinstance(parent_dlg, QDialog):
+                    try:
+                        parent_dlg.close()
+                    except Exception:
+                        pass
+                if self._main is not None:
+                    try:
+                        self._main.close()
+                    except Exception:
+                        pass
+                QApplication.quit()
+
+            QTimer.singleShot(150, _quit_for_update)
         else:
             self._set_downloading_ui(False)
             QMessageBox.information(self, "Actualización descargada", f"{msg}{sha_note}")

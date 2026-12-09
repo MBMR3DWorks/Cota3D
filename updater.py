@@ -527,6 +527,42 @@ def _open_path_in_os(path: str) -> None:
         subprocess.Popen(["xdg-open", path])
 
 
+def _ps_quote(val: str) -> str:
+    """Return a single-quoted PowerShell string literal safe for special characters."""
+    return "'" + str(val).replace("'", "''") + "'"
+
+
+def _win_powershell_exe() -> str:
+    ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    return ps if os.path.isfile(ps) else "powershell.exe"
+
+
+def _spawn_hidden_powershell(script_path: str) -> None:
+    """Launch a detached hidden PowerShell updater without conflicting console flags."""
+    flags = (
+        getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    )
+    subprocess.Popen(
+        [
+            _win_powershell_exe(),
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            script_path,
+        ],
+        creationflags=flags,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+    )
+
+
 def prepare_and_launch_install(
     downloaded_path: str,
     install_mode: str,
@@ -543,45 +579,50 @@ def prepare_and_launch_install(
     cur_pid = int(os.getpid() if pid is None else pid)
 
     if install_mode == "win_installer":
-        script_path = os.path.join(tempfile.gettempdir(), f"cota3d_apply_update_{cur_pid}.cmd")
+        script_path = os.path.join(tempfile.gettempdir(), f"cota3d_apply_update_{cur_pid}.ps1")
         dl_abs = os.path.abspath(downloaded_path)
-        script = (
-            "@echo off\r\n"
-            "setlocal\r\n"
-            f'set "OLD_PID={cur_pid}"\r\n'
-            f'set "INSTALLER={dl_abs}"\r\n'
-            f'set "APP_EXE={target_exe}"\r\n'
-            "set /a WAIT_TRIES=0\r\n"
-            ":wait_loop\r\n"
-            'tasklist /FI "PID eq %OLD_PID%" 2>NUL | find /I "%OLD_PID%" >NUL\r\n'
-            "if %errorlevel%==0 (\r\n"
-            "    set /a WAIT_TRIES+=1\r\n"
-            "    if %WAIT_TRIES% LSS 60 (\r\n"
-            "        timeout /t 1 /nobreak >NUL\r\n"
-            "        goto wait_loop\r\n"
-            "    )\r\n"
-            ")\r\n"
-            'start /wait "" "%INSTALLER%" /SILENT /SP- /SUPPRESSMSGBOXES /NORESTART\r\n'
-            'if exist "%APP_EXE%" start "" "%APP_EXE%"\r\n'
-            'del /f /q "%INSTALLER%" >NUL 2>&1\r\n'
-            'del /f /q "%~f0" >NUL 2>&1\r\n'
-        )
-        with open(script_path, "w", encoding="utf-8", newline="") as fh:
-            fh.write(script)
+        ps_lines = [
+            "$ErrorActionPreference = 'Continue'",
+            f"$oldPid = {cur_pid}",
+            f"$installer = {_ps_quote(dl_abs)}",
+            f"$appExe = {_ps_quote(target_exe)}",
+            f"$appDir = {_ps_quote(app_dir)}",
+            "$logPath = Join-Path ([System.IO.Path]::GetTempPath()) 'cota3d_updater.log'",
+            "function Write-UpdLog([string]$m) { try { Add-Content -LiteralPath $logPath -Value \"$(Get-Date -Format 's') $m\" -Encoding UTF8 } catch {} }",
+            'Write-UpdLog "START win_installer pid=$oldPid installer=$installer"',
+            "for ($i = 0; $i -lt 120; $i++) {",
+            "    if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }",
+            "    Start-Sleep -Milliseconds 500",
+            "}",
+            "Start-Sleep -Milliseconds 600",
+            "$rc = -1",
+            "try {",
+            "    $p = Start-Process -FilePath $installer -ArgumentList '/SILENT','/SP-','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS' -Wait -PassThru",
+            "    $rc = if ($null -ne $p) { [int]$p.ExitCode } else { 0 }",
+            '    Write-UpdLog "installer exit=$rc"',
+            "} catch {",
+            '    Write-UpdLog "installer error=$($_.Exception.Message)"',
+            "}",
+            "if (Test-Path -LiteralPath $appExe) {",
+            "    try {",
+            "        Start-Process -FilePath $appExe -WorkingDirectory $appDir | Out-Null",
+            '        Write-UpdLog "relaunched $appExe"',
+            "    } catch {",
+            '        Write-UpdLog "relaunch error=$($_.Exception.Message)"',
+            "    }",
+            "}",
+            "Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue",
+            "$dlParent = Split-Path -Parent $installer",
+            "if ($dlParent -and (Split-Path -Leaf $dlParent) -like 'cota3d_upd_*') {",
+            "    Remove-Item -LiteralPath $dlParent -Recurse -Force -ErrorAction SilentlyContinue",
+            "}",
+            "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue",
+            "",
+        ]
+        with open(script_path, "w", encoding="utf-8-sig", newline="\r\n") as fh:
+            fh.write("\n".join(ps_lines))
         if launch:
-            flags = (
-                getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                | getattr(subprocess, "DETACHED_PROCESS", 0)
-                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            )
-            subprocess.Popen(
-                ["cmd.exe", "/c", script_path],
-                creationflags=flags,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                close_fds=True,
-            )
+            _spawn_hidden_powershell(script_path)
         return (
             True,
             "Cerrando Cota3D para ejecutar el instalador silencioso y reiniciar automáticamente...",
@@ -591,49 +632,51 @@ def prepare_and_launch_install(
     if install_mode == "win_portable":
         stage_dir = tempfile.mkdtemp(prefix="cota3d_stage_")
         staged_root = _safe_extract_zip(downloaded_path, stage_dir)
-        script_path = os.path.join(tempfile.gettempdir(), f"cota3d_apply_update_{cur_pid}.cmd")
+        script_path = os.path.join(tempfile.gettempdir(), f"cota3d_apply_update_{cur_pid}.ps1")
         dl_abs = os.path.abspath(downloaded_path)
-        script = (
-            "@echo off\r\n"
-            "setlocal\r\n"
-            f'set "OLD_PID={cur_pid}"\r\n'
-            f'set "STAGE_ROOT={staged_root}"\r\n'
-            f'set "STAGE_BASE={stage_dir}"\r\n'
-            f'set "APP_DIR={app_dir}"\r\n'
-            f'set "APP_EXE={target_exe}"\r\n'
-            f'set "ARCHIVE={dl_abs}"\r\n'
-            "set /a WAIT_TRIES=0\r\n"
-            ":wait_loop\r\n"
-            'tasklist /FI "PID eq %OLD_PID%" 2>NUL | find /I "%OLD_PID%" >NUL\r\n'
-            "if %errorlevel%==0 (\r\n"
-            "    set /a WAIT_TRIES+=1\r\n"
-            "    if %WAIT_TRIES% LSS 60 (\r\n"
-            "        timeout /t 1 /nobreak >NUL\r\n"
-            "        goto wait_loop\r\n"
-            "    )\r\n"
-            ")\r\n"
-            'robocopy "%STAGE_ROOT%" "%APP_DIR%" /MIR /R:5 /W:1 /NFL /NDL /NJH /NJS /XD logs autosave /XF config.json *.cota3d\r\n'
-            'if exist "%APP_EXE%" start "" "%APP_EXE%"\r\n'
-            'rmdir /s /q "%STAGE_BASE%" >NUL 2>&1\r\n'
-            'del /f /q "%ARCHIVE%" >NUL 2>&1\r\n'
-            'del /f /q "%~f0" >NUL 2>&1\r\n'
-        )
-        with open(script_path, "w", encoding="utf-8", newline="") as fh:
-            fh.write(script)
+        ps_lines = [
+            "$ErrorActionPreference = 'Continue'",
+            f"$oldPid = {cur_pid}",
+            f"$stageRoot = {_ps_quote(staged_root)}",
+            f"$stageBase = {_ps_quote(stage_dir)}",
+            f"$appDir = {_ps_quote(app_dir)}",
+            f"$appExe = {_ps_quote(target_exe)}",
+            f"$archive = {_ps_quote(dl_abs)}",
+            "$logPath = Join-Path ([System.IO.Path]::GetTempPath()) 'cota3d_updater.log'",
+            "function Write-UpdLog([string]$m) { try { Add-Content -LiteralPath $logPath -Value \"$(Get-Date -Format 's') $m\" -Encoding UTF8 } catch {} }",
+            'Write-UpdLog "START win_portable pid=$oldPid appDir=$appDir"',
+            "for ($i = 0; $i -lt 120; $i++) {",
+            "    if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }",
+            "    Start-Sleep -Milliseconds 500",
+            "}",
+            "Start-Sleep -Milliseconds 600",
+            "try {",
+            "    & robocopy $stageRoot $appDir /MIR /R:5 /W:1 /NFL /NDL /NJH /NJS /XD logs autosave /XF config.json *.cota3d | Out-Null",
+            '    Write-UpdLog "robocopy exit=$LASTEXITCODE"',
+            "} catch {",
+            '    Write-UpdLog "robocopy error=$($_.Exception.Message)"',
+            "}",
+            "if (Test-Path -LiteralPath $appExe) {",
+            "    try {",
+            "        Start-Process -FilePath $appExe -WorkingDirectory $appDir | Out-Null",
+            '        Write-UpdLog "relaunched $appExe"',
+            "    } catch {",
+            '        Write-UpdLog "relaunch error=$($_.Exception.Message)"',
+            "    }",
+            "}",
+            "Remove-Item -LiteralPath $stageBase -Recurse -Force -ErrorAction SilentlyContinue",
+            "Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue",
+            "$dlParent = Split-Path -Parent $archive",
+            "if ($dlParent -and (Split-Path -Leaf $dlParent) -like 'cota3d_upd_*') {",
+            "    Remove-Item -LiteralPath $dlParent -Recurse -Force -ErrorAction SilentlyContinue",
+            "}",
+            "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue",
+            "",
+        ]
+        with open(script_path, "w", encoding="utf-8-sig", newline="\r\n") as fh:
+            fh.write("\n".join(ps_lines))
         if launch:
-            flags = (
-                getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                | getattr(subprocess, "DETACHED_PROCESS", 0)
-                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            )
-            subprocess.Popen(
-                ["cmd.exe", "/c", script_path],
-                creationflags=flags,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                close_fds=True,
-            )
+            _spawn_hidden_powershell(script_path)
         return (
             True,
             "Cerrando Cota3D para actualizar la carpeta portable (conservando tu config.json y planos)...",
