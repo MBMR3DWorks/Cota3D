@@ -283,6 +283,44 @@ def _draw_calibration_bar(
     )
 
 
+def _seg_hits_rect(
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    rx0: float,
+    ry0: float,
+    rx1: float,
+    ry1: float,
+) -> bool:
+    """Return True if segment (x0,y0)-(x1,y1) intersects axis-aligned rect [rx0,rx1]x[ry0,ry1]."""
+    dx = x1 - x0
+    dy = y1 - y0
+    t0, t1 = 0.0, 1.0
+    for p_val, q_val in (
+        (-dx, x0 - rx0),
+        (dx, rx1 - x0),
+        (-dy, y0 - ry0),
+        (dy, ry1 - y0),
+    ):
+        if abs(p_val) < 1e-9:
+            if q_val < 0.0:
+                return False
+        else:
+            r = q_val / p_val
+            if p_val < 0.0:
+                if r > t1:
+                    return False
+                if r > t0:
+                    t0 = r
+            else:
+                if r < t0:
+                    return False
+                if r < t1:
+                    t1 = r
+    return t0 <= t1
+
+
 def _draw_exploded_balloons(
     p: QPainter,
     pv: PlacedView,
@@ -290,7 +328,7 @@ def _draw_exploded_balloons(
     theme: Dict[str, QColor],
     layout: Optional[BlueprintLayout] = None,
 ) -> List[Tuple[float, float, float]]:
-    """Draw Solid Edge-style numbered item balloons strictly inside margins and clear of views/BOM."""
+    """Draw Solid Edge-style numbered item balloons strictly inside margins and clear of views/parts/BOM."""
     v = pv.view
     anchors = getattr(v, "part_anchors", None)
     if not anchors:
@@ -299,15 +337,25 @@ def _draw_exploded_balloons(
     cx = pv.x + pv.w * 0.5
     cy = pv.y + pv.h * 0.5
 
-    # Deduplicate by item_no (pick outermost instance per BOM item)
-    best_by_item: Dict[int, Tuple[float, float, float]] = {}
+    # Build 2D canvas-mm part rects & pick outermost instance per BOM item
+    part_rects_mm: List[Tuple[int, float, float, float, float]] = []
+    best_by_item: Dict[int, Tuple[float, float, float, float, float, float, float]] = {}
     for anc in anchors:
         ax_mm = pv.x + (anc.anchor_xy[0] - v.xmin) * s
         ay_mm = pv.y + (v.ymax - anc.anchor_xy[1]) * s
+        b2 = getattr(anc, "bbox_2d", None)
+        if b2 and len(b2) == 4:
+            rx0 = pv.x + (float(b2[0]) - v.xmin) * s
+            rx1 = pv.x + (float(b2[1]) - v.xmin) * s
+            ry0 = pv.y + (v.ymax - float(b2[3])) * s
+            ry1 = pv.y + (v.ymax - float(b2[2])) * s
+        else:
+            rx0, rx1, ry0, ry1 = ax_mm - 2.0, ax_mm + 2.0, ay_mm - 2.0, ay_mm + 2.0
+        part_rects_mm.append((int(anc.item_no), rx0, ry0, rx1, ry1))
         d2 = (ax_mm - cx) ** 2 + (ay_mm - cy) ** 2
         cur = best_by_item.get(anc.item_no)
         if cur is None or d2 > cur[2]:
-            best_by_item[anc.item_no] = (ax_mm, ay_mm, d2)
+            best_by_item[anc.item_no] = (ax_mm, ay_mm, d2, rx0, ry0, rx1, ry1)
 
     if not best_by_item:
         return []
@@ -353,24 +401,70 @@ def _draw_exploded_balloons(
             tb_w = min(185.0, layout.draw_w)
             obstacles.append((layout.canvas_w - tb_w - 1.0, layout.canvas_h - layout.title_h - 1.0, layout.canvas_w, layout.canvas_h))
 
+    title_half_w = max(pv.w * 0.5, 32.0) + r_b + 1.0
+    ang_dirs = [(math.cos(k * math.pi / 6.0), math.sin(k * math.pi / 6.0)) for k in range(12)]
+
+    def _candidate_cost(item_no: int, ax_c: float, ay_c: float, bx_c: float, by_c: float, ux: float, uy: float, ux_out: float, uy_out: float) -> float:
+        cost = 1.8 * math.hypot(bx_c - ax_c, by_c - ay_c) - 4.0 * (ux * ux_out + uy * uy_out)
+        p_pad = r_b + 1.2
+        for o_item, orx0, ory0, orx1, ory1 in part_rects_mm:
+            if (orx0 - p_pad) < bx_c < (orx1 + p_pad) and (ory0 - p_pad) < by_c < (ory1 + p_pad):
+                cost += 12000.0
+            if o_item != item_no and _seg_hits_rect(ax_c, ay_c, bx_c, by_c, orx0 - 0.5, ory0 - 0.5, orx1 + 0.5, ory1 + 0.5):
+                cost += 2500.0
+        ob_pad = r_b + 1.0
+        for ox0, oy0, ox1, oy1 in obstacles:
+            if (ox0 - ob_pad) < bx_c < (ox1 + ob_pad) and (oy0 - ob_pad) < by_c < (oy1 + ob_pad):
+                cost += 12000.0
+            if _seg_hits_rect(ax_c, ay_c, bx_c, by_c, ox0, oy0, ox1, oy1):
+                cost += 1200.0
+        if cfg.show_labels and layout is not None:
+            if abs(bx_c - cx) < title_half_w and (by_c < (r_b + 7.2) or (pv.y - 7.5 <= by_c <= pv.y + 1.0)):
+                cost += 800.0
+        return cost
+
     nodes: List[List[float]] = []  # [item_no, ax, ay, bx, by]
     for item_no in sorted(best_by_item.keys()):
-        ax_mm, ay_mm, _ = best_by_item[item_no]
-        dx = ax_mm - cx
-        dy = ay_mm - cy
+        ax_orig, ay_orig, _, rx0, ry0, rx1, ry1 = best_by_item[item_no]
+        rcx, rcy = 0.5 * (rx0 + rx1), 0.5 * (ry0 + ry1)
+        rw, rh = max(1.0, rx1 - rx0), max(1.0, ry1 - ry0)
+        dx_out, dy_out = rcx - cx, rcy - cy
+        dn_out = math.hypot(dx_out, dy_out)
+        ux_out, uy_out = (dx_out / dn_out, dy_out / dn_out) if dn_out > 1e-4 else (0.7071, -0.7071)
+
+        cands_pos: List[Tuple[float, float, float, float, float]] = []
+        for ux, uy in ang_dirs:
+            tx_p = (0.5 * rw / abs(ux)) if abs(ux) > 1e-6 else 1e9
+            ty_p = (0.5 * rh / abs(uy)) if abs(uy) > 1e-6 else 1e9
+            t_part = min(tx_p, ty_p)
+            ax_c = rcx + ux * (t_part * 0.52)
+            ay_c = rcy + uy * (t_part * 0.52)
+            for pad_out in (r_b + 5.5, r_b + 10.5):
+                bx_c = max(hx0, min(hx1, rcx + ux * (t_part + pad_out)))
+                by_c = max(hy0, min(hy1, rcy + uy * (t_part + pad_out)))
+                c_val = _candidate_cost(item_no, ax_c, ay_c, bx_c, by_c, ux, uy, ux_out, uy_out)
+                cands_pos.append((c_val, ax_c, ay_c, bx_c, by_c))
+
+        # View-perimeter ray fallback
+        dx = ax_orig - cx
+        dy = ay_orig - cy
         if math.hypot(dx, dy) < 1e-4:
             ang = 2.0 * math.pi * (item_no % 8) / 8.0
             dx, dy = math.cos(ang), math.sin(ang)
+        dn = math.hypot(dx, dy)
+        ux_f, uy_f = dx / dn, dy / dn
         tx = ((vx1 - cx) / dx) if dx > 1e-6 else (((vx0 - cx) / dx) if dx < -1e-6 else 1e9)
         ty = ((vy1 - cy) / dy) if dy > 1e-6 else (((vy0 - cy) / dy) if dy < -1e-6 else 1e9)
         t_edge = max(1.0, min(tx, ty))
-        bx = max(hx0, min(hx1, cx + dx * t_edge))
-        by = max(hy0, min(hy1, cy + dy * t_edge))
-        nodes.append([float(item_no), ax_mm, ay_mm, bx, by])
+        bx_f = max(hx0, min(hx1, cx + dx * t_edge))
+        by_f = max(hy0, min(hy1, cy + dy * t_edge))
+        cands_pos.append((_candidate_cost(item_no, ax_orig, ay_orig, bx_f, by_f, ux_f, uy_f, ux_out, uy_out), ax_orig, ay_orig, bx_f, by_f))
 
-    title_half_w = max(pv.w * 0.5, 32.0) + r_b + 1.0
+        _, best_ax, best_ay, best_bx, best_by = min(cands_pos, key=lambda t: t[0])
+        nodes.append([float(item_no), best_ax, best_ay, best_bx, best_by])
 
-    # Iterative separation pass: non-overlapping balloons, border sliding, obstacle avoidance, title clearance
+    # Iterative separation pass: non-overlapping balloons, border sliding, obstacle & part avoidance, title clearance
+    part_pad = r_b + 0.8
     for _ in range(55):
         for i in range(len(nodes)):
             for j in range(i + 1, len(nodes)):
@@ -406,10 +500,29 @@ def _draw_exploded_balloons(
                         nodes[i][3] += s_dir * t_push
                         nodes[j][3] -= s_dir * t_push
 
-            # Keep balloons clear of every obstacle (other views, BOM, calibration bar, title block)
+            # Keep balloons clear of every obstacle (other views, BOM, calibration bar, title block) & part geometry
             ob_pad = r_b + 1.0
             for ox0, oy0, ox1, oy1 in obstacles:
                 ex0, ey0, ex1, ey1 = ox0 - ob_pad, oy0 - ob_pad, ox1 + ob_pad, oy1 + ob_pad
+                bx, by = nodes[i][3], nodes[i][4]
+                if ex0 < bx < ex1 and ey0 < by < ey1:
+                    cands = [
+                        (abs(bx - ex0), ex0, by),
+                        (abs(ex1 - bx), ex1, by),
+                        (abs(by - ey0), bx, ey0),
+                        (abs(ey1 - by), bx, ey1),
+                    ]
+                    valid_c = [
+                        (d, nx, ny)
+                        for d, nx, ny in cands
+                        if hx0 - 1e-4 <= nx <= hx1 + 1e-4 and hy0 - 1e-4 <= ny <= hy1 + 1e-4
+                    ]
+                    _, best_nx, best_ny = min(valid_c or cands, key=lambda t: t[0])
+                    nodes[i][3] = best_nx
+                    nodes[i][4] = best_ny
+
+            for _o_item, prx0, pry0, prx1, pry1 in part_rects_mm:
+                ex0, ey0, ex1, ey1 = prx0 - part_pad, pry0 - part_pad, prx1 + part_pad, pry1 + part_pad
                 bx, by = nodes[i][3], nodes[i][4]
                 if ex0 < bx < ex1 and ey0 < by < ey1:
                     cands = [

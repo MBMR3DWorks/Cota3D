@@ -1421,6 +1421,25 @@ def _project_cad_view_ocp(
     view_name: str,
     include_hidden: bool = True,
 ) -> ProjectedView:
+    if view_name == "cavalier":
+        # Avoid BRepBuilderAPI_GTransform(comp, gt, True) which crashes OCP with access violation on complex trimmed NURBS.
+        # Project tessellated B-Rep parts via the exact IRAM 4540 shear vector projector instead.
+        n_faces = _count_cad_faces(shapes, limit=2600)
+        defl = 0.28 if n_faces > 1200 else 0.16
+        parts_vf: List[Tuple[np.ndarray, np.ndarray]] = []
+        for s in shapes:
+            if s is None or s.IsNull():
+                continue
+            v_arr, f_arr = _tessellate_cad_part(s, deflection=defl)
+            if len(v_arr) > 0 and len(f_arr) > 0:
+                parts_vf.append((v_arr, f_arr))
+        if not parts_vf:
+            return ProjectedView(name=view_name, label=VIEW_LABELS_ES.get(view_name, view_name.upper()))
+        return _project_mesh_view(parts_vf, "cavalier", crease_angle_deg=26.0, include_hidden=False)
+
+    if view_name == "iso":
+        include_hidden = False
+
     with _OCP_LOCK:
         view_dir, right_ax, up_ax = VIEW_BASIS[view_name]
 
@@ -1429,15 +1448,6 @@ def _project_cad_view_ocp(
         builder.MakeCompound(comp)
         for s in shapes:
             builder.Add(comp, s)
-
-        if view_name == "cavalier":
-            # Oblique Cavalier (IRAM 4540): x' = x + k*y, z' = z + k*y, then orthographic front HLR
-            gt = gp_GTrsf()
-            gt.SetValue(1, 2, CAVALIER_K)
-            gt.SetValue(3, 2, CAVALIER_K)
-            comp = BRepBuilderAPI_GTransform(comp, gt, True).Shape()
-            view_dir = np.array([0.0, -1.0, 0.0])
-            right_ax = np.array([1.0, 0.0, 0.0])
 
         # Project using gp_Ax2(origin, Z=view_dir, X=right_ax) -> Y automatically equals up_ax!
         ax2 = gp_Ax2(
@@ -2407,7 +2417,8 @@ def project_model(
                 raise ProjectionCancelled()
             if progress_cb:
                 progress_cb(i + 1, total, VIEW_LABELS_ES.get(vn, vn))
-            result[vn] = proj_fn(shapes, vn, include_hidden=include_hidden)
+            inc_h = False if vn in ("iso", "cavalier") else include_hidden
+            result[vn] = proj_fn(shapes, vn, include_hidden=inc_h)
         if want_shade_views:
             cad_pairs = [(p, _transform_cad_shape(p.shape, up_axis, unit_scale, rot_deg)) for p in enabled_parts if p.shape is not None]
             shade_srcs = _build_shading_sources_for_parts(cad_pairs, up_axis, unit_scale, rot_deg)
@@ -2433,18 +2444,20 @@ def project_model(
             vn = views[0]
             if progress_cb:
                 progress_cb(1, 1, VIEW_LABELS_ES.get(vn, vn))
+            inc_h = False if vn in ("iso", "cavalier") else include_hidden
             result[vn] = _project_mesh_arrays_view(
                 verts,
                 faces,
                 vn,
                 crease_angle_deg=crease_angle_deg,
-                include_hidden=include_hidden,
+                include_hidden=inc_h,
                 cancel_check=cancel_check,
             )
         else:
             # Project multiple views concurrently while leaving 1 logical core free for the Qt UI thread
             max_w = max(1, min(3, (os.cpu_count() or 2) - 1, len(views)))
             done_cnt = 0
+            pending = list(views)
             if progress_cb:
                 progress_cb(0, total, VIEW_LABELS_ES.get(views[0], views[0]))
             with ThreadPoolExecutor(max_workers=max_w) as pool:
@@ -2455,7 +2468,7 @@ def project_model(
                         faces,
                         vn,
                         crease_angle_deg,
-                        include_hidden,
+                        (False if vn in ("iso", "cavalier") else include_hidden),
                         cancel_check,
                     ): vn
                     for vn in views
@@ -2466,8 +2479,11 @@ def project_model(
                         raise ProjectionCancelled()
                     result[vn] = fut.result()
                     done_cnt += 1
+                    if vn in pending:
+                        pending.remove(vn)
                     if progress_cb:
-                        progress_cb(done_cnt, total, VIEW_LABELS_ES.get(vn, vn))
+                        next_vn = pending[0] if pending else vn
+                        progress_cb(done_cnt, total, VIEW_LABELS_ES.get(next_vn, next_vn))
 
         if want_shade_views:
             mesh_pairs = [(p, None) for p in enabled_parts]
@@ -2799,9 +2815,28 @@ def compute_explosion_offsets(
                 u_main = -u_main
 
             if s0 > 1.65 * (s1 + 1e-6):
+                # Separate parts stacked perpendicular to u_main (e.g. top cover over a long enclosure)
+                perp_indices: List[int] = []
+                axial_indices: List[int] = []
+                for i in range(n):
+                    if i == anchor_idx:
+                        continue
+                    ov_len = max(
+                        0.0,
+                        min(his[i][dom_i], his[anchor_idx][dom_i]) - max(los[i][dom_i], los[anchor_idx][dom_i]),
+                    )
+                    ov_main = ov_len / max(min(sizes[i][dom_i], sizes[anchor_idx][dom_i]), 1e-4)
+                    ax_span = 0.5 * (sizes[i][dom_i] + sizes[anchor_idx][dom_i]) + 1e-6
+                    norm_ax = abs(C[i][dom_i] - anchor_c[dom_i]) / ax_span
+                    if ov_main > 0.50 and norm_ax < 0.35:
+                        perp_indices.append(i)
+                    else:
+                        axial_indices.append(i)
+
                 # Predominantly axial assembly (preserves bolt-hole alignment per station!)
                 ax_coords = np.array([float(np.dot(C[i] - anchor_c, u_main)) for i in range(n)], dtype=np.float64)
-                order = sorted(range(n), key=lambda i: ax_coords[i])
+                ax_pool = [anchor_idx] + axial_indices
+                order = sorted(ax_pool, key=lambda i: ax_coords[i])
                 stations = []
                 for idx_i in order:
                     if not stations or abs(ax_coords[idx_i] - ax_coords[stations[-1][0]]) > 0.025 * diag:
@@ -2810,6 +2845,40 @@ def compute_explosion_offsets(
                         stations[-1].append(idx_i)
                 anchor_st = next(si for si, grp in enumerate(stations) if anchor_idx in grp)
                 step_gap = 0.22 * diag * float(explode_factor)
+
+                def _push_perp_part(idx_p: int) -> Tuple[np.ndarray, float]:
+                    d_p = C[idx_p] - anchor_c
+                    d_rad_p = d_p - ax_coords[idx_p] * u_main
+                    perp_axes = [ax for ax in range(3) if ax != dom_i]
+                    norm_sep: Dict[int, float] = {}
+                    for ax in perp_axes:
+                        denom = 0.5 * (sizes[idx_p][ax] + sizes[anchor_idx][ax]) + 1e-6
+                        norm_sep[ax] = abs(C[idx_p][ax] - anchor_c[ax]) / denom
+                    best_ax = max(perp_axes, key=lambda ax: norm_sep[ax])
+                    other_ax = perp_axes[1] if perp_axes[0] == best_ax else perp_axes[0]
+                    if norm_sep[best_ax] > 0.15 and norm_sep[best_ax] >= 1.5 * norm_sep[other_ax]:
+                        sgn_p = 1.0 if (C[idx_p][best_ax] - anchor_c[best_ax]) >= -1e-4 else -1.0
+                        u_p = np.zeros(3, dtype=np.float64)
+                        u_p[best_ax] = sgn_p
+                    else:
+                        rn_p = float(np.linalg.norm(d_rad_p))
+                        u_p = (d_rad_p / rn_p) if rn_p > 1e-4 else np.array([0.0, 0.0, 1.0])
+                    rn_p = float(np.linalg.norm(d_rad_p))
+                    p_span = float(np.linalg.norm(sizes[idx_p]))
+                    mag_p = max(rn_p * 0.85 + 0.25 * diag, 0.55 * p_span) * float(explode_factor)
+                    return u_p, mag_p
+
+                # Explode perpendicular covers cleanly along their natural axis, staggering same-direction layers
+                perp_groups: Dict[Tuple[int, int, int], List[Tuple[int, np.ndarray, float]]] = {}
+                for idx_p in perp_indices:
+                    u_p, mag_p = _push_perp_part(idx_p)
+                    key_dir = (int(round(u_p[0] * 10)), int(round(u_p[1] * 10)), int(round(u_p[2] * 10)))
+                    perp_groups.setdefault(key_dir, []).append((idx_p, u_p, mag_p))
+                for grp_p in perp_groups.values():
+                    grp_p.sort(key=lambda item: float(np.dot(C[item[0]] - anchor_c, item[1])))
+                    for layer_i, (idx_p, u_p, mag_p) in enumerate(grp_p):
+                        offsets[idx_p] = u_p * (mag_p + layer_i * 0.16 * diag * float(explode_factor))
+
                 for si, grp in enumerate(stations):
                     delta_st = si - anchor_st
                     for k_in_grp, idx_i in enumerate(grp):
@@ -2819,12 +2888,11 @@ def compute_explosion_offsets(
                         ax_c = ax_coords[idx_i]
                         d_rad = d - ax_c * u_main
                         if delta_st == 0:
-                            # Concentric/coplanar parts with anchor: separate radially + gentle axial pull
-                            rn = float(np.linalg.norm(d_rad))
-                            if rn > 0.03 * diag:
-                                offsets[idx_i] = (d_rad / rn) * (rn * 0.75 + 0.20 * diag) * float(explode_factor)
-                            else:
+                            u_p, mag_p = _push_perp_part(idx_i)
+                            if float(np.linalg.norm(d_rad)) <= 0.03 * diag:
                                 offsets[idx_i] = u_main * ((k_in_grp + 1) * step_gap)
+                            else:
+                                offsets[idx_i] = u_p * mag_p
                         else:
                             sgn = 1.0 if delta_st > 0 else -1.0
                             ax_push = ax_c * 0.95 * float(explode_factor) + sgn * 0.16 * diag * float(explode_factor)
@@ -2853,6 +2921,24 @@ def compute_explosion_offsets(
                     part_span = float(np.linalg.norm(sizes[i]))
                     mag = max(dn * 0.85 + 0.20 * diag, 0.55 * part_span) * float(explode_factor)
                     offsets[i] = u * mag
+
+    # Ensure minimum 3D/isometric clearance from anchor box so wide covers fully clear the base
+    if float(explode_factor) > 0.05:
+        for i in range(n):
+            if i == anchor_idx:
+                continue
+            off_n = float(np.linalg.norm(offsets[i]))
+            if off_n <= 1e-4:
+                continue
+            u_i = offsets[i] / off_n
+            h_i = 0.5 * float(np.dot(sizes[i], np.abs(u_i)))
+            h_a = 0.5 * float(np.dot(sizes[anchor_idx], np.abs(u_i)))
+            cur_proj = float(np.dot(C[i] - anchor_c, u_i))
+            lat_span = float(np.max(sizes[i]))
+            min_clear_gap = max(0.30 * (h_i + h_a) + 0.16 * diag, 0.22 * lat_span) * float(explode_factor)
+            need_push = max(0.0, (h_i + h_a + min_clear_gap) - cur_proj)
+            if off_n < need_push:
+                offsets[i] = u_i * need_push
 
     trails: List[Tuple[np.ndarray, np.ndarray]] = []
     for i in range(n):
