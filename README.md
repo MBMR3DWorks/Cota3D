@@ -52,10 +52,13 @@ Ideal para:
 
 ## Características principales
 
-- **Tipografía normalizada (`Tecnico` IRAM 4503), Cotas Angulares (`∠`), Notas y Líneas de Centro (`+`) (v1.5.0):**
-  - Fuente técnica normalizada **Tecnico (SIL OFL)** incluida y seleccionable para rótulo, cotas, globos y BOM (o *Monoespaciada*).
-  - **Cota angular en 3 clics (`∠`)**, **Nota con flecha en 2 clics**, **líneas de centro automáticas (`+` IRAM 4502)** en agujeros y **globos arrastrables directamente en el lienzo** con reanclaje inteligente.
-  - **Exportación `.DXF` 1:1 con capas (`ezdxf`):** exporta `CONTORNOS`, `OCULTAS`, `EJES`, `COTAS` y `ROTULO` con entidades reales **`CIRCLE`** / **`ARC`** listas para AutoCAD, LibreCAD, corte láser o CNC (con soporte *Hoja 1 + Hoja 2*).
+- **Novedades v1.5.0 – v1.5.1 (DXF 1:1 con capas, Tipografía `Tecnico` IRAM 4503, Cotas Angulares/Notas y Globos Arrastrables):**
+  - **Exportación `.DXF` 1:1 con capas (`ezdxf`):** genera archivos DXF **R2010** en milímetros reales con 5 capas estándar (**`CONTORNOS`**, **`OCULTAS`**, **`EJES`**, **`COTAS`**, **`ROTULO`**), entidades matemáticas reales **`CIRCLE`** / **`ARC`** sin polilíneas duplicadas listas para AutoCAD, LibreCAD, corte láser o CNC, y soporte separado `_Plano.dxf` / `_Ensamble.dxf`.
+  - **Tipografía técnica `Tecnico` (IRAM 4503, SIL OFL):** incluida de serie con sus **4 variantes seleccionables** (*Tecnico Fino*, *Tecnico Fino Inclinado 75°*, *Tecnico Grueso* y *Tecnico Grueso Inclinado*) además de *Monoespaciada (Consolas)*.
+  - **Cotas angulares (`∠`) en 4 clics con ubicación exterior:** `Vértice → Lado 1 → Lado 2 → Clic 4 afuera` para elegir el radio y volcar el arco al exterior del vértice (opuesto por el vértice) sin pisar la pieza, con *grip* verde arrastrable, líneas auxiliares limpias y flechas externas en arcos angostos.
+  - **Notas con flecha (`Nota` en 2 clics) y Líneas de centro automáticas (`+` IRAM 4502):** anotaciones técnicas editables y ejes trazo-punto automáticos en todos los agujeros detectados de las vistas ortográficas.
+  - **Globos numerados arrastrables directamente en el lienzo:** reubicá cualquier globo de la Vista Explotada con reanclaje automático de su línea guía, doble clic / clic medio / menú contextual para restaurar a automático, `Ctrl+Z`/`Ctrl+Y` y guardado en `.cota3d`.
+  - **Rótulo inteligente por pestaña y Tabla BOM adaptativa:** conserva datos globales (*autor*, *encabezado*, *revisor*) sin arrastrar títulos de piezas anteriores, y la tabla BOM se adapta automáticamente en **1 o 2 columnas** para ensambles largos sin truncar ítems.
 - **Ensambles STEP (`XCAFDoc`), Vista Explotada, Globos y Tabla BOM:**
   - Lectura multi-pieza de ensambles `.STEP`/`.STP` preservando jerarquía, nombres de instancia/definición (con fallback a nombres de sólidos BREP), colores y transformaciones reales.
   - Proyección de **Vista Explotada** en modo **`Automático (Smart)`**, **`Eje X/Y/Z`** o **`Radial 3D`** sobre base **Isométrica (ISO)** o **Caballera (45°)**, con separación `0–200 %`, trazas punteadas y **sombreado técnico 3D** opcional.
@@ -74,6 +77,7 @@ Ideal para:
 - **Acotación técnica completa (Norma IRAM 4513):**
   - **Lineal en 3 clics (`Acotar`):** `Clic 1 (P1)` → `Clic 2 (P2)` → `Clic 3` para ubicar la cota afuera de la pieza con líneas auxiliares finas y flechas rellenas 4:1, manteniendo `Ctrl` para **OSNAP** (centros `⊙`, vértices `□`, aristas `◇`) y `Shift` para traba ortogonal `0°/90°`.
   - **Diámetros (`Ø`) y Radios (`R`):** detección automática de agujeros, círculos y bordes redondeados (*fillets*) en modelos CAD y mallas, con clic derecho para alternar `Ø ↔ R` y brazo horizontal según IRAM 4513.
+  - **Ángulos (`∠` en 4 clics), Notas con flecha (`Nota`) y Líneas de centro (`+` IRAM 4502):** acotación angular con colocación exterior/interior libre, notas técnicas con punta de flecha y ejes trazo-punto automáticos en agujeros.
   - **Edición directa y segura:** *grips* arrastrables para reubicar extremos o brazos, **anclaje automático a cada vista** (las cotas acompañan a su vista al activar Cortes `A-A` o cambiar la escala), **unidades globales o por cota** (`mm`, `cm`, `m`, `in`), historial **`Ctrl+Z` / `Ctrl+Y`** y borrado con **`Supr`**.
 - **Escala exacta 1:1 + Auto-Tiling multi-hoja:**
   - Escalas `1:1`, `1:2`, `1:5`, `1:10`, `1:20`, `2:1` y **`Ajustar a 1 hoja`** con cálculo exacto y protección automática al abrir modelos a escala real (autos/aviones).
@@ -94,7 +98,7 @@ Ideal para:
   - **Buscador de propiedades tipo Orca Slicer (`Ctrl+F`):** filtrá cualquier parámetro por nombre o palabra clave sin importar tildes; al elegirlo, expande su bloque, hace scroll automático y parpadea para ubicarlo al instante.
   - Íconos vectoriales HiDPI nítidos en encabezados y cada parámetro modificado en **naranja** junto a su flecha de restaurar, **clic medio en el encabezado de cualquier sección** para restaurar toda la sección entera a valores de fábrica, más protección de rueda lateral.
 - **Atajos de teclado de fábrica y personalizables:**
-  - **30 acciones mapeables** (abrir, guardar `Ctrl+S` / `Ctrl+Shift+S`, imprimir, exportar PDF/PNG/SVG, zoom `Ctrl++` / `Ctrl+-` / `Ctrl+0`, ajustar vista, **Mover vistas `Ctrl+Shift+V`**, **Deshacer/Rehacer global `Ctrl+Z` / `Ctrl+Y`** para parámetros, vistas y cotas, nueva/duplicar/cerrar pestaña, comparar, acotar, buscar, Ajustes `Ctrl+,`, tema y más) editables en vivo desde **Ajustes (`⚙`) → Atajos de teclado** con buscador, detección de conflictos y guardado automático.
+  - **31 acciones mapeables** (abrir, guardar `Ctrl+S` / `Ctrl+Shift+S`, imprimir, exportar PDF/DXF/PNG/SVG, zoom `Ctrl++` / `Ctrl+-` / `Ctrl+0`, ajustar vista, **Mover vistas `Ctrl+Shift+V`**, **Deshacer/Rehacer global `Ctrl+Z` / `Ctrl+Y`** para parámetros, vistas, globos y cotas, nueva/duplicar/cerrar pestaña, comparar, acotar, buscar, Ajustes `Ctrl+,`, tema y más) editables en vivo desde **Ajustes (`⚙`) → Atajos de teclado** con buscador, detección de conflictos y guardado automático.
 - **Espacio de trabajo Multitab y Modo Comparar alineado:**
   - Múltiples pestañas dentro del proyecto con **botón `+` estilo navegador pegado a la última pestaña** (`Ctrl+T`), `⧉ Duplicar` compartiendo el modelo 3D sin duplicar RAM y doble clic para renombrar.
   - **Comparar lado a lado** con barra superior única (`A vs B`), **planos A y B perfectamente alineados horizontal y verticalmente** (`Alinear ambos`), **zoom y paneo sincronizados** más tabla en vivo con diferencias (`Δ mm` y `%`) de dimensiones y cotas manuales.
