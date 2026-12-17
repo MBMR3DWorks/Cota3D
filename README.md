@@ -8,6 +8,8 @@
   <a href="README.es.md"><strong>🇪🇸 Español</strong></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="https://mbmr3dworks.github.io/Cota3D/"><strong>🌐 Project Website</strong></a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="https://mbmr3dworks.github.io/Cota3D/lite/"><strong>📱 Try Cota3D Lite (Web &amp; Android)</strong></a>
 </p>
 
 <p align="center">

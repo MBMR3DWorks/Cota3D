@@ -1,0 +1,98 @@
+name: Build Cota3D Lite Android APK
+
+on:
+  push:
+    tags:
+      - 'lite-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'APK version label (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle 8.5
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.5'
+
+      - name: Bundle docs/lite assets and app icon
+        run: |
+          mkdir -p android_lite/app/src/main/assets/lite
+          cp -r docs/lite/* android_lite/app/src/main/assets/lite/
+          for d in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            mkdir -p "android_lite/app/src/main/res/$d"
+            cp docs/lite/logo.png "android_lite/app/src/main/res/$d/ic_launcher.png"
+          done
+
+      - name: Generate release signing keystore
+        run: |
+          keytool -genkey -v \
+            -keystore android_lite/app/release.keystore \
+            -alias cota3dlite \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass cota3dlite2026 \
+            -keypass cota3dlite2026 \
+            -dname "CN=Cota3D Lite, OU=MBMR 3D Works, O=MBMR 3D Works, L=Argentina, C=AR"
+
+      - name: Build signed release APK
+        working-directory: android_lite
+        run: gradle assembleRelease --no-daemon
+
+      - name: Prepare APK artifact
+        id: pkg
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/lite-v* ]]; then
+            VER="${GITHUB_REF_NAME#lite-v}"
+          else
+            VER="${{ github.event.inputs.version || '1.0.0' }}"
+          fi
+          OUT="Cota3D_Lite_v${VER}.apk"
+          cp android_lite/app/build/outputs/apk/release/app-release.apk "$OUT"
+          ls -lh "$OUT"
+          sha256sum "$OUT" > "${OUT}.sha256"
+          echo "apk_file=$OUT" >> "$GITHUB_OUTPUT"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cota3D-Lite-APK
+          path: |
+            ${{ steps.pkg.outputs.apk_file }}
+            ${{ steps.pkg.outputs.apk_file }}.sha256
+
+      - name: Publish GitHub Release (on lite-v* tags)
+        if: startsWith(github.ref, 'refs/tags/lite-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "${{ steps.pkg.outputs.apk_file }}" \
+            "${{ steps.pkg.outputs.apk_file }}.sha256" \
+            --title "Cota3D Lite v${{ steps.pkg.outputs.ver }} (Android APK)" \
+            --notes "Standalone signed Android APK for **Cota3D Lite** (independent from Cota3D Desktop).
+
+### Included
+- Native Android app wrapping Cota3D Lite 100% offline-ready (`STEP`, `STP`, `IGES`, `BREP`, `STL`, `OBJ`, `3MF`).
+- Multi-part STEP assemblies, Smart Exploded View, perimeter numbered balloons & adaptive BOM table.
+- Per-part visibility toggles, touch point-to-point measurement (`Medir`), and native Android Print/PDF, Downloads & Share sheet export (WhatsApp / Drive / Mail).
+- You can also run it directly in any browser without installing at https://mbmr3dworks.github.io/Cota3D/lite/" \
+            --latest=false
+            --prerelease=false

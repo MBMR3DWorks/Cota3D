@@ -8,6 +8,8 @@
   <strong>🇪🇸 Español</strong>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="https://mbmr3dworks.github.io/Cota3D/"><strong>🌐 Web del Proyecto</strong></a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="https://mbmr3dworks.github.io/Cota3D/lite/"><strong>📱 Probar Cota3D Lite (Web y Android)</strong></a>
 </p>
 
 <p align="center">

@@ -1,5 +1,5 @@
 /* Cota3D Lite — Responsive Touch/Desktop Controller & PWA Wiring */
-import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=4";
+import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=5";
 
 const $ = (id) => document.getElementById(id);
 
@@ -22,7 +22,7 @@ const state = {
   panY: 0,
 };
 
-const worker = new Worker("worker.js?v=4");
+const worker = new Worker("worker.js?v=5");
 
 function setStatus(txt) {
   $("statusBar").textContent = txt;
@@ -424,7 +424,45 @@ $("btnExport").addEventListener("click", (e) => {
 });
 document.addEventListener("click", () => $("exportMenu").classList.remove("open"));
 
-function downloadBlob(blob, filename) {
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const res = String(reader.result || "");
+      resolve(res.includes(",") ? res.split(",")[1] : res);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function downloadBlob(blob, filename, preferShare = false) {
+  const mime = blob.type || "application/octet-stream";
+  // Native Android APK bridge (Cota3DAndroid)
+  if (window.Cota3DAndroid && typeof window.Cota3DAndroid.saveOrShareFile === "function") {
+    try {
+      const b64 = await blobToBase64(blob);
+      window.Cota3DAndroid.saveOrShareFile(b64, filename, mime, Boolean(preferShare));
+      return;
+    } catch (err) {
+      console.warn("Android bridge export error:", err);
+    }
+  }
+  // Web Share API (Android Chrome / iOS Safari PWA)
+  if (preferShare && navigator.share) {
+    try {
+      const file = new File([blob], filename, { type: mime });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: `Cota3D Lite — ${filename}`,
+          files: [file],
+        });
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -433,6 +471,31 @@ function downloadBlob(blob, filename) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2500);
+}
+
+function renderBlueprintPngBlob(dpi = 300) {
+  return new Promise((resolve, reject) => {
+    if (!state.svgText || !state.layout) return reject(new Error("No layout"));
+    const wPx = Math.round((state.layout.paperW / 25.4) * dpi);
+    const hPx = Math.round((state.layout.paperH / 25.4) * dpi);
+    const img = new Image();
+    const blob = new Blob([state.svgText], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = wPx;
+      canvas.height = hPx;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, wPx, hPx);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((pngBlob) => resolve(pngBlob), "image/png");
+    };
+    img.onerror = (e) => {
+      URL.revokeObjectURL(url);
+      reject(e);
+    };
+    img.src = url;
+  });
 }
 
 $("actPrintPdf").addEventListener("click", () => {
@@ -444,7 +507,23 @@ $("actPrintPdf").addEventListener("click", () => {
     document.head.appendChild(styleTag);
   }
   styleTag.textContent = `@media print { @page { size: ${state.layout.paperW}mm ${state.layout.paperH}mm; margin: 0; } }`;
+  if (window.Cota3DAndroid && typeof window.Cota3DAndroid.printBlueprint === "function") {
+    const stem = (state.meta.name || "Cota3D_Blueprint").replace(/\.[^.]+$/, "");
+    window.Cota3DAndroid.printBlueprint(`${stem}_1to1`);
+    return;
+  }
   window.print();
+});
+
+$("actSharePng").addEventListener("click", async () => {
+  if (!state.svgText || !state.layout) return;
+  try {
+    const pngBlob = await renderBlueprintPngBlob(300);
+    const stem = (state.meta.name || "blueprint").replace(/\.[^.]+$/, "");
+    await downloadBlob(pngBlob, `${stem}_Cota3D_300dpi.png`, true);
+  } catch (err) {
+    console.warn(err);
+  }
 });
 
 $("actSvg").addEventListener("click", () => {
@@ -460,27 +539,15 @@ $("actDxf").addEventListener("click", () => {
   downloadBlob(new Blob([dxf], { type: "application/dxf;charset=utf-8" }), `${stem}_1to1.dxf`);
 });
 
-$("actPng").addEventListener("click", () => {
+$("actPng").addEventListener("click", async () => {
   if (!state.svgText || !state.layout) return;
-  const dpi = 300;
-  const wPx = Math.round((state.layout.paperW / 25.4) * dpi);
-  const hPx = Math.round((state.layout.paperH / 25.4) * dpi);
-  const img = new Image();
-  const blob = new Blob([state.svgText], { type: "image/svg+xml;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  img.onload = () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = wPx;
-    canvas.height = hPx;
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(img, 0, 0, wPx, hPx);
-    URL.revokeObjectURL(url);
-    canvas.toBlob((pngBlob) => {
-      const stem = (state.meta.name || "blueprint").replace(/\.[^.]+$/, "");
-      downloadBlob(pngBlob, `${stem}_300dpi.png`);
-    }, "image/png");
-  };
-  img.src = url;
+  try {
+    const pngBlob = await renderBlueprintPngBlob(300);
+    const stem = (state.meta.name || "blueprint").replace(/\.[^.]+$/, "");
+    await downloadBlob(pngBlob, `${stem}_300dpi.png`, false);
+  } catch (err) {
+    console.warn(err);
+  }
 });
 
 // PWA Registration & Android Install CTA
