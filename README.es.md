@@ -18,7 +18,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Versi%C3%B3n-1.5.1-2f6feb?style=flat-square" alt="Version" />
-  <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux%20%7C%20macOS-2b7a5b?style=flat-square" alt="Platforms" />
+  <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20Web-2b7a5b?style=flat-square" alt="Platforms" />
   <img src="https://img.shields.io/badge/CAD%20%26%20Mallas-STEP%20%7C%20STL%20%7C%20OBJ%20%7C%203MF%20%7C%20GLB%20%7C%20KN5-4b5563?style=flat-square" alt="Formats" />
   <img src="https://img.shields.io/badge/Licencia-MIT-64748b?style=flat-square" alt="License" />
 </p>
@@ -42,6 +42,8 @@ Ideal para:
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="docs/Xbox360_Slim_RF_Pico_Case_FullAssembly_Blueprint_1to1.pdf">📄 Carcasa Xbox 360 RF (Ensamble + BOM)</a>
 </p>
+
+> **📱 NUEVO — Cota3D Lite v1.0.0 (Web PWA y `.apk` Nativo para Android):** ¿Querés probar planos técnicos 1:1 ahora mismo **sin instalar nada**? Abrí **[Cota3D Lite en tu navegador](https://mbmr3dworks.github.io/Cota3D/lite/)** o instalá el **[Cota3D_Lite_v1.0.0.apk (2.5 MB)](https://github.com/MBMR3DWorks/Cota3D/releases/download/v1.5.1/Cota3D_Lite_v1.0.0.apk)** en tu celular Android. Corre 100% local/offline con soporte `STEP`/`IGES`/`BREP`/`STL`/`OBJ`/`3MF`, selector de piezas, vista explotada + BOM, medición táctil con snap, compartir por WhatsApp/Drive y exportación 1:1 a `.DXF`, `.PDF`, `.SVG` y `.PNG` 300 DPI.
 
 ---
 
