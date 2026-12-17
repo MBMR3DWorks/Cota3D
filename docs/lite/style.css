@@ -158,6 +158,11 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(-
 @media (max-width: 860px) {
   .mobile-only { display: inline-flex; }
   .hide-sm { display: none !important; }
+  .topbar { padding: 0 8px; gap: 6px; }
+  .topbar-left, .topbar-right { gap: 5px; }
+  .brand { font-size: 0.92rem; gap: 6px; }
+  .brand img { width: 24px; height: 24px; }
+  .btn-sm { padding: 5px 8px; font-size: 0.76rem; }
   .sidebar {
     position: fixed; left: 0; top: 52px; bottom: 0; width: 84vw; max-width: 310px;
     transform: translateX(-105%); transition: transform 0.2s ease;
@@ -165,6 +170,9 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(-
   }
   .sidebar.open { transform: translateX(0); }
   .drawer-backdrop.open { display: block; }
+}
+@media (max-width: 480px) {
+  .lite-badge { display: none; }
 }
 
 /* Exact 1:1 Print / Save-as-PDF Mode */

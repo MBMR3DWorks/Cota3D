@@ -72,8 +72,8 @@ export function computeSheetLayout(views, cfg) {
   // Grid slots per standard (ISO 1st-angle vs ANSI 3rd-angle)
   const isISO = cfg.standard !== "ANSI";
   const gridPos = isISO
-    ? { right: [0, 0], front: [1, 0], left: [2, 0], top: [1, 1], iso: [0, 1] }
-    : { left: [0, 0], top: [1, 0], right: [2, 1], front: [1, 1], iso: [2, 0] };
+    ? { right: [0, 0], front: [1, 0], left: [2, 0], top: [1, 1], iso: [0, 1], exploded: [2, 1] }
+    : { left: [0, 0], top: [1, 0], right: [2, 1], front: [1, 1], iso: [2, 0], exploded: [0, 1] };
 
   const activeNames = Object.keys(views).filter((k) => views[k] && views[k].width > 1e-4 && views[k].height > 1e-4);
   if (!activeNames.length) return null;
@@ -95,7 +95,8 @@ export function computeSheetLayout(views, cfg) {
   const nGapX = Math.max(0, usedCols.length - 1);
   const nGapY = Math.max(0, usedRows.length - 1);
 
-  const padL = 14, padR = 10, padT = 16, padB = 14;
+  const hasBom = !!(cfg.explodedEnabled && cfg.showBom && cfg.bom && cfg.bom.length > 0);
+  const padL = 14, padR = 12, padT = hasBom ? 24 : 16, padB = 14;
   const evalOrientation = (pw, ph) => {
     const drawW = pw - 2 * margin;
     const drawH = ph - 2 * margin - titleH;
@@ -253,23 +254,37 @@ export function renderBlueprintSvg(layout, cfg, meta) {
     const v = pv.view;
     const s = pv.scale;
 
-    // Optional flat technical shading on Isometric
+    // Optional flat technical shading on Isometric / Exploded (with per-part RGB colors!)
     if (cfg.shaded && v.shadedTris && v.shadedTris.length) {
       const st = v.shadedTris;
-      const [br, bg, bb] = th.shadeBase;
       const polys = [];
-      for (let i = 0; i < st.length; i += 7) {
+      for (let i = 0; i < st.length; i += 9) {
         const x0 = (pv.x + (st[i] - v.xmin) * s).toFixed(2);
         const y0 = (pv.y + (v.ymax - st[i + 1]) * s).toFixed(2);
         const x1 = (pv.x + (st[i + 2] - v.xmin) * s).toFixed(2);
         const y1 = (pv.y + (v.ymax - st[i + 3]) * s).toFixed(2);
         const x2 = (pv.x + (st[i + 4] - v.xmin) * s).toFixed(2);
         const y2 = (pv.y + (v.ymax - st[i + 5]) * s).toFixed(2);
-        const sh = st[i + 6];
-        const col = `rgb(${Math.round(br * sh)},${Math.round(bg * sh)},${Math.round(bb * sh)})`;
+        const col = `rgb(${Math.round(st[i + 6])},${Math.round(st[i + 7])},${Math.round(st[i + 8])})`;
         polys.push(`<polygon points="${x0},${y0} ${x1},${y1} ${x2},${y2}" fill="${col}" stroke="${col}" stroke-width="0.06" />`);
       }
       out.push(`<g>${polys.join("")}</g>`);
+    }
+
+    // Explosion trajectory trails
+    if (pv.name === "exploded" && v.trailSegs && v.trailSegs.length) {
+      const tr = v.trailSegs;
+      const td = [];
+      for (let i = 0; i < tr.length; i += 4) {
+        const x1 = (pv.x + (tr[i] - v.xmin) * s).toFixed(2);
+        const y1 = (pv.y + (v.ymax - tr[i + 1]) * s).toFixed(2);
+        const x2 = (pv.x + (tr[i + 2] - v.xmin) * s).toFixed(2);
+        const y2 = (pv.y + (v.ymax - tr[i + 3]) * s).toFixed(2);
+        td.push(`M${x1},${y1}L${x2},${y2}`);
+      }
+      if (td.length) {
+        out.push(`<path d="${td.join(" ")}" stroke="${th.subtext}" stroke-width="0.18" stroke-dasharray="2.4,1.2,0.5,1.2" fill="none" />`);
+      }
     }
 
     // Crisp feature & silhouette edges
@@ -286,11 +301,26 @@ export function renderBlueprintSvg(layout, cfg, meta) {
       out.push(`<path d="${dParts.join(" ")}" stroke="${th.visible}" stroke-width="0.34" stroke-linecap="round" stroke-linejoin="round" fill="none" />`);
     }
 
+    // Exploded numbered balloons
+    if (pv.name === "exploded" && cfg.showBalloons && v.partAnchors && v.partAnchors.length) {
+      const balloons = computeLiteBalloons(pv, layout);
+      for (const b of balloons) {
+        const dxB = b.bx - b.ax, dyB = b.by - b.ay;
+        const dist = Math.hypot(dxB, dyB);
+        const lx = dist > b.r ? b.bx - (dxB / dist) * b.r : b.bx;
+        const ly = dist > b.r ? b.by - (dyB / dist) * b.r : b.by;
+        out.push(`<line x1="${b.ax.toFixed(2)}" y1="${b.ay.toFixed(2)}" x2="${lx.toFixed(2)}" y2="${ly.toFixed(2)}" stroke="${th.text}" stroke-width="0.22" />`);
+        out.push(`<circle cx="${b.ax.toFixed(2)}" cy="${b.ay.toFixed(2)}" r="0.55" fill="${th.text}" />`);
+        out.push(`<circle cx="${b.bx.toFixed(2)}" cy="${b.by.toFixed(2)}" r="${b.r.toFixed(2)}" fill="${th.bg}" stroke="${th.text}" stroke-width="0.28" />`);
+        out.push(`<text x="${b.bx.toFixed(2)}" y="${(b.by + b.r * 0.34).toFixed(2)}" fill="${th.text}" font-size="${(b.r * 0.88).toFixed(2)}" font-weight="700" text-anchor="middle">${b.itemNo}</text>`);
+      }
+    }
+
     // View title
     out.push(`<text x="${(pv.x + pv.w * 0.5).toFixed(2)}" y="${(pv.y - 3.0).toFixed(2)}" fill="${th.text}" font-size="2.7" font-weight="700" text-anchor="middle">${escXml(v.label)}</text>`);
 
     // Automatic overall dimensions on orthographic views
-    if (cfg.showDims && pv.name !== "iso") {
+    if (cfg.showDims && pv.name !== "iso" && pv.name !== "exploded") {
       if (v.width > 0.05) {
         out.push(svgArrowDim(pv.x, pv.y + pv.h + 5.2, pv.x + pv.w, pv.y + pv.h + 5.2, formatDim(v.width, cfg.dimUnit), th.dim, true));
       }
@@ -298,6 +328,34 @@ export function renderBlueprintSvg(layout, cfg, meta) {
         out.push(svgArrowDim(pv.x - 5.2, pv.y, pv.x - 5.2, pv.y + pv.h, formatDim(v.height, cfg.dimUnit), th.dim, false));
       }
     }
+  }
+
+  // BOM Table (top-left when exploded + BOM enabled)
+  if (cfg.explodedEnabled && cfg.showBom && cfg.bom && cfg.bom.length) {
+    const bomX = dx + 3;
+    const bomY = dy + (cfg.showCal ? 9.5 : 3.0);
+    const bomW = Math.min(72, Math.max(54, dw * 0.30));
+    const hdrH = 5.0;
+    const rowH = cfg.bom.length > 12 ? 3.8 : 4.4;
+    const shown = cfg.bom.slice(0, 22);
+    const bomH = hdrH + shown.length * rowH;
+    const c1 = bomX + bomW * 0.14;
+    const c2 = bomX + bomW * 0.84;
+    out.push(`<rect x="${bomX}" y="${bomY}" width="${bomW}" height="${bomH}" fill="${th.bg}" stroke="${th.border}" stroke-width="0.34" />`);
+    out.push(`<rect x="${bomX}" y="${bomY}" width="${bomW}" height="${hdrH}" fill="${th.titleBg}" stroke="${th.border}" stroke-width="0.30" />`);
+    out.push(`<line x1="${c1}" y1="${bomY}" x2="${c1}" y2="${bomY + bomH}" stroke="${th.border}" stroke-width="0.22" />`);
+    out.push(`<line x1="${c2}" y1="${bomY}" x2="${c2}" y2="${bomY + bomH}" stroke="${th.border}" stroke-width="0.22" />`);
+    out.push(`<text x="${(bomX + c1) * 0.5}" y="${bomY + 3.4}" fill="${th.text}" font-size="1.95" font-weight="700" text-anchor="middle">Nº</text>`);
+    out.push(`<text x="${c1 + 1.4}" y="${bomY + 3.4}" fill="${th.text}" font-size="1.95" font-weight="700">PIEZA / DESCRIPCIÓN</text>`);
+    out.push(`<text x="${(c2 + bomX + bomW) * 0.5}" y="${bomY + 3.4}" fill="${th.text}" font-size="1.95" font-weight="700" text-anchor="middle">CANT.</text>`);
+    shown.forEach((e, idx) => {
+      const ry = bomY + hdrH + idx * rowH;
+      if (idx > 0) out.push(`<line x1="${bomX}" y1="${ry}" x2="${bomX + bomW}" y2="${ry}" stroke="${th.border}" stroke-width="0.18" />`);
+      const tyR = ry + rowH * 0.68;
+      out.push(`<text x="${(bomX + c1) * 0.5}" y="${tyR}" fill="${th.text}" font-size="1.85" font-weight="700" text-anchor="middle">${e.itemNo}</text>`);
+      out.push(`<text x="${c1 + 1.4}" y="${tyR}" fill="${th.text}" font-size="1.85">${escXml(String(e.name).slice(0, 26))}</text>`);
+      out.push(`<text x="${(c2 + bomX + bomW) * 0.5}" y="${tyR}" fill="${th.text}" font-size="1.85" font-weight="700" text-anchor="middle">${e.quantity}</text>`);
+    });
   }
   out.push(`</g>`);
 
@@ -359,6 +417,60 @@ export function renderBlueprintSvg(layout, cfg, meta) {
   return out.join("\n");
 }
 
+export function computeLiteBalloons(pv, layout) {
+  const v = pv.view;
+  const s = pv.scale;
+  const cx = pv.x + pv.w * 0.5;
+  const cy = pv.y + pv.h * 0.5;
+  const byItem = new Map();
+  for (const a of v.partAnchors || []) {
+    const ax = pv.x + (a.ax - v.xmin) * s;
+    const ay = pv.y + (v.ymax - a.ay) * s;
+    const d2 = (ax - cx) ** 2 + (ay - cy) ** 2;
+    const prev = byItem.get(a.itemNo);
+    if (!prev || d2 > prev.d2) byItem.set(a.itemNo, { itemNo: a.itemNo, ax, ay, d2 });
+  }
+  const list = [...byItem.values()].sort((a, b) => a.itemNo - b.itemNo);
+  const r = list.length <= 10 ? 2.9 : 2.4;
+  const halo = 11.0;
+  const minX = layout.drawX + r + 1.5, maxX = layout.drawX + layout.drawW - r - 1.5;
+  const minY = layout.drawY + r + 1.5, maxY = layout.drawY + layout.drawH - r - 1.5;
+
+  const nodes = list.map((it, idx) => {
+    let dx = it.ax - cx, dy = it.ay - cy;
+    let n = Math.hypot(dx, dy);
+    if (n < 1e-3) {
+      const ang = (2 * Math.PI * idx) / Math.max(1, list.length);
+      dx = Math.cos(ang); dy = Math.sin(ang); n = 1;
+    }
+    const ux = dx / n, uy = dy / n;
+    const bx = Math.max(minX, Math.min(maxX, it.ax + ux * (halo + r)));
+    const by = Math.max(minY, Math.min(maxY, it.ay + uy * (halo + r)));
+    return { itemNo: it.itemNo, ax: it.ax, ay: it.ay, bx, by, r };
+  });
+
+  const dMin = 2 * r + 1.2;
+  for (let iter = 0; iter < 30; iter++) {
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const dx = nodes[j].bx - nodes[i].bx;
+        const dy = nodes[j].by - nodes[i].by;
+        const dist = Math.hypot(dx, dy);
+        if (dist < dMin) {
+          const ux = dist > 1e-3 ? dx / dist : 1;
+          const uy = dist > 1e-3 ? dy / dist : 0;
+          const push = 0.52 * (dMin - dist);
+          nodes[i].bx = Math.max(minX, Math.min(maxX, nodes[i].bx - ux * push));
+          nodes[i].by = Math.max(minY, Math.min(maxY, nodes[i].by - uy * push));
+          nodes[j].bx = Math.max(minX, Math.min(maxX, nodes[j].bx + ux * push));
+          nodes[j].by = Math.max(minY, Math.min(maxY, nodes[j].by + uy * push));
+        }
+      }
+    }
+  }
+  return nodes;
+}
+
 export function exportLayeredDxf(layout, cfg, meta) {
   const { paperW: pw, paperH: ph, drawX: dx, drawY: dy, drawW: dw, drawH: dh, titleH } = layout;
   const lines = [];
@@ -418,7 +530,7 @@ export function exportLayeredDxf(layout, cfg, meta) {
       );
     }
     addText(pv.x + pv.w * 0.25, pv.y - 2.5, v.label, 2.4, "ROTULO");
-    if (cfg.showDims && pv.name !== "iso") {
+    if (cfg.showDims && pv.name !== "iso" && pv.name !== "exploded") {
       if (v.width > 0.05) {
         const yd = pv.y + pv.h + 5.2;
         addLine(pv.x, yd, pv.x + pv.w, yd, "COTAS");

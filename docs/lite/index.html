@@ -20,13 +20,12 @@
           <span>Cota3D</span>
           <span class="lite-badge">LITE</span>
         </a>
-        <button id="btnOpen" class="btn btn-primary btn-sm" type="button" data-en="Open 3D" data-es="Abrir 3D">Open 3D</button>
-        <input id="fileInput" type="file" accept=".stl,.obj,.3mf" hidden />
+        <button id="btnOpen" class="btn btn-primary btn-sm" type="button" data-en="Open" data-es="Abrir">Open</button>
+        <input id="fileInput" type="file" accept=".step,.stp,.iges,.igs,.brep,.stl,.obj,.3mf" hidden />
         <span id="filePill" class="file-pill hide-sm" data-en="No model loaded" data-es="Sin modelo">No model loaded</span>
       </div>
 
       <div class="topbar-right">
-        <button id="btnInstall" class="btn btn-sm" type="button" style="display:none;" data-en="📲 Install App" data-es="📲 Instalar App">📲 Install App</button>
         <div class="dropdown">
           <button id="btnExport" class="btn btn-green btn-sm" type="button" disabled data-en="Export ▾" data-es="Exportar ▾">Export ▾</button>
           <div id="exportMenu" class="dropdown-menu">
@@ -36,7 +35,7 @@
             <button id="actPng" type="button" data-en="🖼 PNG 300 DPI" data-es="🖼 PNG 300 DPI">🖼 PNG 300 DPI</button>
           </div>
         </div>
-        <button id="btnLang" class="btn btn-sm" type="button">🇪🇸 ES</button>
+        <button id="btnLang" class="btn btn-sm" type="button">ES</button>
       </div>
     </header>
 
@@ -44,6 +43,7 @@
       <div id="drawerBackdrop" class="drawer-backdrop"></div>
 
       <aside id="sidebar" class="sidebar">
+        <button id="btnInstall" class="btn btn-primary btn-sm" type="button" style="display:none; justify-content:center;" data-en="📲 Install Cota3D Lite on Phone" data-es="📲 Instalar Cota3D Lite en el celular">📲 Install Cota3D Lite on Phone</button>
         <div class="sec">
           <div class="sec-title" data-en="Orthographic Views" data-es="Vistas Ortográficas">Orthographic Views</div>
           <div class="grid-2" style="margin-bottom:8px;">
@@ -84,6 +84,19 @@
                 <option value="in">in</option>
               </select>
             </div>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-title" data-en="Assembly & Exploded View" data-es="Ensamble y Vista Explotada">Assembly &amp; Exploded View</div>
+          <label class="check-row" style="margin-bottom:8px;"><input type="checkbox" id="chkExploded" /> <span data-en="Enable Exploded View" data-es="Activar Vista Explotada">Enable Exploded View</span></label>
+          <div class="field">
+            <label><span data-en="Separation" data-es="Separación">Separation</span>: <b id="lblExpPct">100%</b></label>
+            <input id="rngExpPct" type="range" min="0" max="200" value="100" />
+          </div>
+          <div class="grid-2" style="margin-top:6px;">
+            <label class="check-row"><input type="checkbox" id="chkBalloons" checked /> <span data-en="Balloons (1,2..)" data-es="Globos (1,2..)">Balloons (1,2..)</span></label>
+            <label class="check-row"><input type="checkbox" id="chkBom" checked /> <span data-en="BOM Table" data-es="Tabla BOM">BOM Table</span></label>
           </div>
         </div>
 
@@ -185,14 +198,14 @@
 
         <div id="emptyState" class="empty-state">
           <img src="logo.png" alt="Cota3D Lite" style="width:68px; height:68px; border-radius:14px;" />
-          <h2 data-en="Drop a 3D Model (.STL, .OBJ, .3MF)" data-es="Arrastrá un modelo 3D (.STL, .OBJ, .3MF)">Drop a 3D Model (.STL, .OBJ, .3MF)</h2>
-          <p data-en="100% local & private — runs offline in your browser or Android phone. Exports 1:1 PDF, SVG & 3-layer DXF."
-             data-es="100% local y privado — corre offline en tu navegador o celular Android. Exporta PDF 1:1, SVG y DXF con capas.">
-            100% local &amp; private — runs offline in your browser or Android phone. Exports 1:1 PDF, SVG &amp; 3-layer DXF.
+          <h2 data-en="Drop a 3D Model (.STEP, .IGES, .STL, .OBJ, .3MF)" data-es="Arrastrá un modelo 3D (.STEP, .IGES, .STL, .OBJ, .3MF)">Drop a 3D Model (.STEP, .IGES, .STL, .OBJ, .3MF)</h2>
+          <p data-en="100% local & private — OpenCASCADE WASM for STEP assemblies + Exploded BOM, 1:1 PDF, SVG & DXF."
+             data-es="100% local y privado — OpenCASCADE WASM para ensambles STEP + Vista Explotada, BOM, PDF 1:1, SVG y DXF.">
+            100% local &amp; private — OpenCASCADE WASM for STEP assemblies + Exploded BOM, 1:1 PDF, SVG &amp; DXF.
           </p>
           <div class="empty-actions">
             <button id="btnEmptyOpen" class="btn btn-primary" type="button" data-en="📂 Choose 3D File" data-es="📂 Elegir archivo 3D">📂 Choose 3D File</button>
-            <button id="btnLoadDemo" class="btn" type="button" data-en="⚡ Try Demo L-Bracket" data-es="⚡ Probar pieza de ejemplo">⚡ Try Demo L-Bracket</button>
+            <button id="btnLoadDemo" class="btn" type="button" data-en="⚡ Try 3-Part Demo Assembly" data-es="⚡ Probar ensamble de ejemplo">⚡ Try 3-Part Demo Assembly</button>
           </div>
         </div>
 

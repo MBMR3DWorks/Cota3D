@@ -1,15 +1,26 @@
-/* Cota3D Lite — Client-Side 3D Mesh Parser & Orthographic/ISO Projection Worker */
+/* Cota3D Lite — Client-Side 3D CAD (STEP/IGES/BREP via occt-import-js WASM) & Mesh (STL/OBJ/3MF) Projection Worker */
 "use strict";
 
-let currentModel = null; // { name, positions: Float32Array (9*N), triCount }
+let currentModel = null; // { name, kind, parts: [{ name, rawPos, colorRgb, itemNo }], bom: [{ itemNo, name, quantity }], triCount }
+let occtPromise = null;
 
+const OCCT_CDN = "https://cdn.jsdelivr.net/npm/occt-import-js@0.0.23/dist/";
 const UNIT_SCALE = { mm: 1.0, cm: 10.0, m: 1000.0, in: 25.4 };
 
+const PART_PALETTE = [
+  [120, 155, 196],
+  [146, 178, 146],
+  [196, 168, 120],
+  [168, 142, 188],
+  [130, 178, 188],
+  [196, 140, 140],
+];
+
 const VIEW_BASIS = {
-  top:   { label: "PLANTA (TOP)",       u: [1, 0, 0],  v: [0, 1, 0],  d: [0, 0, 1] },
-  front: { label: "FRENTE (FRONT)",     u: [1, 0, 0],  v: [0, 0, 1],  d: [0, -1, 0] },
-  right: { label: "PERFIL DER. (RIGHT)",u: [0, 1, 0],  v: [0, 0, 1],  d: [1, 0, 0] },
-  left:  { label: "PERFIL IZQ. (LEFT)", u: [0, -1, 0], v: [0, 0, 1],  d: [-1, 0, 0] },
+  top:   { label: "PLANTA (TOP)",        u: [1, 0, 0],  v: [0, 1, 0],  d: [0, 0, 1] },
+  front: { label: "FRENTE (FRONT)",      u: [1, 0, 0],  v: [0, 0, 1],  d: [0, -1, 0] },
+  right: { label: "PERFIL DER. (RIGHT)", u: [0, 1, 0],  v: [0, 0, 1],  d: [1, 0, 0] },
+  left:  { label: "PERFIL IZQ. (LEFT)",  u: [0, -1, 0], v: [0, 0, 1],  d: [-1, 0, 0] },
   iso:   {
     label: "ISOMÉTRICA (ISO)",
     u: [0.70710678, 0.70710678, 0.0],
@@ -18,56 +29,120 @@ const VIEW_BASIS = {
   },
 };
 
-function parseSTL(buffer) {
+async function getOcct() {
+  if (!occtPromise) {
+    occtPromise = (async () => {
+      self.postMessage({ type: "status", message: "Cargando motor CAD OpenCASCADE (WASM ~3 MB)..." });
+      importScripts(OCCT_CDN + "occt-import-js.js");
+      return await occtimportjs({
+        locateFile: (fname) => OCCT_CDN + fname,
+      });
+    })();
+  }
+  return occtPromise;
+}
+
+async function parseCAD(buffer, ext, fallbackName) {
+  const occt = await getOcct();
+  const fileBytes = new Uint8Array(buffer);
+  const params = {
+    linearUnit: "millimeter",
+    linearDeflectionType: "bounding_box_ratio",
+    linearDeflection: 0.0025,
+    angularDeflection: 0.35,
+  };
+  let res;
+  if (ext === "iges" || ext === "igs") {
+    res = occt.ReadIgesFile(fileBytes, params);
+  } else if (ext === "brep") {
+    res = occt.ReadBrepFile(fileBytes, params);
+  } else {
+    res = occt.ReadStepFile(fileBytes, params);
+  }
+  if (!res || !res.success || !res.meshes || !res.meshes.length) {
+    throw new Error("No se pudo leer geometría válida del archivo CAD.");
+  }
+  const parts = [];
+  for (let mi = 0; mi < res.meshes.length; mi++) {
+    const m = res.meshes[mi];
+    const posArr = m.attributes && m.attributes.position && m.attributes.position.array;
+    const idxArr = m.index && m.index.array;
+    if (!posArr || !idxArr || idxArr.length < 3) continue;
+    const triCount = Math.floor(idxArr.length / 3);
+    const flat = new Float32Array(triCount * 9);
+    for (let t = 0; t < triCount; t++) {
+      const i0 = idxArr[t * 3] * 3;
+      const i1 = idxArr[t * 3 + 1] * 3;
+      const i2 = idxArr[t * 3 + 2] * 3;
+      const o = t * 9;
+      flat[o] = posArr[i0];     flat[o + 1] = posArr[i0 + 1]; flat[o + 2] = posArr[i0 + 2];
+      flat[o + 3] = posArr[i1]; flat[o + 4] = posArr[i1 + 1]; flat[o + 5] = posArr[i1 + 2];
+      flat[o + 6] = posArr[i2]; flat[o + 7] = posArr[i2 + 1]; flat[o + 8] = posArr[i2 + 2];
+    }
+    let col = null;
+    if (Array.isArray(m.color) && m.color.length >= 3) {
+      col = [
+        Math.round(Math.max(0, Math.min(1, m.color[0])) * 255),
+        Math.round(Math.max(0, Math.min(1, m.color[1])) * 255),
+        Math.round(Math.max(0, Math.min(1, m.color[2])) * 255),
+      ];
+    }
+    const nm = (m.name && String(m.name).trim()) || `${fallbackName.replace(/\.[^.]+$/, "")}_${mi + 1}`;
+    parts.push({ name: nm, rawPos: flat, colorRgb: col });
+  }
+  if (!parts.length) throw new Error("El archivo CAD no contiene sólidos triangulables.");
+  return parts;
+}
+
+function parseSTL(buffer, fallbackName) {
   const bytes = new Uint8Array(buffer);
   const view = new DataView(buffer);
   let isBinary = false;
   if (bytes.byteLength >= 84) {
     const triCount = view.getUint32(80, true);
-    if (84 + triCount * 50 === bytes.byteLength && triCount > 0) {
-      isBinary = true;
-    }
+    if (84 + triCount * 50 === bytes.byteLength && triCount > 0) isBinary = true;
   }
+  let pos;
   if (isBinary) {
     const triCount = view.getUint32(80, true);
-    const pos = new Float32Array(triCount * 9);
+    pos = new Float32Array(triCount * 9);
     let off = 84;
     for (let i = 0; i < triCount; i++) {
-      off += 12; // skip normal
+      off += 12;
       const base = i * 9;
-      for (let k = 0; k < 9; k++) {
-        pos[base + k] = view.getFloat32(off, true);
-        off += 4;
-      }
-      off += 2; // attribute byte count
+      for (let k = 0; k < 9; k++) { pos[base + k] = view.getFloat32(off, true); off += 4; }
+      off += 2;
     }
-    return pos;
+  } else {
+    const text = new TextDecoder("utf-8").decode(bytes);
+    const verts = [];
+    const re = /vertex\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) verts.push(parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]));
+    pos = new Float32Array(verts.slice(0, Math.floor(verts.length / 9) * 9));
   }
-  // ASCII STL fallback
-  const text = new TextDecoder("utf-8").decode(bytes);
-  const verts = [];
-  const re = /vertex\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)/g;
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    verts.push(parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]));
-  }
-  const triCount = Math.floor(verts.length / 9);
-  return new Float32Array(verts.slice(0, triCount * 9));
+  return [{ name: fallbackName.replace(/\.[^.]+$/, ""), rawPos: pos, colorRgb: null }];
 }
 
-function parseOBJ(buffer) {
+function parseOBJ(buffer, fallbackName) {
   const text = new TextDecoder("utf-8").decode(new Uint8Array(buffer));
   const vList = [];
-  const out = [];
+  const groups = new Map();
+  let curName = fallbackName.replace(/\.[^.]+$/, "");
+  const getBuf = (nm) => {
+    if (!groups.has(nm)) groups.set(nm, []);
+    return groups.get(nm);
+  };
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line || line.charCodeAt(0) === 35) continue;
-    if (line.startsWith("v ")) {
+    if (line.startsWith("o ") || line.startsWith("g ")) {
+      const nm = line.slice(2).trim();
+      if (nm) curName = nm;
+    } else if (line.startsWith("v ")) {
       const p = line.split(/\s+/);
-      if (p.length >= 4) {
-        vList.push(parseFloat(p[1]), parseFloat(p[2]), parseFloat(p[3]));
-      }
+      if (p.length >= 4) vList.push(parseFloat(p[1]), parseFloat(p[2]), parseFloat(p[3]));
     } else if (line.startsWith("f ")) {
       const p = line.split(/\s+/);
       const idxs = [];
@@ -78,6 +153,7 @@ function parseOBJ(buffer) {
         const idx = raw > 0 ? raw - 1 : nVerts + raw;
         if (idx >= 0 && idx < nVerts) idxs.push(idx);
       }
+      const out = getBuf(curName);
       for (let j = 1; j + 1 < idxs.length; j++) {
         const i0 = idxs[0] * 3, i1 = idxs[j] * 3, i2 = idxs[j + 1] * 3;
         out.push(
@@ -88,7 +164,11 @@ function parseOBJ(buffer) {
       }
     }
   }
-  return new Float32Array(out);
+  const parts = [];
+  for (const [nm, arr] of groups.entries()) {
+    if (arr.length >= 9) parts.push({ name: nm, rawPos: new Float32Array(arr), colorRgb: null });
+  }
+  return parts;
 }
 
 async function inflateRaw(u8) {
@@ -103,22 +183,19 @@ async function inflateRaw(u8) {
   return new Uint8Array(ab);
 }
 
-async function parse3MF(buffer) {
+async function parse3MF(buffer, fallbackName) {
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
-  // Find End of Central Directory (0x06054b50)
   let eocd = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65558); i--) {
-    if (view.getUint32(i, true) === 0x06054b50) {
-      eocd = i;
-      break;
-    }
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   }
   if (eocd < 0) throw new Error("Archivo .3MF inválido (no es un ZIP válido).");
   const cdEntries = view.getUint16(eocd + 10, true);
   let cdOff = view.getUint32(eocd + 16, true);
   const decoder = new TextDecoder("utf-8");
-  const out = [];
+  const parts = [];
+  let pIdx = 1;
 
   for (let e = 0; e < cdEntries; e++) {
     if (view.getUint32(cdOff, true) !== 0x02014b50) break;
@@ -130,8 +207,8 @@ async function parse3MF(buffer) {
     const lfhOff = view.getUint32(cdOff + 42, true);
     const fname = decoder.decode(bytes.subarray(cdOff + 46, cdOff + 46 + nameLen));
     cdOff += 46 + nameLen + extraLen + commentLen;
-
     if (!fname.toLowerCase().endsWith(".model")) continue;
+
     const lNameLen = view.getUint16(lfhOff + 26, true);
     const lExtraLen = view.getUint16(lfhOff + 28, true);
     const dataStart = lfhOff + 30 + lNameLen + lExtraLen;
@@ -140,17 +217,21 @@ async function parse3MF(buffer) {
     if (!xmlBytes) continue;
     const xml = decoder.decode(xmlBytes);
 
-    // Extract per-<mesh> blocks
-    const meshRe = /<mesh\b[^>]*>([\s\S]*?)<\/mesh>/gi;
-    let mm;
-    while ((mm = meshRe.exec(xml)) !== null) {
-      const block = mm[1];
+    const objRe = /<object\b([^>]*)>([\s\S]*?)<\/object>/gi;
+    let om;
+    while ((om = objRe.exec(xml)) !== null) {
+      const attrs = om[1];
+      const body = om[2];
+      const nmM = /\bname="([^"]+)"/i.exec(attrs);
+      const nm = (nmM && nmM[1].trim()) || `${fallbackName.replace(/\.[^.]+$/, "")}_${pIdx}`;
+      const meshM = /<mesh\b[^>]*>([\s\S]*?)<\/mesh>/i.exec(body);
+      if (!meshM) continue;
+      const block = meshM[1];
       const vList = [];
       const vRe = /<vertex\b[^>]*\bx="([^"]+)"[^>]*\by="([^"]+)"[^>]*\bz="([^"]+)"/gi;
       let vm;
-      while ((vm = vRe.exec(block)) !== null) {
-        vList.push(parseFloat(vm[1]), parseFloat(vm[2]), parseFloat(vm[3]));
-      }
+      while ((vm = vRe.exec(block)) !== null) vList.push(parseFloat(vm[1]), parseFloat(vm[2]), parseFloat(vm[3]));
+      const out = [];
       const tRe = /<triangle\b[^>]*\bv1="(\d+)"[^>]*\bv2="(\d+)"[^>]*\bv3="(\d+)"/gi;
       let tm;
       const nV = vList.length / 3;
@@ -164,56 +245,60 @@ async function parse3MF(buffer) {
           );
         }
       }
+      if (out.length >= 9) {
+        parts.push({ name: nm, rawPos: new Float32Array(out), colorRgb: null });
+        pIdx++;
+      }
     }
   }
-  return new Float32Array(out);
+  return parts;
 }
 
-function generateDemoBracket() {
-  // Parametric L-Bracket: 70 x 45 x 42 mm with base plate, vertical wall & gusset rib
-  const tris = [];
-  function addBox(x0, y0, z0, x1, y1, z1) {
+function generateDemoAssembly() {
+  function boxTris(x0, y0, z0, x1, y1, z1) {
     const p = [
       [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
       [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
     ];
     const f = [
-      [0, 2, 1], [0, 3, 2], // bottom
-      [4, 5, 6], [4, 6, 7], // top
-      [0, 1, 5], [0, 5, 4], // front
-      [2, 3, 7], [2, 7, 6], // back
-      [0, 4, 7], [0, 7, 3], // left
-      [1, 2, 6], [1, 6, 5], // right
+      [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
+      [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6],
+      [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5],
     ];
-    for (const [a, b, c] of f) {
-      tris.push(...p[a], ...p[b], ...p[c]);
-    }
+    const out = [];
+    for (const [a, b, c] of f) out.push(...p[a], ...p[b], ...p[c]);
+    return new Float32Array(out);
   }
-  // Base plate (70 x 45 x 8 mm)
-  addBox(0, 0, 0, 70, 45, 8);
-  // Vertical flange (10 x 45 x 42 mm)
-  addBox(0, 0, 8, 10, 45, 42);
-  // Top boss / pad on base (24 x 24 x 4 mm)
-  addBox(34, 10.5, 8, 58, 34.5, 12);
-  // Triangular reinforcement rib (center Y=19..26, X=10..34, Z=8..36)
-  const yA = 19, yB = 26;
-  const rP = [
-    [10, yA, 8], [34, yA, 8], [10, yA, 36],
-    [10, yB, 8], [34, yB, 8], [10, yB, 36],
+  // 3-part demo assembly (Base + Tapa Superior + Buje Central) so Exploded + BOM work in 1 tap!
+  return [
+    { name: "Base_Soporte", rawPos: boxTris(0, 0, 0, 72, 46, 12), colorRgb: [120, 155, 196] },
+    { name: "Tapa_Superior", rawPos: boxTris(6, 5, 12, 66, 41, 18), colorRgb: [146, 178, 146] },
+    { name: "Buje_Central", rawPos: boxTris(26, 15, 18, 46, 31, 30), colorRgb: [196, 168, 120] },
   ];
-  const rF = [
-    [0, 1, 2], [3, 5, 4],
-    [1, 4, 5], [1, 5, 2],
-    [0, 2, 5], [0, 5, 3],
-    [0, 3, 4], [0, 4, 1],
-  ];
-  for (const [a, b, c] of rF) {
-    tris.push(...rP[a], ...rP[b], ...rP[c]);
-  }
-  return new Float32Array(tris);
 }
 
-function transformPositions(rawPos, opts) {
+function assignBom(parts) {
+  const byName = new Map();
+  const bom = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    const key = p.name.trim() || `Pieza_${i + 1}`;
+    let entry = byName.get(key);
+    if (!entry) {
+      entry = { itemNo: bom.length + 1, name: key, quantity: 0 };
+      byName.set(key, entry);
+      bom.push(entry);
+    }
+    entry.quantity += 1;
+    p.itemNo = entry.itemNo;
+    if (!p.colorRgb) {
+      p.colorRgb = PART_PALETTE[(entry.itemNo - 1) % PART_PALETTE.length];
+    }
+  }
+  return bom;
+}
+
+function transformParts(parts, opts) {
   const scale = UNIT_SCALE[opts.unit] || 1.0;
   const yUp = opts.upAxis === "Y";
   const rx = ((opts.rotX || 0) * Math.PI) / 180;
@@ -223,37 +308,43 @@ function transformPositions(rawPos, opts) {
   const cy = Math.cos(ry), sy = Math.sin(ry);
   const cz = Math.cos(rz), sz = Math.sin(rz);
 
-  const n = rawPos.length;
-  const out = new Float32Array(n);
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
 
-  for (let i = 0; i < n; i += 3) {
-    let x = rawPos[i] * scale;
-    let y = rawPos[i + 1] * scale;
-    let z = rawPos[i + 2] * scale;
-    if (yUp) {
-      const ty = y;
-      y = -z;
-      z = ty;
+  const transformed = parts.map((p) => {
+    const raw = p.rawPos;
+    const out = new Float32Array(raw.length);
+    for (let i = 0; i < raw.length; i += 3) {
+      let x = raw[i] * scale;
+      let y = raw[i + 1] * scale;
+      let z = raw[i + 2] * scale;
+      if (yUp) { const ty = y; y = -z; z = ty; }
+      if (rx) { const ty = y * cx - z * sx; const tz = y * sx + z * cx; y = ty; z = tz; }
+      if (ry) { const tx = x * cy + z * sy; const tz = -x * sy + z * cy; x = tx; z = tz; }
+      if (rz) { const tx = x * cz - y * sz; const ty = x * sz + y * cz; x = tx; y = ty; }
+      out[i] = x; out[i + 1] = y; out[i + 2] = z;
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
     }
-    if (rx) { const ty = y * cx - z * sx; const tz = y * sx + z * cx; y = ty; z = tz; }
-    if (ry) { const tx = x * cy + z * sy; const tz = -x * sy + z * cy; x = tx; z = tz; }
-    if (rz) { const tx = x * cz - y * sz; const ty = x * sz + y * cz; x = tx; y = ty; }
-    out[i] = x; out[i + 1] = y; out[i + 2] = z;
-    if (x < minX) minX = x; if (x > maxX) maxX = x;
-    if (y < minY) minY = y; if (y > maxY) maxY = y;
-    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-  }
+    return { name: p.name, itemNo: p.itemNo, colorRgb: p.colorRgb, pos: out };
+  });
 
-  // Re-center to origin [0..dim]
-  for (let i = 0; i < n; i += 3) {
-    out[i] -= minX;
-    out[i + 1] -= minY;
-    out[i + 2] -= minZ;
+  for (const tp of transformed) {
+    const a = tp.pos;
+    let pMinX = Infinity, pMinY = Infinity, pMinZ = Infinity;
+    let pMaxX = -Infinity, pMaxY = -Infinity, pMaxZ = -Infinity;
+    for (let i = 0; i < a.length; i += 3) {
+      a[i] -= minX; a[i + 1] -= minY; a[i + 2] -= minZ;
+      if (a[i] < pMinX) pMinX = a[i]; if (a[i] > pMaxX) pMaxX = a[i];
+      if (a[i + 1] < pMinY) pMinY = a[i + 1]; if (a[i + 1] > pMaxY) pMaxY = a[i + 1];
+      if (a[i + 2] < pMinZ) pMinZ = a[i + 2]; if (a[i + 2] > pMaxZ) pMaxZ = a[i + 2];
+    }
+    tp.bbox = [pMinX, pMinY, pMinZ, pMaxX, pMaxY, pMaxZ];
+    tp.center = [0.5 * (pMinX + pMaxX), 0.5 * (pMinY + pMaxY), 0.5 * (pMinZ + pMaxZ)];
   }
   return {
-    pos: out,
+    parts: transformed,
     dims: [maxX - minX, maxY - minY, maxZ - minZ],
   };
 }
@@ -262,8 +353,7 @@ function buildEdgeTopology(pos) {
   const triCount = pos.length / 9;
   const normals = new Float32Array(triCount * 3);
   const edgeMap = new Map();
-  const edges = []; // [ax,ay,az, bx,by,bz, t1, t2]
-
+  const edges = [];
   const qKey = (x, y, z) => `${Math.round(x * 100)},${Math.round(y * 100)},${Math.round(z * 100)}`;
 
   for (let t = 0; t < triCount; t++) {
@@ -280,9 +370,7 @@ function buildEdgeTopology(pos) {
     if (nl > 1e-9) { nx /= nl; ny /= nl; nz /= nl; }
     normals[t * 3] = nx; normals[t * 3 + 1] = ny; normals[t * 3 + 2] = nz;
 
-    const k0 = qKey(x0, y0, z0);
-    const k1 = qKey(x1, y1, z1);
-    const k2 = qKey(x2, y2, z2);
+    const k0 = qKey(x0, y0, z0), k1 = qKey(x1, y1, z1), k2 = qKey(x2, y2, z2);
     const pairs = [
       [k0, k1, x0, y0, z0, x1, y1, z1],
       [k1, k2, x1, y1, z1, x2, y2, z2],
@@ -304,137 +392,223 @@ function buildEdgeTopology(pos) {
   return { normals, edges, triCount };
 }
 
-function projectView(pos, topo, viewName, creaseDeg, withShading) {
+function projectPartsList(partsWithOffsets, viewName, label, creaseDeg, withShading) {
   const basis = VIEW_BASIS[viewName];
   const [ux, uy, uz] = basis.u;
   const [vx, vy, vz] = basis.v;
   const [dx, dy, dz] = basis.d;
   const cosThresh = Math.cos((creaseDeg * Math.PI) / 180);
-  const { normals, edges, triCount } = topo;
 
   const segs = [];
+  const shadedItems = [];
+  const partAnchors = [];
+  const trailSegs = [];
   let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+  const totalTris = partsWithOffsets.reduce((s, p) => s + p.pos.length / 9, 0);
+  const doShade = withShading && (viewName === "iso") && totalTris <= 22000;
+  const lx = 0.45, ly = -0.35, lz = 0.82;
 
-  // Bounds from all vertices
-  for (let i = 0; i < pos.length; i += 3) {
-    const x = pos[i], y = pos[i + 1], z = pos[i + 2];
-    const pu = x * ux + y * uy + z * uz;
-    const pv = x * vx + y * vy + z * vz;
-    if (pu < xmin) xmin = pu; if (pu > xmax) xmax = pu;
-    if (pv < ymin) ymin = pv; if (pv > ymax) ymax = pv;
-  }
+  for (const item of partsWithOffsets) {
+    const { pos, shift, topo, itemNo, colorRgb, center } = item;
+    const [sx, sy, sz] = shift;
+    const { normals, edges, triCount } = topo;
 
-  for (let i = 0; i < edges.length; i++) {
-    const [ax, ay, az, bx, by, bz, t1, t2] = edges[i];
-    let keep = false;
-    if (t2 === -1) {
-      keep = true;
-    } else {
-      const n1x = normals[t1 * 3], n1y = normals[t1 * 3 + 1], n1z = normals[t1 * 3 + 2];
-      const n2x = normals[t2 * 3], n2y = normals[t2 * 3 + 1], n2z = normals[t2 * 3 + 2];
-      const dotN = n1x * n2x + n1y * n2y + n1z * n2z;
-      if (dotN < cosThresh) {
+    let pMinU = Infinity, pMaxU = -Infinity, pMinV = Infinity, pMaxV = -Infinity;
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = pos[i] + sx, y = pos[i + 1] + sy, z = pos[i + 2] + sz;
+      const pu = x * ux + y * uy + z * uz;
+      const pv = x * vx + y * vy + z * vz;
+      if (pu < xmin) xmin = pu; if (pu > xmax) xmax = pu;
+      if (pv < ymin) ymin = pv; if (pv > ymax) ymax = pv;
+      if (pu < pMinU) pMinU = pu; if (pu > pMaxU) pMaxU = pu;
+      if (pv < pMinV) pMinV = pv; if (pv > pMaxV) pMaxV = pv;
+    }
+
+    if (Math.hypot(sx, sy, sz) > 0.5) {
+      const c0u = center[0] * ux + center[1] * uy + center[2] * uz;
+      const c0v = center[0] * vx + center[1] * vy + center[2] * vz;
+      const c1u = (center[0] + sx) * ux + (center[1] + sy) * uy + (center[2] + sz) * uz;
+      const c1v = (center[0] + sx) * vx + (center[1] + sy) * vy + (center[2] + sz) * vz;
+      trailSegs.push(c0u, c0v, c1u, c1v);
+    }
+
+    partAnchors.push({
+      itemNo,
+      ax: 0.5 * (pMinU + pMaxU),
+      ay: 0.5 * (pMinV + pMaxV),
+      rx0: pMinU, ry0: pMinV, rx1: pMaxU, ry1: pMaxV,
+    });
+
+    for (let i = 0; i < edges.length; i++) {
+      const [ax, ay, az, bx, by, bz, t1, t2] = edges[i];
+      let keep = false;
+      if (t2 === -1) {
         keep = true;
       } else {
-        const d1 = n1x * dx + n1y * dy + n1z * dz;
-        const d2 = n2x * dx + n2y * dy + n2z * dz;
-        if ((d1 >= 0 && d2 < 0) || (d1 < 0 && d2 >= 0)) keep = true;
+        const n1x = normals[t1 * 3], n1y = normals[t1 * 3 + 1], n1z = normals[t1 * 3 + 2];
+        const n2x = normals[t2 * 3], n2y = normals[t2 * 3 + 1], n2z = normals[t2 * 3 + 2];
+        if (n1x * n2x + n1y * n2y + n1z * n2z < cosThresh) {
+          keep = true;
+        } else {
+          const d1 = n1x * dx + n1y * dy + n1z * dz;
+          const d2 = n2x * dx + n2y * dy + n2z * dz;
+          if ((d1 >= 0 && d2 < 0) || (d1 < 0 && d2 >= 0)) keep = true;
+        }
+      }
+      if (!keep) continue;
+      const u1 = (ax + sx) * ux + (ay + sy) * uy + (az + sz) * uz;
+      const v1 = (ax + sx) * vx + (ay + sy) * vy + (az + sz) * vz;
+      const u2 = (bx + sx) * ux + (by + sy) * uy + (bz + sz) * uz;
+      const v2 = (bx + sx) * vx + (by + sy) * vy + (bz + sz) * vz;
+      if (Math.hypot(u2 - u1, v2 - v1) < 0.02) continue;
+      segs.push(u1, v1, u2, v2);
+    }
+
+    if (doShade) {
+      const [cr, cg, cb] = colorRgb || [140, 175, 212];
+      for (let t = 0; t < triCount; t++) {
+        const nx = normals[t * 3], ny = normals[t * 3 + 1], nz = normals[t * 3 + 2];
+        if (nx * dx + ny * dy + nz * dz <= -0.02) continue;
+        const b = t * 9;
+        const x0 = pos[b] + sx, y0 = pos[b + 1] + sy, z0 = pos[b + 2] + sz;
+        const x1 = pos[b + 3] + sx, y1 = pos[b + 4] + sy, z1 = pos[b + 5] + sz;
+        const x2 = pos[b + 6] + sx, y2 = pos[b + 7] + sy, z2 = pos[b + 8] + sz;
+        const depth = ((x0 + x1 + x2) * dx + (y0 + y1 + y2) * dy + (z0 + z1 + z2) * dz) / 3.0;
+        const shade = Math.max(0.32, Math.min(1.0, 0.44 + 0.56 * Math.max(0, nx * lx + ny * ly + nz * lz)));
+        shadedItems.push([
+          depth,
+          x0 * ux + y0 * uy + z0 * uz, x0 * vx + y0 * vy + z0 * vz,
+          x1 * ux + y1 * uy + z1 * uz, x1 * vx + y1 * vy + z1 * vz,
+          x2 * ux + y2 * uy + z2 * uz, x2 * vx + y2 * vy + z2 * vz,
+          Math.round(cr * shade), Math.round(cg * shade), Math.round(cb * shade),
+        ]);
       }
     }
-    if (!keep) continue;
-    const u1 = ax * ux + ay * uy + az * uz;
-    const v1 = ax * vx + ay * vy + az * vz;
-    const u2 = bx * ux + by * uy + bz * uz;
-    const v2 = bx * vx + by * vy + bz * vz;
-    if (Math.hypot(u2 - u1, v2 - v1) < 0.02) continue;
-    segs.push(u1, v1, u2, v2);
   }
 
   let shadedTris = null;
-  if (withShading && viewName === "iso" && triCount <= 18000) {
-    const lx = 0.45, ly = -0.35, lz = 0.82;
-    const items = [];
-    for (let t = 0; t < triCount; t++) {
-      const nx = normals[t * 3], ny = normals[t * 3 + 1], nz = normals[t * 3 + 2];
-      if (nx * dx + ny * dy + nz * dz <= -0.02) continue;
-      const b = t * 9;
-      const x0 = pos[b], y0 = pos[b + 1], z0 = pos[b + 2];
-      const x1 = pos[b + 3], y1 = pos[b + 4], z1 = pos[b + 5];
-      const x2 = pos[b + 6], y2 = pos[b + 7], z2 = pos[b + 8];
-      const depth = ((x0 + x1 + x2) * dx + (y0 + y1 + y2) * dy + (z0 + z1 + z2) * dz) / 3.0;
-      const shade = Math.max(0.28, Math.min(1.0, 0.42 + 0.58 * Math.max(0, nx * lx + ny * ly + nz * lz)));
-      items.push([
-        depth,
-        x0 * ux + y0 * uy + z0 * uz, x0 * vx + y0 * vy + z0 * vz,
-        x1 * ux + y1 * uy + z1 * uz, x1 * vx + y1 * vy + z1 * vz,
-        x2 * ux + y2 * uy + z2 * uz, x2 * vx + y2 * vy + z2 * vz,
-        shade,
-      ]);
-    }
-    items.sort((a, b) => a[0] - b[0]);
-    shadedTris = new Float32Array(items.length * 7);
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i], o = i * 7;
+  if (doShade && shadedItems.length) {
+    shadedItems.sort((a, b) => a[0] - b[0]);
+    shadedTris = new Float32Array(shadedItems.length * 9);
+    for (let i = 0; i < shadedItems.length; i++) {
+      const it = shadedItems[i], o = i * 9;
       shadedTris[o] = it[1]; shadedTris[o + 1] = it[2];
       shadedTris[o + 2] = it[3]; shadedTris[o + 3] = it[4];
       shadedTris[o + 4] = it[5]; shadedTris[o + 5] = it[6];
-      shadedTris[o + 6] = it[7];
+      shadedTris[o + 6] = it[7]; shadedTris[o + 7] = it[8]; shadedTris[o + 8] = it[9];
     }
   }
 
   return {
-    name: viewName,
-    label: basis.label,
+    name: label.startsWith("VISTA EXPLOTADA") ? "exploded" : viewName,
+    label,
     xmin, xmax, ymin, ymax,
     width: Math.max(0, xmax - xmin),
     height: Math.max(0, ymax - ymin),
     segs: new Float32Array(segs),
+    trailSegs: new Float32Array(trailSegs),
     shadedTris,
+    partAnchors,
   };
+}
+
+function computeExplodedShifts(parts, dims, factor) {
+  if (parts.length <= 1 || factor <= 0.01) {
+    return parts.map(() => [0, 0, 0]);
+  }
+  // Global assembly centroid
+  const gcx = dims[0] * 0.5, gcy = dims[1] * 0.5, gcz = dims[2] * 0.5;
+  const diag = Math.max(10, Math.hypot(dims[0], dims[1], dims[2]));
+  // Anchor largest part near origin and push others outward along dominant axis
+  let maxVol = -1, baseIdx = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const b = parts[i].bbox;
+    const vol = (b[3] - b[0]) * (b[4] - b[1]) * (b[5] - b[2]);
+    if (vol > maxVol) { maxVol = vol; baseIdx = i; }
+  }
+  const bc = parts[baseIdx].center;
+  return parts.map((p, i) => {
+    if (i === baseIdx) return [0, 0, 0];
+    let vx = p.center[0] - bc[0];
+    let vy = p.center[1] - bc[1];
+    let vz = p.center[2] - bc[2];
+    let n = Math.hypot(vx, vy, vz);
+    if (n < 1e-3) {
+      vx = p.center[0] - gcx; vy = p.center[1] - gcy; vz = p.center[2] - gcz;
+      n = Math.hypot(vx, vy, vz);
+    }
+    if (n < 1e-3) { vz = 1.0; n = 1.0; }
+    // Snap cleanly to dominant axis if strongly aligned (Smart Auto Explode!)
+    const ax = Math.abs(vx), ay = Math.abs(vy), az = Math.abs(vz);
+    const mx = Math.max(ax, ay, az);
+    if (mx > 0.65 * n) {
+      if (ax === mx) { vy = 0; vz = 0; vx = Math.sign(vx); }
+      else if (ay === mx) { vx = 0; vz = 0; vy = Math.sign(vy); }
+      else { vx = 0; vy = 0; vz = Math.sign(vz); }
+    } else {
+      vx /= n; vy /= n; vz /= n;
+    }
+    const dist = (0.32 * diag + 0.55 * n) * factor;
+    return [vx * dist, vy * dist, vz * dist];
+  });
 }
 
 self.onmessage = async (ev) => {
   const msg = ev.data;
   try {
     if (msg.type === "load") {
-      let rawPos;
+      let parts;
       const ext = (msg.name.split(".").pop() || "").toLowerCase();
       if (msg.demo) {
-        rawPos = generateDemoBracket();
+        parts = generateDemoAssembly();
+      } else if (["step", "stp", "iges", "igs", "brep"].includes(ext)) {
+        parts = await parseCAD(msg.buffer, ext, msg.name);
       } else if (ext === "stl") {
-        rawPos = parseSTL(msg.buffer);
+        parts = parseSTL(msg.buffer, msg.name);
       } else if (ext === "obj") {
-        rawPos = parseOBJ(msg.buffer);
+        parts = parseOBJ(msg.buffer, msg.name);
       } else if (ext === "3mf") {
-        rawPos = await parse3MF(msg.buffer);
+        parts = await parse3MF(msg.buffer, msg.name);
       } else {
-        throw new Error(`Formato .${ext} no soportado en Lite todavía (usá .STL, .OBJ o .3MF).`);
+        throw new Error(`Formato .${ext} no soportado (usá .STEP, .IGES, .STL, .OBJ o .3MF).`);
       }
-      if (!rawPos || rawPos.length < 9) {
-        throw new Error("El archivo 3D no contiene triángulos válidos.");
-      }
-      currentModel = { name: msg.name, rawPos, triCount: rawPos.length / 9 };
-      self.postMessage({ type: "loaded", name: msg.name, triCount: currentModel.triCount });
+      const bom = assignBom(parts);
+      const triCount = parts.reduce((s, p) => s + p.rawPos.length / 9, 0);
+      if (triCount < 1) throw new Error("El archivo 3D no contiene triángulos válidos.");
+      currentModel = { name: msg.name, parts, bom, triCount };
+      self.postMessage({ type: "loaded", name: msg.name, triCount, partCount: parts.length, bom });
     }
 
     if (msg.type === "project" || (msg.type === "load" && msg.projectOpts)) {
       if (!currentModel) return;
       const opts = msg.projectOpts || msg.opts;
-      const { pos, dims } = transformPositions(currentModel.rawPos, opts);
-      const topo = buildEdgeTopology(pos);
+      const { parts, dims } = transformParts(currentModel.parts, opts);
+      const withTopo = parts.map((p) => ({ ...p, topo: buildEdgeTopology(p.pos), shift: [0, 0, 0] }));
       const views = {};
       const transfers = [];
       for (const vName of opts.views) {
         if (!VIEW_BASIS[vName]) continue;
-        const pv = projectView(pos, topo, vName, opts.creaseDeg || 25, !!opts.shaded);
+        const pv = projectPartsList(withTopo, vName, VIEW_BASIS[vName].label, opts.creaseDeg || 25, !!opts.shaded);
         views[vName] = pv;
         transfers.push(pv.segs.buffer);
         if (pv.shadedTris) transfers.push(pv.shadedTris.buffer);
+      }
+      if (opts.explodedEnabled) {
+        const pct = Math.max(0, Math.min(200, opts.explodedPct ?? 100));
+        const shifts = computeExplodedShifts(parts, dims, pct / 100.0);
+        const expList = withTopo.map((p, i) => ({ ...p, shift: shifts[i] }));
+        const evView = projectPartsList(expList, "iso", `VISTA EXPLOTADA (${pct}%)`, opts.creaseDeg || 25, !!opts.shaded);
+        views.exploded = evView;
+        transfers.push(evView.segs.buffer);
+        if (evView.trailSegs) transfers.push(evView.trailSegs.buffer);
+        if (evView.shadedTris) transfers.push(evView.shadedTris.buffer);
       }
       self.postMessage({
         type: "projected",
         name: currentModel.name,
         triCount: currentModel.triCount,
+        partCount: currentModel.parts.length,
+        bom: currentModel.bom,
         dims,
         views,
       }, transfers);

@@ -7,7 +7,8 @@ const state = {
   lang: (navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en",
   rot: { x: 0, y: 0, z: 0 },
   modelLoaded: false,
-  meta: { name: "", triCount: 0, dims: [0, 0, 0] },
+  meta: { name: "", triCount: 0, partCount: 0, dims: [0, 0, 0] },
+  bom: [],
   views: null,
   layout: null,
   svgText: "",
@@ -28,7 +29,7 @@ function applyLang(l) {
   document.querySelectorAll("[data-en]").forEach((el) => {
     el.textContent = el.getAttribute(l === "es" ? "data-es" : "data-en");
   });
-  $("btnLang").textContent = l === "es" ? "🇬🇧 EN" : "🇪🇸 ES";
+  $("btnLang").textContent = l === "es" ? "EN" : "ES";
 }
 
 function readConfig() {
@@ -56,6 +57,11 @@ function readConfig() {
     showDims: $("chkDims").checked,
     showCal: $("chkCal").checked,
     shaded: $("chkShaded").checked,
+    explodedEnabled: $("chkExploded").checked,
+    explodedPct: parseInt($("rngExpPct").value, 10) || 100,
+    showBalloons: $("chkBalloons").checked,
+    showBom: $("chkBom").checked,
+    bom: state.bom,
     tbStyle: $("selTbStyle").value,
     tbTitle: $("txtTitle").value.trim(),
     tbAuthor: $("txtAuthor").value.trim(),
@@ -121,13 +127,18 @@ function zoomAt(factor, cx, cy) {
 
 worker.onmessage = (ev) => {
   const msg = ev.data;
-  if (msg.type === "loaded") {
+  if (msg.type === "status") {
+    setStatus(msg.message);
+  } else if (msg.type === "loaded") {
     state.modelLoaded = true;
     state.meta.name = msg.name;
     state.meta.triCount = msg.triCount;
+    state.meta.partCount = msg.partCount || 1;
+    state.bom = msg.bom || [];
     $("filePill").textContent = msg.name;
   } else if (msg.type === "projected") {
-    state.meta = { name: msg.name, triCount: msg.triCount, dims: msg.dims };
+    state.meta = { name: msg.name, triCount: msg.triCount, partCount: msg.partCount || 1, dims: msg.dims };
+    state.bom = msg.bom || state.bom;
     state.views = msg.views;
     const isFirst = !state.layout;
     rebuildSheet(isFirst);
@@ -156,8 +167,9 @@ function loadDemo() {
   $("lblRotX").textContent = "0°";
   $("lblRotY").textContent = "0°";
   $("lblRotZ").textContent = "0°";
-  setStatus(state.lang === "es" ? "Generando pieza de ejemplo..." : "Generating demo L-Bracket...");
-  worker.postMessage({ type: "load", name: "Soporte_L_Demo.stl", demo: true, projectOpts: readConfig() });
+  $("chkExploded").checked = true;
+  setStatus(state.lang === "es" ? "Generando ensamble de ejemplo..." : "Generating 3-part demo assembly...");
+  worker.postMessage({ type: "load", name: "Ensamble_Demo_3Piezas.step", demo: true, projectOpts: readConfig() });
   closeDrawer();
 }
 
@@ -243,12 +255,14 @@ $("btnFit").addEventListener("click", fitView);
 window.addEventListener("resize", () => { if (state.layout) fitView(); });
 
 // Sidebar parameter bindings
-const projIds = ["vTop", "vFront", "vRight", "vLeft", "vIso", "selUp", "selFileUnit", "chkShaded"];
+const projIds = ["vTop", "vFront", "vRight", "vLeft", "vIso", "selUp", "selFileUnit", "chkShaded", "chkExploded"];
 projIds.forEach((id) => $(id).addEventListener("change", requestProjection));
 $("rngCrease").addEventListener("input", () => { $("lblCrease").textContent = `${$("rngCrease").value}°`; });
 $("rngCrease").addEventListener("change", requestProjection);
+$("rngExpPct").addEventListener("input", () => { $("lblExpPct").textContent = `${$("rngExpPct").value}%`; });
+$("rngExpPct").addEventListener("change", requestProjection);
 
-const layoutIds = ["selStandard", "selScale", "selPaper", "selOrient", "selTheme", "selDimUnit", "chkGrid", "chkDims", "chkCal", "selTbStyle"];
+const layoutIds = ["selStandard", "selScale", "selPaper", "selOrient", "selTheme", "selDimUnit", "chkGrid", "chkDims", "chkCal", "chkBalloons", "chkBom", "selTbStyle"];
 layoutIds.forEach((id) => $(id).addEventListener("change", () => rebuildSheet(id === "selPaper" || id === "selOrient")));
 ["txtTitle", "txtAuthor"].forEach((id) => $(id).addEventListener("input", () => rebuildSheet(false)));
 
