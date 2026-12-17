@@ -205,6 +205,12 @@
 
     @media (max-width: 720px) {
       .nav-links a.hide-sm { display: none; }
+      .nav-inner { gap: 8px; }
+      .nav-links { gap: 10px; font-size: 0.86rem; }
+      .brand { font-size: 1.05rem; gap: 8px; }
+      .brand img { width: 28px; height: 28px; }
+      .ver-pill { display: none; }
+      .lang-btn { padding: 5px 9px; font-size: 0.78rem; white-space: nowrap; }
     }
   </style>
 </head>
@@ -217,7 +223,7 @@
         <span class="ver-pill">v1.5.1</span>
       </a>
       <div class="nav-links">
-        <a href="#lite" style="color:#6ee7b7; font-weight:700;" data-en="Lite (Android/Web)" data-es="Lite (Android/Web)">Lite (Android/Web)</a>
+        <a href="#lite" class="hide-sm" style="color:#6ee7b7; font-weight:700;" data-en="Lite (Android/Web)" data-es="Lite (Android/Web)">Lite (Android/Web)</a>
         <a href="#demo" class="hide-sm" data-en="Demo" data-es="Demo">Demo</a>
         <a href="#features" class="hide-sm" data-en="Features" data-es="Funciones">Features</a>
         <a href="#gallery" class="hide-sm" data-en="Gallery" data-es="Galería">Gallery</a>
