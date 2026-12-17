@@ -1,5 +1,5 @@
 /* Cota3D Lite — Responsive Touch/Desktop Controller & PWA Wiring */
-import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=5";
+import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=6";
 
 const $ = (id) => document.getElementById(id);
 
@@ -22,7 +22,18 @@ const state = {
   panY: 0,
 };
 
-const worker = new Worker("worker.js?v=5");
+const worker = new Worker("worker.js?v=6");
+
+function showLoading(msg) {
+  const ov = $("loadingOverlay");
+  if (!ov) return;
+  if (msg) $("loadingMsg").textContent = msg;
+  ov.classList.add("active");
+}
+function hideLoading() {
+  const ov = $("loadingOverlay");
+  if (ov) ov.classList.remove("active");
+}
 
 function setStatus(txt) {
   $("statusBar").textContent = txt;
@@ -187,6 +198,8 @@ worker.onmessage = (ev) => {
   const msg = ev.data;
   if (msg.type === "status") {
     setStatus(msg.message);
+    const lm = $("loadingMsg");
+    if (lm && $("loadingOverlay")?.classList.contains("active")) lm.textContent = msg.message;
   } else if (msg.type === "loaded") {
     state.modelLoaded = true;
     state.meta.name = msg.name;
@@ -200,6 +213,7 @@ worker.onmessage = (ev) => {
     $("filePill").textContent = msg.name;
     renderPartsList();
   } else if (msg.type === "projected") {
+    hideLoading();
     state.meta = { name: msg.name, triCount: msg.triCount, partCount: msg.partCount || 1, dims: msg.dims };
     state.bom = msg.bom || [];
     state.views = msg.views;
@@ -211,6 +225,7 @@ worker.onmessage = (ev) => {
     }
     rebuildSheet(isFirst);
   } else if (msg.type === "error") {
+    hideLoading();
     setStatus(`Error: ${msg.message}`);
     alert(msg.message);
   }
@@ -223,7 +238,9 @@ async function loadFile(file) {
   $("lblRotX").textContent = "0°";
   $("lblRotY").textContent = "0°";
   $("lblRotZ").textContent = "0°";
-  setStatus(state.lang === "es" ? `Cargando ${file.name}...` : `Loading ${file.name}...`);
+  const loadTxt = state.lang === "es" ? `Cargando ${file.name}...` : `Loading ${file.name}...`;
+  setStatus(loadTxt);
+  showLoading(loadTxt);
   const buf = await file.arrayBuffer();
   worker.postMessage({ type: "load", name: file.name, buffer: buf, projectOpts: readConfig() }, [buf]);
   closeDrawer();
@@ -236,7 +253,9 @@ function loadDemo() {
   $("lblRotY").textContent = "0°";
   $("lblRotZ").textContent = "0°";
   $("chkExploded").checked = true;
-  setStatus(state.lang === "es" ? "Generando ensamble de ejemplo..." : "Generating 3-part demo assembly...");
+  const demoTxt = state.lang === "es" ? "Generando ensamble de ejemplo..." : "Generating 3-part demo assembly...";
+  setStatus(demoTxt);
+  showLoading(demoTxt);
   worker.postMessage({ type: "load", name: "Ensamble_Demo_3Piezas.step", demo: true, projectOpts: readConfig() });
   closeDrawer();
 }

@@ -158,7 +158,7 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(-
 .mobile-only { display: none; }
 .drawer-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 20; }
 
-@media (max-width: 860px) {
+@media (max-width: 980px), (max-height: 540px) {
   .mobile-only { display: inline-flex; }
   .hide-sm { display: none !important; }
   .topbar { padding: 0 8px; gap: 6px; }
@@ -174,15 +174,76 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(-
   .sidebar.open { transform: translateX(0); }
   .drawer-backdrop.open { display: block; }
 }
+@media (max-height: 540px) {
+  .topbar { height: 44px; }
+  .sidebar { top: 44px; }
+  .vp-controls, .status-bar { bottom: 8px; }
+}
 @media (max-width: 480px) {
   .lite-badge { display: none; }
+}
+
+/* Signature Cota3D CAD Loading Overlay */
+.loading-overlay {
+  position: absolute; inset: 0; z-index: 35;
+  display: none; align-items: center; justify-content: center;
+  background: rgba(8, 15, 29, 0.72); backdrop-filter: blur(5px);
+}
+.loading-overlay.active { display: flex; }
+.loading-card {
+  width: min(320px, 86vw);
+  background: rgba(15, 26, 46, 0.96);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  border-radius: 14px; padding: 20px 22px;
+  text-align: center; box-shadow: 0 18px 50px rgba(0,0,0,0.65);
+}
+.loading-cube {
+  width: 56px; height: 56px; margin: 0 auto 10px;
+  display: block; filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.55));
+}
+.loading-cube .cube-spin {
+  transform-origin: 32px 32px;
+  animation: cotaSpin 2.4s linear infinite;
+}
+.loading-cube .cube-dash {
+  stroke-dasharray: 120;
+  animation: cotaDraw 1.6s ease-in-out infinite alternate;
+}
+.loading-title {
+  font-size: 0.94rem; font-weight: 700; color: #f8fafc; margin-bottom: 4px;
+}
+.loading-msg {
+  font-size: 0.8rem; color: #94a3b8; margin-bottom: 12px;
+  min-height: 1.2em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.loading-bar {
+  height: 5px; width: 100%; border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16); overflow: hidden;
+}
+.loading-bar-fill {
+  height: 100%; width: 42%; border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #38bdf8, #10b981);
+  animation: cotaSlide 1.15s ease-in-out infinite;
+}
+@keyframes cotaSpin {
+  0% { transform: rotate(0deg) scale(0.96); }
+  50% { transform: rotate(180deg) scale(1.04); }
+  100% { transform: rotate(360deg) scale(0.96); }
+}
+@keyframes cotaDraw {
+  from { stroke-dashoffset: 60; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes cotaSlide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
 }
 
 /* Exact 1:1 Print / Save-as-PDF Mode */
 @media print {
   @page { margin: 0; }
   html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
-  .topbar, .sidebar, .drawer-backdrop, .vp-controls, .status-bar, .empty-state { display: none !important; }
+  .topbar, .sidebar, .drawer-backdrop, .vp-controls, .status-bar, .empty-state, .loading-overlay { display: none !important; }
   .app-shell, .workspace, .viewport-wrap { display: block !important; height: auto !important; overflow: visible !important; background: #fff !important; }
   .stage { position: static !important; transform: none !important; }
   .sheet-shadow { box-shadow: none !important; border-radius: 0 !important; }

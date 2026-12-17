@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#0b1220" />
   <link rel="icon" type="image/png" href="logo.png" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=5" />
+  <link rel="stylesheet" href="style.css?v=6" />
 </head>
 <body>
   <div class="app-shell">
@@ -218,6 +218,22 @@
           </div>
         </div>
 
+        <div id="loadingOverlay" class="loading-overlay" aria-live="polite">
+          <div class="loading-card">
+            <svg class="loading-cube" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <g class="cube-spin">
+                <polygon class="cube-dash" points="32,8 54,20 54,44 32,56 10,44 10,20" stroke="#38bdf8" stroke-width="2.4" stroke-linejoin="round" />
+                <polyline points="10,20 32,32 54,20" stroke="#60a5fa" stroke-width="1.8" stroke-linejoin="round" />
+                <line x1="32" y1="32" x2="32" y2="56" stroke="#60a5fa" stroke-width="1.8" />
+                <circle cx="32" cy="32" r="3.2" fill="#10b981" />
+              </g>
+            </svg>
+            <div class="loading-title">Cota3D Lite</div>
+            <div id="loadingMsg" class="loading-msg">Proyectando vistas 1:1...</div>
+            <div class="loading-bar"><div class="loading-bar-fill"></div></div>
+          </div>
+        </div>
+
         <div id="statusBar" class="status-bar" data-en="Ready — 100% client-side" data-es="Listo — 100% local en tu dispositivo">Ready — 100% client-side</div>
 
         <div class="vp-controls">
@@ -231,6 +247,6 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=5"></script>
+  <script type="module" src="app.js?v=6"></script>
 </body>
 </html>
