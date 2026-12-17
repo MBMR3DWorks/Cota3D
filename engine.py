@@ -16,6 +16,7 @@ import base64
 import json
 import math
 import os
+import re
 
 # Disable OpenBLAS multi-threading before importing numpy (prevents Windows 0xc0000005 under ThreadPoolExecutor/QThread)
 for _blas_env in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
@@ -1035,6 +1036,58 @@ def _is_generic_step_name(name: str) -> bool:
     return low.startswith(("open cascade", "solid", "compound", "shape", "none", "=>"))
 
 
+_STEP_SOLID_NAME_RE = re.compile(r"\b(?:MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS)\s*\(\s*'((?:[^']|'')*)'")
+
+
+def _extract_step_solid_names_from_text(text: str) -> List[str]:
+    """Extract solid names in entity order from STEP AP203/AP214 text."""
+    return [m.replace("''", "'").strip() for m in _STEP_SOLID_NAME_RE.findall(text or "")]
+
+
+def _extract_step_solid_names(filepath: str) -> List[str]:
+    """Safely read a STEP file and extract MANIFOLD_SOLID_BREP / BREP_WITH_VOIDS names."""
+    try:
+        with open(filepath, "r", encoding="utf-8", errors="ignore") as fh:
+            return _extract_step_solid_names_from_text(fh.read())
+    except Exception:
+        return []
+
+
+def _build_named_cad_solids(
+    solids: List[Any],
+    raw_names: List[str],
+    color: Optional[Tuple[float, float, float]] = None,
+) -> List[ModelPart]:
+    """Build ModelPart list for multi-solid CAD shapes, recovering STEP solid names when available."""
+    use_raw = (len(raw_names) == len(solids)) and any(
+        nm and not _is_generic_step_name(nm) for nm in raw_names
+    )
+    parts: List[ModelPart] = []
+    def_counts: Dict[str, int] = {}
+    used_disp: set = set()
+    for idx, sol in enumerate(solids, 1):
+        cand = raw_names[idx - 1].strip() if use_raw else ""
+        canon = cand if (cand and not _is_generic_step_name(cand)) else f"Sólido {idx}"
+        ckey = canon.lower()
+        n_inst = def_counts.get(ckey, 0) + 1
+        def_counts[ckey] = n_inst
+        disp = canon if (n_inst == 1 and canon not in used_disp) else f"{canon} #{n_inst}"
+        while disp in used_disp:
+            n_inst += 1
+            disp = f"{canon} #{n_inst}"
+        used_disp.add(disp)
+        parts.append(
+            ModelPart(
+                name=disp,
+                kind="cad",
+                shape=sol,
+                definition_name=canon,
+                color_rgb=color,
+            )
+        )
+    return parts
+
+
 def _xcaf_label_name(lbl: Any) -> str:
     try:
         attr = TDataStd_Name()
@@ -1165,16 +1218,7 @@ def _load_step_xcaf_ocp(
             solids.append(solid_fn(exp.Current()))
             exp.Next()
         if len(solids) > 1:
-            return [
-                ModelPart(
-                    name=f"Sólido {idx}",
-                    kind="cad",
-                    shape=sol,
-                    definition_name=f"Sólido {idx}",
-                    color_rgb=col,
-                )
-                for idx, sol in enumerate(solids, 1)
-            ]
+            return _build_named_cad_solids(solids, _extract_step_solid_names(filepath), color=col)
         raw_nm = def_nm or inst_nm
         clean_nm = stem if _is_generic_step_name(raw_nm) else raw_nm
         return [
@@ -1254,21 +1298,19 @@ def _load_cad_parts(filepath: str, ext: str, stem: str, cancel_check: Optional[C
                 read_fn(shape, filepath, BRep_Builder())
 
             _check_cancel(cancel_check)
-            parts: List[ModelPart] = []
+            solids_fb: List[Any] = []
             solid_fn = getattr(TopoDS, "Solid_s", None) or getattr(TopoDS, "Solid")
             exp = TopExp_Explorer(shape, TopAbs_SOLID)
-            idx = 1
             while exp.More():
                 _check_cancel(cancel_check)
-                sol = solid_fn(exp.Current())
-                parts.append(ModelPart(name=f"Sólido {idx}", kind="cad", shape=sol))
-                idx += 1
+                solids_fb.append(solid_fn(exp.Current()))
                 exp.Next()
-            if not parts:
-                parts.append(ModelPart(name=stem, kind="cad", shape=shape))
-            elif len(parts) == 1:
-                parts[0].name = stem
-            return parts
+            if not solids_fb:
+                return [ModelPart(name=stem, kind="cad", shape=shape)]
+            if len(solids_fb) == 1:
+                return [ModelPart(name=stem, kind="cad", shape=solids_fb[0])]
+            raw_fb = _extract_step_solid_names(filepath) if ext in (".step", ".stp") else []
+            return _build_named_cad_solids(solids_fb, raw_fb)
 
     elif CAD_BACKEND == "freecad":
         parts = []

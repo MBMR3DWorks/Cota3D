@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versi%C3%B3n-1.4.0-2f6feb?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Versi%C3%B3n-1.5.0-2f6feb?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux%20%7C%20macOS-2b7a5b?style=flat-square" alt="Platforms" />
   <img src="https://img.shields.io/badge/CAD%20%26%20Mallas-STEP%20%7C%20STL%20%7C%20OBJ%20%7C%203MF%20%7C%20GLB%20%7C%20KN5-4b5563?style=flat-square" alt="Formats" />
   <img src="https://img.shields.io/badge/Licencia-MIT-64748b?style=flat-square" alt="License" />
@@ -52,10 +52,14 @@ Ideal para:
 
 ## Características principales
 
-- **Ensambles STEP (`XCAFDoc`), Vista Explotada, Globos y Tabla BOM (v1.4.0):**
-  - Lectura multi-pieza de ensambles `.STEP`/`.STP` preservando jerarquía, nombres de instancia/definición, colores y transformaciones reales.
+- **Tipografía normalizada (`Tecnico` IRAM 4503), Cotas Angulares (`∠`), Notas y Líneas de Centro (`+`) (v1.5.0):**
+  - Fuente técnica normalizada **Tecnico (SIL OFL)** incluida y seleccionable para rótulo, cotas, globos y BOM (o *Monoespaciada*).
+  - **Cota angular en 3 clics (`∠`)**, **Nota con flecha en 2 clics**, **líneas de centro automáticas (`+` IRAM 4502)** en agujeros y **globos arrastrables directamente en el lienzo** con reanclaje inteligente.
+  - **Exportación `.DXF` 1:1 con capas (`ezdxf`):** exporta `CONTORNOS`, `OCULTAS`, `EJES`, `COTAS` y `ROTULO` con entidades reales **`CIRCLE`** / **`ARC`** listas para AutoCAD, LibreCAD, corte láser o CNC (con soporte *Hoja 1 + Hoja 2*).
+- **Ensambles STEP (`XCAFDoc`), Vista Explotada, Globos y Tabla BOM:**
+  - Lectura multi-pieza de ensambles `.STEP`/`.STP` preservando jerarquía, nombres de instancia/definición (con fallback a nombres de sólidos BREP), colores y transformaciones reales.
   - Proyección de **Vista Explotada** en modo **`Automático (Smart)`**, **`Eje X/Y/Z`** o **`Radial 3D`** sobre base **Isométrica (ISO)** o **Caballera (45°)**, con separación `0–200 %`, trazas punteadas y **sombreado técnico 3D** opcional.
-  - **Globos numerados (`1, 2, 3...`)** con enrutamiento inteligente anti-cruces y **Tabla BOM automática** editable (**`Editar Tabla BOM...`**, botón **`⚡ Solo Lámina de Ensamble`**) más modo **`Vista de ensamble en hoja aparte`** (`Hoja 1: Plano` + `Hoja 2: Ensamble` navegables y exportables juntos en PDF/impresión).
+  - **Globos numerados (`1, 2, 3...`)** arrastrables con enrutamiento inteligente anti-cruces y **Tabla BOM adaptativa** (1 o 2 columnas para ensambles largos, diálogo **`Editar Tabla BOM...`**, botón **`⚡ Solo Lámina de Ensamble`**) más modo **`Vista de ensamble en hoja aparte`** (`Hoja 1: Plano` + `Hoja 2: Ensamble` navegables y exportables juntos en PDF, DXF o impresión).
 - **Auto-actualizador integrado (GitHub Releases):**
   - Verificación automática o manual de nuevas versiones desde *Acerca de / Ajustes*, descarga con validación **SHA-256** e instalación silenciosa con reinicio automático en Windows, Linux y macOS.
 
@@ -78,7 +82,7 @@ Ideal para:
 - **Cortes, Rótulo y Exportación:**
   - **Cortes / Secciones (`CORTE A-A`)** en planos X, Y o Z con casilleros editables en **`%` y `mm` exactos** sincronizados con el slider.
   - **Rótulo técnico editable** (Compacto `14 mm` o IRAM 4508 `22 mm`) con memoria automática entre sesiones, grosores IRAM 4502 configurables y calibración fina de impresora (`X%` / `Y%`).
-  - **Exportación e Impresión directa (`Ctrl+P`):** **PDF Vectorial 1:1** (600 DPI), **PNG 300 / 150 DPI** y **SVG Vectorial**.
+  - **Exportación e Impresión directa (`Ctrl+P`):** **PDF Vectorial 1:1** (600 DPI), **DXF 1:1 con capas**, **PNG 300 / 150 DPI** y **SVG Vectorial**.
   - Interfaz moderna con **Modo Oscuro / Modo Claro**, panel lateral colapsable (`Ctrl+B`), HUD flotante (`Info / Coords`), recuadro inicial clickeable y guía rápida integrada (`?`).
 - **Proyectos editables por pestaña (`.cota3d`) + Autoguardado estilo Blender:**
   - Guardá la pestaña activa (**`Guardar ▾`** / `Ctrl+S` / `Ctrl+Shift+S`) en un archivo **`.cota3d`** con ruta relativa + absoluta al modelo 3D, piezas activas, rotación, corte `A-A`, parámetros, rótulo y todas las cotas manuales (con relink guiado si moviste o renombraste el modelo 3D).
@@ -100,11 +104,11 @@ Ideal para:
 ## Descarga rápida (sin instalar Python)
 
 Andá a la sección **[Releases](../../releases)** y bajá la versión para tu sistema:
-- **Windows (Instalador):** `Instalar_Cota3D_v1.4.0.exe`
-- **Windows (Portable):** `Cota3D_v1.4.0_Portable_Win64.zip` *(descomprimir y ejecutar `Cota3D.exe`)*
-- **Linux x86_64 (Portable — Debian, Ubuntu, Bazzite, Fedora, Arch):** `Cota3D_v1.4.0_Linux_x64.tar.gz` *(descomprimir y correr `./instalar_icono.sh` para agregar el ícono al menú)*
-- **macOS Apple Silicon (M1 / M2 / M3 / M4):** `Cota3D_v1.4.0_macOS_AppleSilicon.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
-- **macOS Intel (x86_64):** `Cota3D_v1.4.0_macOS_Intel.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
+- **Windows (Instalador):** `Instalar_Cota3D_v1.5.0.exe`
+- **Windows (Portable):** `Cota3D_v1.5.0_Portable_Win64.zip` *(descomprimir y ejecutar `Cota3D.exe`)*
+- **Linux x86_64 (Portable — Debian, Ubuntu, Bazzite, Fedora, Arch):** `Cota3D_v1.5.0_Linux_x64.tar.gz` *(descomprimir y correr `./instalar_icono.sh` para agregar el ícono al menú)*
+- **macOS Apple Silicon (M1 / M2 / M3 / M4):** `Cota3D_v1.5.0_macOS_AppleSilicon.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
+- **macOS Intel (x86_64):** `Cota3D_v1.5.0_macOS_Intel.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
 
 > **Nota para macOS:** Al no contar con firma paga/notarización de Apple Developer, la primera vez podés abrirla con **Clic derecho → Abrir → Abrir**, o ejecutando en Terminal: `xattr -cr /Applications/Cota3D.app`.
 

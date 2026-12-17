@@ -8,7 +8,7 @@ BIN_DIR="$HOME/.local/bin"
 DESKTOP_DIR="$HOME/.local/share/applications"
 
 echo "===================================================="
-echo "  Instalando Cota3D v1.4.0 para Linux (Bazzite/Debian)"
+echo "  Instalando Cota3D v1.5.0 para Linux (Bazzite/Debian)"
 echo "===================================================="
 
 # Preferir Python 3.11/3.12 si existe (mejor compatibilidad de wheels cadquery-ocp)
@@ -28,17 +28,17 @@ fi
 echo "Usando Python: $($PY_BIN --version)"
 mkdir -p "$APP_HOME/assets" "$BIN_DIR" "$DESKTOP_DIR"
 
-cp -f "$SCRIPT_DIR/app.py" "$SCRIPT_DIR/theme.py" "$SCRIPT_DIR/canvas.py" "$SCRIPT_DIR/dialogs.py" "$SCRIPT_DIR/engine.py" "$SCRIPT_DIR/layout.py" "$SCRIPT_DIR/renderer.py" "$SCRIPT_DIR/updater.py" "$APP_HOME/"
-cp -f "$SCRIPT_DIR/assets/"* "$APP_HOME/assets/" 2>/dev/null || true
+cp -f "$SCRIPT_DIR/app.py" "$SCRIPT_DIR/theme.py" "$SCRIPT_DIR/canvas.py" "$SCRIPT_DIR/dialogs.py" "$SCRIPT_DIR/dxf_exporter.py" "$SCRIPT_DIR/engine.py" "$SCRIPT_DIR/layout.py" "$SCRIPT_DIR/renderer.py" "$SCRIPT_DIR/updater.py" "$APP_HOME/"
+cp -rf "$SCRIPT_DIR/assets/"* "$APP_HOME/assets/" 2>/dev/null || true
 
 if [ ! -d "$APP_HOME/.venv" ]; then
     echo "[1/3] Creando entorno virtual aislado en $APP_HOME/.venv ..."
     "$PY_BIN" -m venv "$APP_HOME/.venv"
 fi
 
-echo "[2/3] Instalando PySide6, numpy y cadquery-ocp..."
+echo "[2/3] Instalando PySide6, numpy, ezdxf y cadquery-ocp..."
 "$APP_HOME/.venv/bin/pip" install --upgrade pip
-"$APP_HOME/.venv/bin/pip" install "PySide6==6.8.3" "shiboken6==6.8.3" numpy cadquery-ocp
+"$APP_HOME/.venv/bin/pip" install "PySide6==6.8.3" "shiboken6==6.8.3" numpy cadquery-ocp ezdxf
 
 echo "[3/3] Creando lanzador y acceso directo en el Menú de Aplicaciones..."
 cat > "$BIN_DIR/cota3d" << 'EOF'

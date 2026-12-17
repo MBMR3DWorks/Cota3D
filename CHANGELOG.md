@@ -4,6 +4,35 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [v1.5.0] — 2026-12-17
+
+### Novedades principales
+- **Exportación `.DXF` 1:1 con capas (`ezdxf`) para AutoCAD / LibreCAD / CNC / Láser:**
+  - Generación de archivos DXF **R2010** en milímetros reales 1:1 (`$MEASUREMENT=1`, `$INSUNITS=4`) con 5 capas estándar: **`CONTORNOS`**, **`OCULTAS`**, **`EJES`**, **`COTAS`** y **`ROTULO`**.
+  - Entidades matemáticas reales **`CIRCLE`** y **`ARC`** en agujeros y empalmes ortográficos con deduplicación automática de polilíneas segmentadas.
+  - Exportación completa de cotas automáticas/manuales (lineales, `Ø`, `R`, `∠` y notas), líneas de centro `+`, globos numerados, tabla BOM y rótulo (incluyendo exportación separada `_Plano.dxf` y `_Ensamble.dxf` con *Vista de ensamble en hoja aparte*).
+- **Tipografía técnica bajo norma (`Tecnico` IRAM 4503, SIL OFL):**
+  - Fuente técnica normalizada integrada en `assets/fonts/` (`tecnico_regular.ttf`, `tecnico_bold.ttf`, variantes inclinadas) con escalado real por `capHeight` en láminas, cotas, rótulo, globos y BOM, más selector **Tipografía** (*Tecnico (IRAM 4503)* / *Monoespaciada*) en *Estilo, Grilla y Geometría*.
+- **Acotación angular, notas con flecha y líneas de centro (`+`):**
+  - **Cota angular en 3 clics (`∠` / *Ángulo*)** y **Nota con flecha en 2 clics (*Nota*)**, ambas con OSNAP, traba `Shift`, vista previa en vivo, *grips* arrastrables, edición de texto, Undo/Redo y persistencia `.cota3d`.
+  - **Líneas de centro automáticas (`+` IRAM 4502)** trazo-punto en agujeros circulares detectados de vistas ortográficas.
+- **Globos numerados arrastrables directamente en el lienzo:**
+  - Arrastrá cualquier globo de la Vista Explotada con reanclaje automático de su línea guía sobre el borde de la pieza (evitando cruces), doble clic / clic medio / menú contextual para restaurar a automático, historial `Ctrl+Z`/`Ctrl+Y` y guardado en `.cota3d`.
+- **Calidad de vida, STEP multiparte y BOM adaptativa:**
+  - Rótulo inteligente por pestaña (conserva estilo, encabezado, autor y revisor globales, limpiando campos específicos del documento en pestañas nuevas/vacías).
+  - Extracción de nombres reales de sólidos `MANIFOLD_SOLID_BREP` / `BREP_WITH_VOIDS` como fallback cuando un archivo `.STEP` no trae nombres XCAF.
+  - **Tabla BOM adaptativa sin truncar:** ajuste automático de alto de fila (`>18` y `>30` ítems) y división automática a **2 columnas** en láminas amplias.
+  - Suite automatizada de tests unitarios (`unittest` en `tests/`).
+
+### Artefactos incluidos (`release/v1.5.0/`)
+- `Instalar_Cota3D_v1.5.0.exe` *(Instalador Windows x64)*
+- `Cota3D_v1.5.0_Portable_Win64.zip` *(Portable Windows x64)*
+- `Cota3D_v1.5.0_Linux_x64.tar.gz` *(Portable Linux x64)*
+- `Cota3D_v1.5.0_macOS_AppleSilicon.dmg` *(macOS M1/M2/M3/M4)*
+- `Cota3D_v1.5.0_macOS_Intel.dmg` *(macOS x86_64)*
+
+---
+
 ## [v1.4.0] — 2026-12-08
 
 ### Novedades principales

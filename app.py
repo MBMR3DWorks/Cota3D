@@ -114,7 +114,9 @@ from layout import (
     validate_view_placement,
     view_clearance_rect,
 )
+from dxf_exporter import export_dxf
 from renderer import (
+    ensure_technical_fonts_loaded,
     export_pdf,
     export_pngs,
     export_svg,
@@ -449,6 +451,21 @@ def title_block_from_dict(d: Dict[str, Any]) -> TitleBlockData:
     return TitleBlockData(**{k: v for k, v in d.items() if k in valid_keys})
 
 
+def _global_title_block_defaults(tb: TitleBlockData) -> TitleBlockData:
+    """Keep studio-wide title block defaults while clearing per-document fields."""
+    return TitleBlockData(
+        style=tb.style,
+        header=tb.header,
+        author=tb.author,
+        project="",
+        title="",
+        sheet_no="LÁMINA Nº 1",
+        reviewer=tb.reviewer,
+        material="",
+        date_str="",
+    )
+
+
 
 
 class LoadWorker(QThread):
@@ -626,6 +643,7 @@ class _UndoEntry:
     custom_dims: List[CustomDimension]
     view_offsets: Dict[str, Tuple[float, float]]
     bom_overrides: Dict[str, Tuple[str, str]] = dataclasses.field(default_factory=dict)
+    balloon_offsets: Dict[int, Tuple[float, float]] = dataclasses.field(default_factory=dict)
     timestamp: float = 0.0
     coalesce_key: str = ""
 
@@ -648,6 +666,7 @@ class TabState:
     custom_dims: List[CustomDimension] = dataclasses.field(default_factory=list)
     view_offsets: Dict[str, Tuple[float, float]] = dataclasses.field(default_factory=dict)
     bom_overrides: Dict[str, Tuple[str, str]] = dataclasses.field(default_factory=dict)
+    balloon_offsets: Dict[int, Tuple[float, float]] = dataclasses.field(default_factory=dict)
     history_undo: List[_UndoEntry] = dataclasses.field(default_factory=list)
     history_redo: List[_UndoEntry] = dataclasses.field(default_factory=list)
     view_cache: Dict[tuple, ProjectedView] = dataclasses.field(default_factory=dict)
@@ -681,7 +700,9 @@ class MainWindow(QMainWindow):
         configure_logging(self.app_settings["log_max_kb"], self.app_settings["log_retention_files"])
         if "log_level" in self.app_cfg:
             set_log_level(str(self.app_cfg["log_level"]))
-        self.title_block: TitleBlockData = title_block_from_dict(self.app_cfg.get("title_block", {}))
+        self.title_block: TitleBlockData = _global_title_block_defaults(
+            title_block_from_dict(self.app_cfg.get("title_block", {}))
+        )
         if not self.app_cfg.get("title_block"):
             self.title_block.author = self.app_settings["default_author"]
             self.title_block.header = self.app_settings["default_header"]
@@ -734,6 +755,7 @@ class MainWindow(QMainWindow):
         self.custom_dims: List[CustomDimension] = []
         self.view_offsets: Dict[str, Tuple[float, float]] = {}
         self.bom_overrides: Dict[str, Tuple[str, str]] = {}
+        self.balloon_offsets: Dict[int, Tuple[float, float]] = {}
         self._history_undo: List[_UndoEntry] = []
         self._history_redo: List[_UndoEntry] = []
         self._last_undo_state: Optional[_UndoEntry] = None
@@ -857,10 +879,12 @@ class MainWindow(QMainWindow):
         rf.register(self.spn_dim_txt, "Tamaño texto cota", lambda: self.spn_dim_txt.setValue(2.6))
 
         rf.register(self.cmb_theme, "Tema del plano", lambda: self.cmb_theme.setCurrentIndex(0))
+        rf.register(self.cmb_font, "Tipografía del plano", lambda: self.cmb_font.setCurrentIndex(0))
         rf.register(self.chk_hidden, "Líneas ocultas punteadas", lambda: self.chk_hidden.setChecked(True))
         rf.register(self.chk_grid, "Mostrar grilla técnica", lambda: self.chk_grid.setChecked(True))
         rf.register(self.spn_grid_step, "Paso de grilla", lambda: self.spn_grid_step.setValue(10.0))
         rf.register(self.chk_dims, "Cotas generales automáticas", lambda: self.chk_dims.setChecked(True))
+        rf.register(self.chk_centerlines, "Líneas de centro (+) en agujeros", lambda: self.chk_centerlines.setChecked(True))
         rf.register(self.cmb_dim_unit, "Unidad de cotas", lambda: self.cmb_dim_unit.setCurrentIndex(0))
         rf.register(self.chk_cal, "Barra de calibración 50 mm", lambda: self.chk_cal.setChecked(True))
         rf.register(self.chk_shaded, "Sombreado técnico en vistas 3D", lambda: self.chk_shaded.setChecked(False))
@@ -894,10 +918,12 @@ class MainWindow(QMainWindow):
             "sec_axis": self.cmb_sec_axis.currentIndex(),
             "sec_pos": round(self._sec_ratio * 100.0, 2),
             "theme": self.cmb_theme.currentIndex(),
+            "blueprint_font": self.cmb_font.currentIndex(),
             "grid_step": float(self.spn_grid_step.value()),
             "show_grid": self.chk_grid.isChecked(),
             "show_hidden": self.chk_hidden.isChecked(),
             "show_dims": self.chk_dims.isChecked(),
+            "show_centerlines": self.chk_centerlines.isChecked(),
             "dim_unit": self.cmb_dim_unit.currentIndex(),
             "show_cal": self.chk_cal.isChecked(),
             "show_shaded": self.chk_shaded.isChecked(),
@@ -929,8 +955,8 @@ class MainWindow(QMainWindow):
             self.chk_exploded, self.chk_exp_separate, self.cmb_exp_mode, self.cmb_exp_view, self.spn_exp_pct, self.sld_exp_pct,
             self.chk_balloons, self.chk_bom,
             self.cmb_tb_style,
-            self.cmb_theme, self.spn_grid_step, self.chk_grid, self.chk_hidden,
-            self.chk_dims, self.cmb_dim_unit, self.chk_cal, self.chk_shaded,
+            self.cmb_theme, self.cmb_font, self.spn_grid_step, self.chk_grid, self.chk_hidden,
+            self.chk_dims, self.chk_centerlines, self.cmb_dim_unit, self.chk_cal, self.chk_shaded,
             self.cmb_up, self.cmb_units, self.sld_crease, self.spn_crease,
             self.cmb_line_preset, self.spn_vis_w, self.spn_hid_w,
             self.spn_dim_w, self.spn_dim_txt, self.spn_cal_x, self.spn_cal_y,
@@ -962,10 +988,12 @@ class MainWindow(QMainWindow):
             self.cmb_tb_style.setCurrentIndex(tb_idx)
             self.title_block.style = "iram" if tb_idx == 1 else "compact"
             self.cmb_theme.setCurrentIndex(int(prefs.get("theme", 0)))
+            self.cmb_font.setCurrentIndex(max(0, min(1, int(prefs.get("blueprint_font", 0)))))
             self.spn_grid_step.setValue(float(prefs.get("grid_step", 10.0)))
             self.chk_grid.setChecked(bool(prefs.get("show_grid", True)))
             self.chk_hidden.setChecked(bool(prefs.get("show_hidden", True)))
             self.chk_dims.setChecked(bool(prefs.get("show_dims", True)))
+            self.chk_centerlines.setChecked(bool(prefs.get("show_centerlines", True)))
             self.cmb_dim_unit.setCurrentIndex(int(prefs.get("dim_unit", 0)))
             self.chk_cal.setChecked(bool(prefs.get("show_cal", True)))
             self.chk_shaded.setChecked(bool(prefs.get("show_shaded", False)))
@@ -1005,7 +1033,7 @@ class MainWindow(QMainWindow):
 
     def _save_all_prefs(self):
         self.app_cfg["log_level"] = get_log_level()
-        self.app_cfg["title_block"] = dataclasses.asdict(self.title_block)
+        self.app_cfg["title_block"] = dataclasses.asdict(_global_title_block_defaults(self.title_block))
         self.app_cfg["ui_light_mode"] = self.ui_light_mode
         self.app_cfg["sidebar_visible"] = self.sidebar_visible
         self.app_cfg["last_dir"] = self.last_dir if self.app_settings.get("remember_last_dir", True) else ""
@@ -1187,6 +1215,10 @@ class MainWindow(QMainWindow):
         act_svg = QAction("SVG Vectorial (Hoja actual)", self)
         act_svg.triggered.connect(self._on_export_svg)
         export_menu.addAction(act_svg)
+
+        act_dxf = QAction("DXF 1:1 con Capas (AutoCAD / CNC / Láser)", self)
+        act_dxf.triggered.connect(self._on_export_dxf)
+        export_menu.addAction(act_dxf)
 
         self.btn_export.setMenu(export_menu)
         top_bar.addWidget(self.btn_export)
@@ -1816,12 +1848,21 @@ class MainWindow(QMainWindow):
             "show_dims", "Cotas generales automáticas", FACTORY_PREFS["show_dims"],
         )
 
+        self.chk_centerlines = QCheckBox("Líneas de centro (+) en agujeros")
+        self.chk_centerlines.setChecked(True)
+        self.chk_centerlines.setToolTip("Dibuja ejes trazo-punto (IRAM 4502) en los agujeros detectados de las vistas ortográficas.")
+        self.chk_centerlines.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_check_param(
+            "style", lay_style, 4, 0, 2, self.chk_centerlines,
+            "show_centerlines", "Líneas de centro (+)", FACTORY_PREFS["show_centerlines"],
+        )
+
         self.cmb_dim_unit = QComboBox()
         self.cmb_dim_unit.addItems(["Milímetros (mm)", "Centímetros (cm)", "Metros (m)", "Pulgadas (in)"])
         self.cmb_dim_unit.setToolTip("Unidad de visualización para todas las cotas del plano (automáticas, lineales, Ø y R).")
         self.cmb_dim_unit.currentIndexChanged.connect(self._on_dim_unit_changed)
         self._bind_grid_param(
-            "style", lay_style, 4, QLabel("Unidad de cotas:"), self.cmb_dim_unit,
+            "style", lay_style, 5, QLabel("Unidad de cotas:"), self.cmb_dim_unit,
             "dim_unit", "Unidad de cotas",
             lambda: self.cmb_dim_unit.currentIndex(),
             lambda v: self.cmb_dim_unit.setCurrentIndex(int(v)),
@@ -1832,7 +1873,7 @@ class MainWindow(QMainWindow):
         self.chk_cal.setChecked(True)
         self.chk_cal.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
         self._bind_check_param(
-            "style", lay_style, 5, 0, 2, self.chk_cal,
+            "style", lay_style, 6, 0, 2, self.chk_cal,
             "show_cal", "Barra de calibración 50 mm", FACTORY_PREFS["show_cal"],
         )
 
@@ -1840,7 +1881,7 @@ class MainWindow(QMainWindow):
         self.cmb_up.addItems(["Z-up (CAD / Impresión 3D)", "Y-up (Blender / OBJ)"])
         self.cmb_up.currentIndexChanged.connect(self._on_projection_param_changed)
         self._bind_grid_param(
-            "style", lay_style, 6, QLabel("Eje vertical:"), self.cmb_up,
+            "style", lay_style, 7, QLabel("Eje vertical:"), self.cmb_up,
             "up_axis", "Eje vertical",
             lambda: self.cmb_up.currentIndex(),
             lambda v: self.cmb_up.setCurrentIndex(int(v)),
@@ -1852,7 +1893,7 @@ class MainWindow(QMainWindow):
         self.cmb_units.setToolTip("Unidad original en la que fue guardado el archivo 3D (para convertirlo a escala real 1:1 en mm).")
         self.cmb_units.currentIndexChanged.connect(self._on_projection_param_changed)
         self._bind_grid_param(
-            "style", lay_style, 7, QLabel("Unidades archivo:"), self.cmb_units,
+            "style", lay_style, 8, QLabel("Unidades archivo:"), self.cmb_units,
             "units", "Unidades del archivo",
             lambda: self.cmb_units.currentIndex(),
             lambda v: self.cmb_units.setCurrentIndex(int(v)),
@@ -1868,7 +1909,7 @@ class MainWindow(QMainWindow):
         self.spn_crease.setToolTip("Ángulo umbral de aristas en mallas STL/OBJ/KN5 (5°–60°)")
         self.spn_crease.valueChanged.connect(self._on_crease_spin_changed)
         self._bind_grid_param(
-            "style", lay_style, 8, self.lbl_crease, self.spn_crease,
+            "style", lay_style, 9, self.lbl_crease, self.spn_crease,
             "crease", "Ángulo aristas malla",
             lambda: int(self.sld_crease.value()),
             lambda v: self.spn_crease.setValue(int(v)),
@@ -1879,15 +1920,27 @@ class MainWindow(QMainWindow):
         self.sld_crease.setRange(5, 60)
         self.sld_crease.setValue(25)
         self.sld_crease.valueChanged.connect(self._on_crease_changed)
-        lay_style.addWidget(self.sld_crease, 9, 0, 1, 2)
+        lay_style.addWidget(self.sld_crease, 10, 0, 1, 2)
 
         self.chk_shaded = QCheckBox("Sombreado técnico en vistas 3D")
         self.chk_shaded.setChecked(False)
         self.chk_shaded.setToolTip("Aplica sombreado plano con colores del modelo en Isométrica, Caballera y Vista Explotada.")
         self.chk_shaded.stateChanged.connect(self._on_projection_param_changed)
         self._bind_check_param(
-            "style", lay_style, 10, 0, 2, self.chk_shaded,
+            "style", lay_style, 11, 0, 2, self.chk_shaded,
             "show_shaded", "Sombreado técnico en vistas 3D", FACTORY_PREFS["show_shaded"],
+        )
+
+        self.cmb_font = QComboBox()
+        self.cmb_font.addItems(["Tecnico (IRAM 4503)", "Monoespaciada (Consolas)"])
+        self.cmb_font.setToolTip("Tipografía técnica para cotas, rótulo y anotaciones (colocá Tecnico .ttf en assets/fonts/ si falta).")
+        self.cmb_font.currentIndexChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_grid_param(
+            "style", lay_style, 12, QLabel("Tipografía:"), self.cmb_font,
+            "blueprint_font", "Tipografía del plano",
+            lambda: self.cmb_font.currentIndex(),
+            lambda v: self.cmb_font.setCurrentIndex(int(v)),
+            FACTORY_PREFS["blueprint_font"],
         )
         sec_style.content_layout.addLayout(lay_style)
 
@@ -2001,6 +2054,22 @@ class MainWindow(QMainWindow):
         self.btn_radial.setToolTip("Acotar Diámetro (Ø) o Radio (R) IRAM 4513: Clic 1 = círculo/arco, Clic 2 = ubicar cota (Clic der. = alternar Ø/R)")
         self.btn_radial.toggled.connect(self._on_radial_toggled)
         nav_bar.addWidget(self.btn_radial)
+
+        self.btn_angle = QPushButton("∠ Ángulo")
+        self.btn_angle.setObjectName("flatBtn")
+        self.btn_angle.setCheckable(True)
+        self.btn_angle.setChecked(False)
+        self.btn_angle.setToolTip("Acotar ángulo (∠): Clic 1 = Vértice, Clic 2 = Brazo 1, Clic 3 = Brazo 2 (Ctrl=imán, Shift=0°/90°)")
+        self.btn_angle.toggled.connect(self._on_angle_toggled)
+        nav_bar.addWidget(self.btn_angle)
+
+        self.btn_note = QPushButton("Nota")
+        self.btn_note.setObjectName("flatBtn")
+        self.btn_note.setCheckable(True)
+        self.btn_note.setChecked(False)
+        self.btn_note.setToolTip("Nota con flecha: Clic 1 = punta sobre pieza, Clic 2 = ubicación del texto (Ctrl=imán)")
+        self.btn_note.toggled.connect(self._on_note_toggled)
+        nav_bar.addWidget(self.btn_note)
 
         self.btn_move_views = QPushButton("Mover vistas")
         self.btn_move_views.setObjectName("flatBtn")
@@ -2117,6 +2186,8 @@ class MainWindow(QMainWindow):
         self.canvas.viewport_changed.connect(lambda z, px, py: self._on_viewport_sync(self.canvas, z, px, py))
         self.canvas.views_offsets_committed.connect(self._on_views_offsets_committed)
         self.canvas.view_offsets_reset_requested.connect(self._on_view_offsets_reset)
+        self.canvas.balloon_offset_committed.connect(self._on_balloon_offset_committed)
+        self.canvas.balloon_offset_reset_requested.connect(self._on_balloon_offset_reset)
         self.canvas.move_rejected.connect(lambda r: self._set_status(f"No se puede ubicar ahí: {r}"))
         self.compare_hsplit.addWidget(self.canvas)
 
@@ -2523,6 +2594,7 @@ class MainWindow(QMainWindow):
             lbl.setText("0°")
         self.view_offsets.clear()
         self.bom_overrides.clear()
+        self.balloon_offsets.clear()
         self._apply_prefs_dict(copy.deepcopy(FACTORY_PREFS), include_ui_flags=False)
         self._refresh_param_indicators()
         self._save_all_prefs()
@@ -2565,8 +2637,10 @@ class MainWindow(QMainWindow):
             show_grid=bool(p.get("show_grid", True)),
             grid_step_mm=float(p.get("grid_step", 10.0)),
             show_dimensions=bool(p.get("show_dims", True)),
+            show_centerlines=bool(p.get("show_centerlines", True)),
             show_calibration=bool(p.get("show_cal", True)),
             theme=theme,
+            blueprint_font=("mono" if int(p.get("blueprint_font", 0)) == 1 else "tecnico"),
             vis_width_mm=float(p.get("vis_w", 0.35)),
             hid_width_mm=float(p.get("hid_w", 0.18)),
             dim_width_mm=float(p.get("dim_w", 0.22)),
@@ -2586,6 +2660,7 @@ class MainWindow(QMainWindow):
             exploded_factor=max(0.0, float(p.get("exploded_pct", 100)) / 100.0),
             exploded_mode=exp_mode,
             show_balloons=bool(p.get("show_balloons", True)),
+            balloon_offsets=dict(tab.balloon_offsets),
             show_bom=bool(p.get("show_bom", True)),
             bom_entries=self._current_bom_entries(tab.model, tab.bom_overrides),
             show_shaded=bool(p.get("show_shaded", False)),
@@ -2614,7 +2689,7 @@ class MainWindow(QMainWindow):
             tab_id=self._next_tab_id,
             title="Plano 1",
             prefs=self._collect_profile_prefs(),
-            title_block=dataclasses.replace(self.title_block),
+            title_block=_global_title_block_defaults(self.title_block),
             sec_ratio=self._sec_ratio,
             mosaic_mode=self.btn_mode_mosaic.isChecked(),
             show_hud=self.btn_hud.isChecked(),
@@ -2648,6 +2723,7 @@ class MainWindow(QMainWindow):
         t.custom_dims = self._snapshot_dims()
         t.view_offsets = dict(self.view_offsets)
         t.bom_overrides = dict(self.bom_overrides)
+        t.balloon_offsets = dict(self.balloon_offsets)
         t.history_undo = [self._clone_undo_entry(e) for e in self._history_undo]
         t.history_redo = [self._clone_undo_entry(e) for e in self._history_redo]
         t.view_cache = self._view_cache
@@ -2685,6 +2761,7 @@ class MainWindow(QMainWindow):
             self.custom_dims = [dataclasses.replace(cd) for cd in t.custom_dims]
             self.view_offsets = dict(t.view_offsets)
             self.bom_overrides = dict(t.bom_overrides)
+            self.balloon_offsets = dict(t.balloon_offsets)
             self._history_undo = [self._clone_undo_entry(e) for e in t.history_undo]
             self._history_redo = [self._clone_undo_entry(e) for e in t.history_redo]
             self._view_cache = t.view_cache
@@ -2805,7 +2882,7 @@ class MainWindow(QMainWindow):
             tab_id=tid,
             title=f"Plano {tid}",
             prefs=self._work_default_prefs(),
-            title_block=dataclasses.replace(self.title_block),
+            title_block=_global_title_block_defaults(self.title_block),
             sec_ratio=0.5,
             mosaic_mode=self.btn_mode_mosaic.isChecked(),
             show_hud=self.btn_hud.isChecked(),
@@ -2847,6 +2924,7 @@ class MainWindow(QMainWindow):
                 custom_dims=[dataclasses.replace(cd) for cd in src.custom_dims],
                 view_offsets=dict(src.view_offsets),
                 bom_overrides=dict(src.bom_overrides),
+                balloon_offsets=dict(src.balloon_offsets),
                 history_undo=[],
                 history_redo=[],
                 view_cache=dict(src.view_cache),
@@ -2893,12 +2971,14 @@ class MainWindow(QMainWindow):
             t.active_sheet_kind = "main"
             t.rot_deg = [0, 0, 0]
             t.custom_dims = []
+            t.balloon_offsets = {}
             t.dims_undo_stack = []
             t.dims_redo_stack = []
             t.view_cache = {}
             t.cached_dims = {}
             t.custom_title = False
             t.title = "Plano 1"
+            t.title_block = _global_title_block_defaults(t.title_block)
             t.project_path = ""
             t.project_dirty = False
             t.need_fit = True
@@ -3089,6 +3169,7 @@ class MainWindow(QMainWindow):
             "export_pdf": self._on_export_pdf,
             "export_png300": lambda: self._on_export_png(300),
             "export_svg": self._on_export_svg,
+            "export_dxf": self._on_export_dxf,
             "new_tab": self._on_new_tab,
             "dup_tab": lambda: self._on_duplicate_tab(switch_to_new=True),
             "close_tab": lambda: self._on_close_tab(self._active_tab_idx),
@@ -3369,6 +3450,10 @@ class MainWindow(QMainWindow):
         self.btn_hud.setText(_tr(lang, "hud"))
         self.btn_measure.setText(_tr(lang, "measure"))
         self.btn_radial.setText(_tr(lang, "radial"))
+        if hasattr(self, "btn_angle"):
+            self.btn_angle.setText(_tr(lang, "angle_dim"))
+        if hasattr(self, "btn_note"):
+            self.btn_note.setText(_tr(lang, "leader_note"))
         if hasattr(self, "btn_move_views"):
             self.btn_move_views.setText(_tr(lang, "move_views"))
         self.btn_cotas_panel.setText(f"{_tr(lang, 'cotas')} ({len(self.custom_dims)})")
@@ -3580,6 +3665,7 @@ class MainWindow(QMainWindow):
             "custom_dims": [dataclasses.asdict(cd) for cd in tab.custom_dims],
             "view_offsets": {k: [float(v[0]), float(v[1])] for k, v in tab.view_offsets.items()},
             "bom_overrides": {k: [v[0], v[1]] for k, v in tab.bom_overrides.items()},
+            "balloon_offsets": {str(k): [float(v[0]), float(v[1])] for k, v in tab.balloon_offsets.items()},
             "view_state": {
                 "mosaic_mode": bool(tab.mosaic_mode),
                 "show_hud": bool(tab.show_hud),
@@ -3817,6 +3903,10 @@ class MainWindow(QMainWindow):
 
     def _dim_default_text(self, cd: CustomDimension) -> str:
         k = getattr(cd, "kind", "linear")
+        if k == "angle":
+            return f"∠ {cd.dist_mm:.1f}°"
+        if k == "note":
+            return cd.label.strip() or "Nota"
         u = getattr(cd, "unit", "") or self._current_dim_unit()
         pref = "Ø " if k == "diameter" else ("R " if k == "radius" else "")
         prec = int(self.app_settings.get("dim_decimals", 2))
@@ -3850,6 +3940,7 @@ class MainWindow(QMainWindow):
             custom_dims=[dataclasses.replace(cd) for cd in e.custom_dims],
             view_offsets={k: (float(v[0]), float(v[1])) for k, v in e.view_offsets.items()},
             bom_overrides=dict(e.bom_overrides),
+            balloon_offsets={int(k): (float(v[0]), float(v[1])) for k, v in e.balloon_offsets.items()},
             timestamp=float(e.timestamp),
             coalesce_key=e.coalesce_key,
         )
@@ -3861,10 +3952,11 @@ class MainWindow(QMainWindow):
             rot_deg=list(self.rot_deg),
             sec_ratio=round(float(self._sec_ratio), 5),
             parts_enabled=[p.enabled for p in self.model.parts] if self.model is not None else [],
-            title_block=dataclasses.replace(self.title_block),
+            title_block=_global_title_block_defaults(self.title_block),
             custom_dims=self._snapshot_dims(),
             view_offsets={k: (float(v[0]), float(v[1])) for k, v in self.view_offsets.items()},
             bom_overrides=dict(self.bom_overrides),
+            balloon_offsets={int(k): (float(v[0]), float(v[1])) for k, v in self.balloon_offsets.items()},
             timestamp=time.monotonic(),
             coalesce_key=coalesce_key,
         )
@@ -3879,6 +3971,7 @@ class MainWindow(QMainWindow):
             and a.custom_dims == b.custom_dims
             and _values_equal(a.view_offsets, b.view_offsets)
             and a.bom_overrides == b.bom_overrides
+            and _values_equal(a.balloon_offsets, b.balloon_offsets)
         )
 
     def _update_dim_undo_buttons(self):
@@ -3970,6 +4063,7 @@ class MainWindow(QMainWindow):
             self.custom_dims = [dataclasses.replace(cd) for cd in target.custom_dims]
             self.view_offsets = {k: (float(v[0]), float(v[1])) for k, v in target.view_offsets.items()}
             self.bom_overrides = dict(target.bom_overrides)
+            self.balloon_offsets = {int(k): (float(v[0]), float(v[1])) for k, v in target.balloon_offsets.items()}
             if self.model is not None and len(target.parts_enabled) == len(self.model.parts):
                 self._apply_tab_parts_mask(self.model, target.parts_enabled)
                 cur_t = self._active_tab()
@@ -4053,13 +4147,16 @@ class MainWindow(QMainWindow):
         self._rebuild_layout_only(reset_view=False, undo_label="Borrar cota", undo_coalesce="")
         self._set_status("Cota eliminada (Ctrl+Z para deshacer).")
 
+    def _uncheck_other_canvas_tools(self, keep: QPushButton):
+        for btn in (self.btn_measure, self.btn_radial, self.btn_angle, self.btn_note, self.btn_move_views):
+            if btn is not keep and btn.isChecked():
+                btn.blockSignals(True)
+                btn.setChecked(False)
+                btn.blockSignals(False)
+
     def _on_measure_toggled(self, checked: bool):
         if checked:
-            for other in (self.btn_radial, self.btn_move_views):
-                if other.isChecked():
-                    other.blockSignals(True)
-                    other.setChecked(False)
-                    other.blockSignals(False)
+            self._uncheck_other_canvas_tools(self.btn_measure)
         self.canvas.set_measure_mode(checked)
         if checked:
             self._set_status("Acotar: Clic 1 (P1) → Clic 2 (P2) → Clic 3 (ubicar cota). Ctrl=imán, Shift=0°/90°, Esc=cancelar, Ctrl+Z=deshacer.")
@@ -4068,24 +4165,34 @@ class MainWindow(QMainWindow):
 
     def _on_radial_toggled(self, checked: bool):
         if checked:
-            for other in (self.btn_measure, self.btn_move_views):
-                if other.isChecked():
-                    other.blockSignals(True)
-                    other.setChecked(False)
-                    other.blockSignals(False)
+            self._uncheck_other_canvas_tools(self.btn_radial)
         self.canvas.set_radial_mode(checked)
         if checked:
             self._set_status("Acotar Ø / R (IRAM 4513): Clic 1 sobre círculo o arco → Clic 2 para ubicar (Clic der. Ø↔R, Esc=cancelar, Ctrl+Z=deshacer).")
         else:
             self._set_status("Herramienta Ø / R desactivada.")
 
+    def _on_angle_toggled(self, checked: bool):
+        if checked:
+            self._uncheck_other_canvas_tools(self.btn_angle)
+        self.canvas.set_angle_mode(checked)
+        if checked:
+            self._set_status("Acotar Ángulo (∠): Clic 1 (Vértice) → Clic 2 (Brazo 1) → Clic 3 (Brazo 2). Ctrl=imán, Shift=0°/90°, Esc=cancelar.")
+        else:
+            self._set_status("Herramienta de ángulo desactivada.")
+
+    def _on_note_toggled(self, checked: bool):
+        if checked:
+            self._uncheck_other_canvas_tools(self.btn_note)
+        self.canvas.set_note_mode(checked)
+        if checked:
+            self._set_status("Nota con flecha: Clic 1 (punta sobre pieza) → Clic 2 (ubicación del texto). Ctrl=imán, Shift=0°/90°, Esc=cancelar.")
+        else:
+            self._set_status("Herramienta de nota desactivada.")
+
     def _on_move_views_toggled(self, checked: bool):
         if checked:
-            for other in (self.btn_measure, self.btn_radial):
-                if other.isChecked():
-                    other.blockSignals(True)
-                    other.setChecked(False)
-                    other.blockSignals(False)
+            self._uncheck_other_canvas_tools(self.btn_move_views)
         self.canvas.set_move_views_mode(checked)
         if checked:
             self._set_status(
@@ -4117,6 +4224,47 @@ class MainWindow(QMainWindow):
         self._rebuild_layout_only(reset_view=False, undo_label=f"Auto-ubicar ({lbl})", undo_coalesce="")
         self._set_status(f"{lbl}: devuelta(s) a posición automática según norma.")
 
+    def _sync_balloon_offsets_to_configs(self):
+        bo_copy = dict(self.balloon_offsets)
+        if self.canvas.config is not None:
+            self.canvas.config.balloon_offsets = dict(bo_copy)
+        if self._assembly_cfg is not None:
+            self._assembly_cfg.balloon_offsets = dict(bo_copy)
+        if self._main_cfg is not None:
+            self._main_cfg.balloon_offsets = ({} if (self.assembly_layout is not None) else dict(bo_copy))
+        self.canvas._tile_pixmaps.clear()
+        self.canvas.update()
+
+    def _on_balloon_offset_committed(self, item_no: int, dx: float, dy: float):
+        item_k = int(item_no)
+        self.balloon_offsets[item_k] = (round(float(dx), 2), round(float(dy), 2))
+        self._sync_balloon_offsets_to_configs()
+        self._mark_active_tab_dirty()
+        self._save_active_tab_state()
+        self._refresh_compare_view()
+        self._record_undo_checkpoint(f"Mover globo Nº {item_k}")
+        self._set_status(f"Globo Nº {item_k} reposicionado. Doble clic o clic medio para restaurar.")
+
+    def _on_balloon_offset_reset(self, item_no: int):
+        if not self.balloon_offsets:
+            return
+        if int(item_no) < 0:
+            self.balloon_offsets.clear()
+            msg = "Todos los globos restaurados a posición automática."
+            lbl = "Restaurar globos"
+        else:
+            item_k = int(item_no)
+            if self.balloon_offsets.pop(item_k, None) is None:
+                return
+            msg = f"Globo Nº {item_k} restaurado a posición automática."
+            lbl = f"Restaurar globo Nº {item_k}"
+        self._sync_balloon_offsets_to_configs()
+        self._mark_active_tab_dirty()
+        self._save_active_tab_state()
+        self._refresh_compare_view()
+        self._record_undo_checkpoint(lbl)
+        self._set_status(msg)
+
     def _on_measurement_drag_started(self):
         self._pending_drag_snapshot = self._snapshot_dims()
 
@@ -4131,6 +4279,16 @@ class MainWindow(QMainWindow):
         self._set_status("Cota actualizada (Ctrl+Z para deshacer).")
 
     def _on_measurement_added(self, cd: CustomDimension):
+        if getattr(cd, "kind", "linear") == "note" and not cd.label.strip():
+            txt, ok = QInputDialog.getText(
+                self,
+                "Nota con flecha",
+                "Texto de la nota técnica:",
+                text="M3×0.5",
+            )
+            if not ok or not txt.strip():
+                return
+            cd.label = txt.strip()
         self._push_dims_undo()
         self.custom_dims.append(cd)
         self._refresh_cotas_list()
@@ -4405,10 +4563,15 @@ class MainWindow(QMainWindow):
         elif self.btn_radial.isChecked():
             self.btn_radial.setChecked(False)
             self._set_status("Herramienta Ø / R desactivada (Esc).")
+        elif self.btn_angle.isChecked():
+            self.btn_angle.setChecked(False)
+            self._set_status("Herramienta de ángulo desactivada (Esc).")
+        elif self.btn_note.isChecked():
+            self.btn_note.setChecked(False)
+            self._set_status("Herramienta de nota desactivada (Esc).")
         elif self.btn_move_views.isChecked():
             self.btn_move_views.setChecked(False)
             self._set_status("Herramienta Mover vistas desactivada (Esc).")
-            self._set_status("Herramienta Ø / R desactivada (Esc).")
 
     def _on_open_dialog(self):
         ext_pats = " ".join(f"*{e} *{e.upper()}" for e in MODEL_EXTS)
@@ -4591,9 +4754,20 @@ class MainWindow(QMainWindow):
                 for k, v in raw_bo.items()
                 if isinstance(v, (list, tuple)) and len(v) >= 2
             } if isinstance(raw_bo, dict) else {}
+            raw_bl = payload.get("balloon_offsets", {})
+            parsed_bl: Dict[int, Tuple[float, float]] = {}
+            if isinstance(raw_bl, dict):
+                for k, v in raw_bl.items():
+                    if isinstance(v, (list, tuple)) and len(v) >= 2:
+                        try:
+                            parsed_bl[int(k)] = (float(v[0]), float(v[1]))
+                        except (TypeError, ValueError):
+                            pass
+            self.balloon_offsets = parsed_bl
             if cur_tab is not None:
                 cur_tab.parts_enabled = [p.enabled for p in model.parts]
                 cur_tab.bom_overrides = dict(self.bom_overrides)
+                cur_tab.balloon_offsets = dict(self.balloon_offsets)
                 cur_tab.project_path = proj_path
                 cur_tab.project_dirty = False
                 cur_tab.title = str(payload.get("tab_title") or os.path.splitext(os.path.basename(proj_path))[0])
@@ -4601,8 +4775,10 @@ class MainWindow(QMainWindow):
                 self._update_tab_title_display(self._active_tab_idx)
         else:
             self.bom_overrides = {}
+            self.balloon_offsets = {}
             if cur_tab is not None:
                 cur_tab.bom_overrides = {}
+                cur_tab.balloon_offsets = {}
                 cur_tab.parts_enabled = [p.enabled for p in model.parts]
                 cur_tab.project_path = ""
                 cur_tab.project_dirty = False
@@ -5065,8 +5241,10 @@ class MainWindow(QMainWindow):
             show_grid=self.chk_grid.isChecked(),
             grid_step_mm=float(self.spn_grid_step.value()),
             show_dimensions=self.chk_dims.isChecked(),
+            show_centerlines=self.chk_centerlines.isChecked(),
             show_calibration=self.chk_cal.isChecked(),
             theme=theme,
+            blueprint_font=("mono" if self.cmb_font.currentIndex() == 1 else "tecnico"),
             vis_width_mm=float(self.spn_vis_w.value()),
             hid_width_mm=float(self.spn_hid_w.value()),
             dim_width_mm=float(self.spn_dim_w.value()),
@@ -5086,6 +5264,7 @@ class MainWindow(QMainWindow):
             exploded_factor=max(0.0, float(self.sld_exp_pct.value()) / 100.0),
             exploded_mode=exp_mode,
             show_balloons=self.chk_balloons.isChecked(),
+            balloon_offsets=dict(self.balloon_offsets),
             show_bom=self.chk_bom.isChecked(),
             bom_entries=self._current_bom_entries(),
             show_shaded=self.chk_shaded.isChecked(),
@@ -5185,6 +5364,9 @@ class MainWindow(QMainWindow):
                         cd.y1 = npv.y + (cd.y1 - opv.y) * ratio
                         cd.x2 = npv.x + (cd.x2 - opv.x) * ratio
                         cd.y2 = npv.y + (cd.y2 - opv.y) * ratio
+                        if getattr(cd, "kind", "linear") == "angle":
+                            cd.x3 = npv.x + (cd.x3 - opv.x) * ratio
+                            cd.y3 = npv.y + (cd.y3 - opv.y) * ratio
                         cd.offset_mm *= ratio
                         cd.radius_mm *= ratio
             if asm_layout is not None:
@@ -5453,6 +5635,29 @@ class MainWindow(QMainWindow):
             log_event("EXPORT_SVG_ERROR", traceback.format_exc())
             QMessageBox.critical(self, "Error al exportar SVG", str(e))
 
+    def _on_export_dxf(self):
+        if not self.current_layout or not self.model:
+            return
+        stem = os.path.splitext(self.model.filename)[0]
+        default_dir = os.path.dirname(self.model.filepath)
+        default_path = os.path.join(default_dir, f"{stem}_Blueprint_1to1.dxf")
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar DXF 1:1 con Capas", default_path, "DXF (*.dxf)")
+        if not path:
+            return
+        try:
+            lay, main_cfg, extra_sheets = self._export_sheets_args()
+            saved = export_dxf(path, lay, main_cfg, self.model.filename, extra_sheets=extra_sheets)
+            self._set_status(f"DXF 1:1 exportado ({len(saved)} archivo/s).")
+            QMessageBox.information(
+                self,
+                "DXF 1:1 Exportado",
+                "Archivo(s) CAD con capas (CONTORNOS, OCULTAS, EJES, COTAS, ROTULO):\n"
+                + "\n".join(saved),
+            )
+        except Exception as e:
+            log_event("EXPORT_DXF_ERROR", traceback.format_exc())
+            QMessageBox.critical(self, "Error al exportar DXF", str(e))
+
 
 class Cota3DApp(QApplication):
     """QApplication subclass handling macOS Finder FileOpen events cleanly."""
@@ -5487,6 +5692,7 @@ class Cota3DApp(QApplication):
 def main():
     setup_error_logging()
     app = Cota3DApp(sys.argv)
+    ensure_technical_fonts_loaded()
     app.setApplicationName("Cota3D")
     app.setDesktopFileName("cota3d")
     if os.path.isfile(LOGO_PNG_PATH):

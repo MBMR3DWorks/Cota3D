@@ -37,7 +37,7 @@ from layout import (
     validate_view_placement,
     view_clearance_rect,
 )
-from renderer import render_sheet
+from renderer import compute_exploded_balloons, render_sheet
 
 # ---------------------------------------------------------------------------
 # 60+ FPS Cached-Pixmap Blueprint Preview Canvas + Floating Metadata/Coords HUD
@@ -70,6 +70,8 @@ class BlueprintCanvas(QWidget):
     viewport_changed = Signal(float, float, float)  # zoom, pan_x, pan_y
     views_offsets_committed = Signal(object)           # Dict[unit_key, Tuple[total_dx, total_dy]]
     view_offsets_reset_requested = Signal(object)      # List[unit_key] (empty list = reset all)
+    balloon_offset_committed = Signal(int, float, float)  # (item_no, dx_mm, dy_mm)
+    balloon_offset_reset_requested = Signal(int)       # item_no (-1 = reset all)
     move_rejected = Signal(str)                        # reason when dropped in red zone
 
     def __init__(self, parent=None):
@@ -91,6 +93,8 @@ class BlueprintCanvas(QWidget):
         self.show_hud: bool = False
         self.measure_mode: bool = False
         self.radial_mode: bool = False
+        self.angle_mode: bool = False
+        self.note_mode: bool = False
         self.move_views_mode: bool = False
 
         # Sims-style interactive view repositioning + multi-select + auto-reflow state
@@ -140,6 +144,12 @@ class BlueprintCanvas(QWidget):
         self._drag_dim_handle: Optional[Tuple[int, str]] = None
         self._drag_dim_moved: bool = False
         self._hover_dim_handle: Optional[Tuple[int, str]] = None
+        # Direct drag-repositioning of exploded assembly balloons
+        self._hover_balloon_item: Optional[int] = None
+        self._drag_balloon_item: Optional[int] = None
+        self._drag_balloon_start_canvas: Optional[Tuple[float, float]] = None
+        self._drag_balloon_orig_offset: Tuple[float, float] = (0.0, 0.0)
+        self._drag_balloon_moved: bool = False
         self._snap_pts: Optional[np.ndarray] = None       # (N, 2) edge/vertex snap points in canvas mm
         self._snap_segs: Optional[np.ndarray] = None      # (K, 4) [x1, y1, x2, y2] edge segments in canvas mm
         self._snap_centers: Optional[np.ndarray] = None   # (M, 2) circle/hole center snap points in canvas mm
@@ -148,6 +158,12 @@ class BlueprintCanvas(QWidget):
         self._hover_arc: Optional[Tuple[float, float]] = None
         self._radial_active: Optional[Tuple[float, float, float, str]] = None  # (cx, cy, r_canvas, "diameter"|"radius")
         self._radial_cur_canvas: Optional[Tuple[float, float]] = None
+        # Interactive 3-click angular dimension & 2-click leader note state
+        self._ang_v_canvas: Optional[Tuple[float, float]] = None
+        self._ang_p1_canvas: Optional[Tuple[float, float]] = None
+        self._ang_cur_canvas: Optional[Tuple[float, float]] = None
+        self._note_p1_canvas: Optional[Tuple[float, float]] = None
+        self._note_cur_canvas: Optional[Tuple[float, float]] = None
         self._active_snap_screen: Optional[QPointF] = None
         self._active_snap_kind: str = ""                  # "center", "vertex", or "edge"
         self._snap_dirty: bool = False
@@ -165,10 +181,38 @@ class BlueprintCanvas(QWidget):
         self._meas_offset_mm = 0.0
         self._meas_cur_canvas = None
         self._meas_cur_screen = None
+        self._ang_v_canvas = None
+        self._ang_p1_canvas = None
+        self._ang_cur_canvas = None
+        self._note_p1_canvas = None
+        self._note_cur_canvas = None
+
+    def _any_draw_mode(self) -> bool:
+        return self.measure_mode or self.radial_mode or self.angle_mode or self.note_mode
+
+    def _clear_balloon_hover_drag(self):
+        self._hover_balloon_item = None
+        self._drag_balloon_item = None
+        self._drag_balloon_start_canvas = None
+        self._drag_balloon_moved = False
+
+    def _clear_move_selection(self):
+        self.move_views_mode = False
+        self._selected_move_keys = []
+        self._drag_move_keys = []
+        self._drag_move_solution = {}
+        self._marquee_start = None
+        self._marquee_cur = None
+        self._hover_move_key = ""
 
     def cancel_active_measurement(self) -> bool:
-        """Cancel an in-progress linear or Ø/R measurement without exiting the tool. Returns True if cancelled."""
-        had_active = (self._meas_p1_canvas is not None) or (self._radial_active is not None)
+        """Cancel an in-progress linear, Ø/R, angular, or note measurement without exiting the tool."""
+        had_active = (
+            (self._meas_p1_canvas is not None)
+            or (self._radial_active is not None)
+            or (self._ang_v_canvas is not None)
+            or (self._note_p1_canvas is not None)
+        )
         if not had_active:
             return False
         self._reset_measure_clicks()
@@ -183,35 +227,29 @@ class BlueprintCanvas(QWidget):
         self.measure_mode = enabled
         if enabled:
             self.radial_mode = False
-            self.move_views_mode = False
-            self._selected_move_keys = []
-            self._drag_move_keys = []
-            self._drag_move_solution = {}
-            self._marquee_start = None
-            self._marquee_cur = None
-            self._hover_move_key = ""
+            self.angle_mode = False
+            self.note_mode = False
+            self._clear_move_selection()
             self._radial_active = None
             self._hover_circle = None
             self._hover_arc = None
+            self._clear_balloon_hover_drag()
             self._ensure_snap_cache()
         self._reset_measure_clicks()
         self._active_snap_screen = None
         self._active_snap_kind = ""
-        self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else Qt.ArrowCursor)
+        self.setCursor(Qt.CrossCursor if self._any_draw_mode() else Qt.ArrowCursor)
         self.update()
 
     def set_radial_mode(self, enabled: bool):
         self.radial_mode = enabled
         if enabled:
             self.measure_mode = False
-            self.move_views_mode = False
-            self._selected_move_keys = []
-            self._drag_move_keys = []
-            self._drag_move_solution = {}
-            self._marquee_start = None
-            self._marquee_cur = None
-            self._hover_move_key = ""
+            self.angle_mode = False
+            self.note_mode = False
+            self._clear_move_selection()
             self._reset_measure_clicks()
+            self._clear_balloon_hover_drag()
             self._ensure_snap_cache()
         self._radial_active = None
         self._hover_circle = None
@@ -219,7 +257,43 @@ class BlueprintCanvas(QWidget):
         self._radial_cur_canvas = None
         self._active_snap_screen = None
         self._active_snap_kind = ""
-        self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else Qt.ArrowCursor)
+        self.setCursor(Qt.CrossCursor if self._any_draw_mode() else Qt.ArrowCursor)
+        self.update()
+
+    def set_angle_mode(self, enabled: bool):
+        self.angle_mode = enabled
+        if enabled:
+            self.measure_mode = False
+            self.radial_mode = False
+            self.note_mode = False
+            self._clear_move_selection()
+            self._radial_active = None
+            self._hover_circle = None
+            self._hover_arc = None
+            self._clear_balloon_hover_drag()
+            self._ensure_snap_cache()
+        self._reset_measure_clicks()
+        self._active_snap_screen = None
+        self._active_snap_kind = ""
+        self.setCursor(Qt.CrossCursor if self._any_draw_mode() else Qt.ArrowCursor)
+        self.update()
+
+    def set_note_mode(self, enabled: bool):
+        self.note_mode = enabled
+        if enabled:
+            self.measure_mode = False
+            self.radial_mode = False
+            self.angle_mode = False
+            self._clear_move_selection()
+            self._radial_active = None
+            self._hover_circle = None
+            self._hover_arc = None
+            self._clear_balloon_hover_drag()
+            self._ensure_snap_cache()
+        self._reset_measure_clicks()
+        self._active_snap_screen = None
+        self._active_snap_kind = ""
+        self.setCursor(Qt.CrossCursor if self._any_draw_mode() else Qt.ArrowCursor)
         self.update()
 
     def set_move_views_mode(self, enabled: bool):
@@ -227,6 +301,8 @@ class BlueprintCanvas(QWidget):
         if enabled:
             self.measure_mode = False
             self.radial_mode = False
+            self.angle_mode = False
+            self.note_mode = False
             self._reset_measure_clicks()
             self._radial_active = None
             self._hover_circle = None
@@ -241,6 +317,7 @@ class BlueprintCanvas(QWidget):
         self._marquee_start = None
         self._marquee_cur = None
         self._hover_move_key = ""
+        self._clear_balloon_hover_drag()
         self.setCursor(Qt.ArrowCursor)
         self.update()
 
@@ -557,7 +634,7 @@ class BlueprintCanvas(QWidget):
         self._snap_dirty = bool(layout_data)
         if layout_data and self._drop_hover:
             self._drop_hover = False
-            self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else Qt.ArrowCursor)
+            self.setCursor(Qt.CrossCursor if self._any_draw_mode() else Qt.ArrowCursor)
         if layout_data and self.current_page >= len(layout_data.tiles):
             self.current_page = 0
         if reset_view:
@@ -713,6 +790,58 @@ class BlueprintCanvas(QWidget):
         gy = (ly - lay.draw_y) + hit_tile.origin_y
         return gx, gy
 
+    def _screen_to_canvas_mm_any(self, pos: QPointF) -> Optional[Tuple[float, float]]:
+        """Map screen pixel coords to virtual poster canvas mm even slightly outside sheet borders."""
+        pt = self._screen_to_canvas_mm(pos)
+        if pt is not None:
+            return pt
+        if not self.layout_data or not self.layout_data.tiles:
+            return None
+        z = max(self.zoom, 1e-6)
+        sx = (pos.x() - self.pan_x) / z
+        sy = (pos.y() - self.pan_y) / z
+        lay = self.layout_data
+        if self.mosaic_mode:
+            gap = 12.0
+            pw, ph = lay.paper_w, lay.paper_h
+            col_i = max(0, min(lay.cols - 1, int(sx // (pw + gap))))
+            row_i = max(0, min(lay.rows - 1, int(sy // (ph + gap))))
+            t_hit = lay.tiles[row_i * lay.cols + col_i]
+            return (
+                sx - col_i * (pw + gap) - lay.draw_x + t_hit.origin_x,
+                sy - row_i * (ph + gap) - lay.draw_y + t_hit.origin_y,
+            )
+        t_hit = lay.tiles[self.current_page]
+        return (sx - lay.draw_x + t_hit.origin_x, sy - lay.draw_y + t_hit.origin_y)
+
+    def _get_exploded_balloons(self) -> List[Tuple[int, float, float, float, float, float, float]]:
+        if self.layout_data is None or not getattr(self.config, "show_balloons", True):
+            return []
+        for pv in self.layout_data.placed_views:
+            if pv.view.name == "exploded" and getattr(pv.view, "part_anchors", None):
+                return compute_exploded_balloons(pv, self.config, layout=self.layout_data)
+        return []
+
+    def _hit_test_balloon(self, pos: QPointF) -> Optional[Tuple[int, float, float, float]]:
+        """Return (item_no, bx_mm, by_mm, r_b_mm) if cursor hits an exploded balloon in normal mode."""
+        if self.layout_data is None or self.move_views_mode or self._any_draw_mode():
+            return None
+        balloons = self._get_exploded_balloons()
+        if not balloons:
+            return None
+        best: Optional[Tuple[int, float, float, float]] = None
+        best_d2 = 1e18
+        for item_no, _ax, _ay, bx, by, r_b, _fh in balloons:
+            sp = self._canvas_mm_to_screen(bx, by)
+            if sp is None:
+                continue
+            hit_r = max(11.0, r_b * self.zoom + 3.0)
+            d2 = (sp.x() - pos.x()) ** 2 + (sp.y() - pos.y()) ** 2
+            if d2 <= hit_r * hit_r and d2 < best_d2:
+                best_d2 = d2
+                best = (item_no, bx, by, r_b)
+        return best
+
     def _compute_perp_offset(self, x1: float, y1: float, x2: float, y2: float, mx: float, my: float) -> float:
         dx, dy = x2 - x1, y2 - y1
         L = math.hypot(dx, dy)
@@ -721,9 +850,36 @@ class BlueprintCanvas(QWidget):
         nx, ny = -dy / L, dx / L
         return (mx - x1) * nx + (my - y1) * ny
 
+    @staticmethod
+    def _compute_angle_deg(vx: float, vy: float, x1: float, y1: float, x2: float, y2: float) -> float:
+        dx1, dy1 = x1 - vx, y1 - vy
+        dx2, dy2 = x2 - vx, y2 - vy
+        l1, l2 = math.hypot(dx1, dy1), math.hypot(dx2, dy2)
+        if l1 < 1e-6 or l2 < 1e-6:
+            return 0.0
+        dot = max(-1.0, min(1.0, (dx1 * dx2 + dy1 * dy2) / (l1 * l2)))
+        return math.degrees(math.acos(dot))
+
+    @staticmethod
+    def _angle_arc_mid(cd: CustomDimension) -> Tuple[float, float]:
+        vx, vy = cd.x1, cd.y1
+        dx1, dy1 = cd.x2 - vx, cd.y2 - vy
+        dx2, dy2 = cd.x3 - vx, cd.y3 - vy
+        l1, l2 = math.hypot(dx1, dy1), math.hypot(dx2, dy2)
+        u1x, u1y = (dx1 / l1, dy1 / l1) if l1 > 1e-6 else (1.0, 0.0)
+        u2x, u2y = (dx2 / l2, dy2 / l2) if l2 > 1e-6 else (0.0, -1.0)
+        mx, my = u1x + u2x, u1y + u2y
+        mn = math.hypot(mx, my)
+        umx, umy = (mx / mn, my / mn) if mn > 1e-4 else (-u1y, u1x)
+        r = max(4.0, float(getattr(cd, "radius_mm", 0.0) or 12.0))
+        return (vx + umx * r, vy + umy * r)
+
     def _dim_handle_points_canvas(self, cd: CustomDimension) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]:
-        if getattr(cd, "kind", "linear") in ("diameter", "radius"):
+        k = getattr(cd, "kind", "linear")
+        if k in ("diameter", "radius", "note"):
             return (cd.x1, cd.y1), (cd.x2, cd.y2), (cd.x2, cd.y2)
+        if k == "angle":
+            return (cd.x1, cd.y1), (cd.x2, cd.y2), self._angle_arc_mid(cd)
         dx, dy = cd.x2 - cd.x1, cd.y2 - cd.y1
         L = math.hypot(dx, dy)
         nx, ny = (-dy / L, dx / L) if L > 1e-6 else (0.0, 0.0)
@@ -731,6 +887,17 @@ class BlueprintCanvas(QWidget):
         ax1, ay1 = cd.x1 + nx * off, cd.y1 + ny * off
         ax2, ay2 = cd.x2 + nx * off, cd.y2 + ny * off
         return (cd.x1, cd.y1), (cd.x2, cd.y2), (0.5 * (ax1 + ax2), 0.5 * (ay1 + ay2))
+
+    def _dim_handles_list(self, cd: CustomDimension) -> Tuple[Tuple[str, Tuple[float, float]], ...]:
+        k = getattr(cd, "kind", "linear")
+        p1, p2, pmid = self._dim_handle_points_canvas(cd)
+        if k in ("diameter", "radius"):
+            return (("off", pmid),)
+        if k == "note":
+            return (("p1", p1), ("p2", p2))
+        if k == "angle":
+            return (("p1", p1), ("p2", p2), ("p3", (cd.x3, cd.y3)), ("off", pmid))
+        return (("off", pmid), ("p1", p1), ("p2", p2))
 
     def _hit_test_dim_handle(self, pos: QPointF) -> Optional[Tuple[int, str]]:
         if not self.layout_data or not self.config.custom_dims:
@@ -740,9 +907,7 @@ class BlueprintCanvas(QWidget):
         for idx, cd in enumerate(self.config.custom_dims):
             if not cd.visible:
                 continue
-            p1, p2, pmid = self._dim_handle_points_canvas(cd)
-            handles = (("off", pmid),) if getattr(cd, "kind", "linear") in ("diameter", "radius") else (("off", pmid), ("p1", p1), ("p2", p2))
-            for kind, (cx, cy) in handles:
+            for kind, (cx, cy) in self._dim_handles_list(cd):
                 sp = self._canvas_mm_to_screen(cx, cy)
                 if sp is None:
                     continue
@@ -839,6 +1004,8 @@ class BlueprintCanvas(QWidget):
             event.button() == Qt.LeftButton
             and self._meas_p1_canvas is None
             and self._radial_active is None
+            and self._ang_v_canvas is None
+            and self._note_p1_canvas is None
             and self.layout_data is not None
         ):
             hit = self._hit_test_dim_handle(event.position())
@@ -848,6 +1015,49 @@ class BlueprintCanvas(QWidget):
                 self.measurement_drag_started.emit()
                 self.setCursor(Qt.SizeAllCursor)
                 return
+
+        if (
+            not self.move_views_mode
+            and not self._any_draw_mode()
+            and self.layout_data is not None
+        ):
+            bhit = self._hit_test_balloon(event.position())
+            if bhit is not None:
+                item_no = bhit[0]
+                if event.button() == Qt.LeftButton:
+                    pt = self._screen_to_canvas_mm_any(event.position())
+                    if pt is not None:
+                        if self.config.balloon_offsets is None:
+                            self.config.balloon_offsets = {}
+                        orig = (
+                            self.config.balloon_offsets.get(item_no)
+                            or self.config.balloon_offsets.get(str(item_no))
+                            or (0.0, 0.0)
+                        )
+                        self._drag_balloon_item = item_no
+                        self._drag_balloon_start_canvas = pt
+                        self._drag_balloon_orig_offset = (float(orig[0]), float(orig[1]))
+                        self._drag_balloon_moved = False
+                        self._hover_balloon_item = item_no
+                        self.setCursor(Qt.ClosedHandCursor)
+                        self.update()
+                        return
+                elif event.button() == Qt.MiddleButton:
+                    self.balloon_offset_reset_requested.emit(item_no)
+                    return
+                elif event.button() == Qt.RightButton:
+                    cur_bo = getattr(self.config, "balloon_offsets", None) or {}
+                    menu = QMenu(self)
+                    act_one = menu.addAction(f"Restaurar globo Nº {item_no} a automático")
+                    act_one.setEnabled((item_no in cur_bo) or (str(item_no) in cur_bo))
+                    act_all = menu.addAction("Restaurar TODOS los globos a automático")
+                    act_all.setEnabled(bool(cur_bo))
+                    chosen = menu.exec(event.globalPosition().toPoint())
+                    if chosen == act_one:
+                        self.balloon_offset_reset_requested.emit(item_no)
+                    elif chosen == act_all:
+                        self.balloon_offset_reset_requested.emit(-1)
+                    return
 
         if self.radial_mode and self.layout_data is not None:
             if event.button() == Qt.RightButton:
@@ -934,6 +1144,94 @@ class BlueprintCanvas(QWidget):
                     self.update()
                 return
 
+        if self.angle_mode and self.layout_data is not None:
+            if event.button() == Qt.RightButton:
+                self._reset_measure_clicks()
+                self.update()
+                return
+            if event.button() == Qt.LeftButton:
+                pt = self._screen_to_canvas_mm(event.position())
+                if pt is None:
+                    return
+                shift_held = bool(event.modifiers() & Qt.ShiftModifier)
+                ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
+                if self._ang_v_canvas is None:
+                    sx, sy, _ = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                    self._ang_v_canvas = (sx, sy)
+                    self._ang_cur_canvas = (sx, sy)
+                    self.update()
+                elif self._ang_p1_canvas is None:
+                    vx, vy = self._ang_v_canvas
+                    self._meas_p1_canvas = (vx, vy)
+                    sx, sy, _ = self._apply_osnap(pt[0], pt[1], shift_held=shift_held, ctrl_held=ctrl_held)
+                    self._meas_p1_canvas = None
+                    if math.hypot(sx - vx, sy - vy) < 0.2:
+                        return
+                    self._ang_p1_canvas = (sx, sy)
+                    self._ang_cur_canvas = (sx, sy)
+                    self.update()
+                else:
+                    vx, vy = self._ang_v_canvas
+                    p1x, p1y = self._ang_p1_canvas
+                    self._meas_p1_canvas = (vx, vy)
+                    sx, sy, _ = self._apply_osnap(pt[0], pt[1], shift_held=shift_held, ctrl_held=ctrl_held)
+                    self._meas_p1_canvas = None
+                    if math.hypot(sx - vx, sy - vy) < 0.2:
+                        return
+                    ang_deg = self._compute_angle_deg(vx, vy, p1x, p1y, sx, sy)
+                    if ang_deg >= 0.2:
+                        l1 = math.hypot(p1x - vx, p1y - vy)
+                        l2 = math.hypot(sx - vx, sy - vy)
+                        r_arc = max(6.0, min(l1, l2) * 0.55)
+                        vname = _find_view_for_point(self.layout_data, vx, vy)
+                        self.measurement_added.emit(
+                            CustomDimension(
+                                x1=vx, y1=vy, x2=p1x, y2=p1y,
+                                x3=sx, y3=sy, dist_mm=ang_deg,
+                                kind="angle", radius_mm=r_arc, view_name=vname,
+                            )
+                        )
+                    self._reset_measure_clicks()
+                    self.update()
+                return
+
+        if self.note_mode and self.layout_data is not None:
+            if event.button() == Qt.RightButton:
+                self._reset_measure_clicks()
+                self.update()
+                return
+            if event.button() == Qt.LeftButton:
+                pt = self._screen_to_canvas_mm(event.position())
+                if pt is None:
+                    return
+                shift_held = bool(event.modifiers() & Qt.ShiftModifier)
+                ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
+                if self._note_p1_canvas is None:
+                    sx, sy, _ = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                    self._note_p1_canvas = (sx, sy)
+                    self._note_cur_canvas = (sx, sy)
+                    self.update()
+                else:
+                    tx, ty = self._note_p1_canvas
+                    ex, ey = pt[0], pt[1]
+                    if shift_held:
+                        if abs(ex - tx) >= abs(ey - ty):
+                            ey = ty
+                        else:
+                            ex = tx
+                    if math.hypot(ex - tx, ey - ty) < 0.5:
+                        ex, ey = tx + 8.0, ty - 8.0
+                    vname = _find_view_for_point(self.layout_data, tx, ty)
+                    self._reset_measure_clicks()
+                    self.update()
+                    self.measurement_added.emit(
+                        CustomDimension(
+                            x1=tx, y1=ty, x2=ex, y2=ey,
+                            dist_mm=0.0, kind="note", view_name=vname,
+                        )
+                    )
+                return
+
         pan_btns = (
             (Qt.MiddleButton,)
             if self.pan_button == "middle_only"
@@ -1005,23 +1303,7 @@ class BlueprintCanvas(QWidget):
             self.update()
             return
         if self._drag_move_keys and self.layout_data is not None and self._drag_move_start_canvas is not None:
-            pt = self._screen_to_canvas_mm(pos)
-            if pt is None:
-                z = max(self.zoom, 1e-6)
-                sx = (pos.x() - self.pan_x) / z
-                sy = (pos.y() - self.pan_y) / z
-                if self.mosaic_mode and self.layout_data.tiles:
-                    gap = 12.0
-                    pw, ph = self.layout_data.paper_w, self.layout_data.paper_h
-                    col_i = max(0, min(self.layout_data.cols - 1, int(sx // (pw + gap))))
-                    row_i = max(0, min(self.layout_data.rows - 1, int(sy // (ph + gap))))
-                    t_hit = self.layout_data.tiles[row_i * self.layout_data.cols + col_i]
-                    pt = (sx - col_i * (pw + gap) - self.layout_data.draw_x + t_hit.origin_x,
-                          sy - row_i * (ph + gap) - self.layout_data.draw_y + t_hit.origin_y)
-                elif self.layout_data.tiles:
-                    t_hit = self.layout_data.tiles[self.current_page]
-                    pt = (sx - self.layout_data.draw_x + t_hit.origin_x,
-                          sy - self.layout_data.draw_y + t_hit.origin_y)
+            pt = self._screen_to_canvas_mm_any(pos)
             if pt is not None:
                 ddx = pt[0] - self._drag_move_start_canvas[0]
                 ddy = pt[1] - self._drag_move_start_canvas[1]
@@ -1047,8 +1329,31 @@ class BlueprintCanvas(QWidget):
             if pt is not None and 0 <= idx < len(self.config.custom_dims):
                 cd = self.config.custom_dims[idx]
                 ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
-                if getattr(cd, "kind", "linear") in ("diameter", "radius"):
+                k = getattr(cd, "kind", "linear")
+                if k in ("diameter", "radius"):
                     cd.x2, cd.y2 = pt[0], pt[1]
+                elif k == "note":
+                    if kind == "p1":
+                        sx, sy, snap_k = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                        self._active_snap_kind = snap_k
+                        self._active_snap_screen = (self._canvas_mm_to_screen(sx, sy) if snap_k else None)
+                        cd.x1, cd.y1 = sx, sy
+                    else:
+                        cd.x2, cd.y2 = pt[0], pt[1]
+                elif k == "angle":
+                    if kind == "off":
+                        cd.radius_mm = max(4.0, math.hypot(pt[0] - cd.x1, pt[1] - cd.y1))
+                    else:
+                        sx, sy, snap_k = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                        self._active_snap_kind = snap_k
+                        self._active_snap_screen = (self._canvas_mm_to_screen(sx, sy) if snap_k else None)
+                        if kind == "p1":
+                            cd.x1, cd.y1 = sx, sy
+                        elif kind == "p2":
+                            cd.x2, cd.y2 = sx, sy
+                        else:
+                            cd.x3, cd.y3 = sx, sy
+                        cd.dist_mm = self._compute_angle_deg(cd.x1, cd.y1, cd.x2, cd.y2, cd.x3, cd.y3)
                 elif kind == "off":
                     cd.offset_mm = self._compute_perp_offset(cd.x1, cd.y1, cd.x2, cd.y2, pt[0], pt[1])
                 else:
@@ -1062,6 +1367,28 @@ class BlueprintCanvas(QWidget):
                     s = max(self.layout_data.effective_scale, 1e-6)
                     cd.dist_mm = math.hypot(cd.x2 - cd.x1, cd.y2 - cd.y1) / s
                 self._drag_dim_moved = True
+                self._tile_pixmaps.clear()
+                self.update()
+            return
+        if self._drag_balloon_item is not None and self.layout_data is not None and self._drag_balloon_start_canvas is not None:
+            pt = self._screen_to_canvas_mm_any(pos)
+            if pt is not None:
+                ddx = pt[0] - self._drag_balloon_start_canvas[0]
+                ddy = pt[1] - self._drag_balloon_start_canvas[1]
+                if event.modifiers() & Qt.ShiftModifier:
+                    if abs(ddx) >= abs(ddy):
+                        ddy = 0.0
+                    else:
+                        ddx = 0.0
+                if self.config.balloon_offsets is None:
+                    self.config.balloon_offsets = {}
+                ox, oy = self._drag_balloon_orig_offset
+                self.config.balloon_offsets[self._drag_balloon_item] = (
+                    round(ox + ddx, 2),
+                    round(oy + ddy, 2),
+                )
+                if math.hypot(ddx, ddy) >= 0.25:
+                    self._drag_balloon_moved = True
                 self._tile_pixmaps.clear()
                 self.update()
             return
@@ -1081,11 +1408,26 @@ class BlueprintCanvas(QWidget):
                 self._hover_move_key = hk
                 self.setCursor(Qt.OpenHandCursor if hk else Qt.ArrowCursor)
                 need_upd = True
-        if self._meas_p1_canvas is None and self._radial_active is None and not self.move_views_mode and self.layout_data is not None:
+        if (
+            self._meas_p1_canvas is None
+            and self._radial_active is None
+            and self._ang_v_canvas is None
+            and self._note_p1_canvas is None
+            and not self.move_views_mode
+            and self.layout_data is not None
+        ):
             h = self._hit_test_dim_handle(pos)
-            if h != self._hover_dim_handle:
+            bhit = self._hit_test_balloon(pos) if (h is None and not self._any_draw_mode()) else None
+            new_hb = bhit[0] if bhit is not None else None
+            if h != self._hover_dim_handle or new_hb != self._hover_balloon_item:
                 self._hover_dim_handle = h
-                self.setCursor(Qt.SizeAllCursor if h is not None else (Qt.CrossCursor if (self.measure_mode or self.radial_mode) else Qt.ArrowCursor))
+                self._hover_balloon_item = new_hb
+                if h is not None:
+                    self.setCursor(Qt.SizeAllCursor)
+                elif new_hb is not None:
+                    self.setCursor(Qt.OpenHandCursor)
+                else:
+                    self.setCursor(Qt.CrossCursor if self._any_draw_mode() else Qt.ArrowCursor)
                 need_upd = True
         if self.radial_mode and self.layout_data is not None:
             pt = self._screen_to_canvas_mm(pos)
@@ -1124,6 +1466,53 @@ class BlueprintCanvas(QWidget):
                         self._meas_cur_canvas = (sx, sy)
                         self._meas_cur_screen = s_scr
                     need_upd = True
+            elif self._active_snap_screen is not None:
+                self._active_snap_screen = None
+                self._active_snap_kind = ""
+                need_upd = True
+        if self.angle_mode and self.layout_data is not None:
+            pt = self._screen_to_canvas_mm(pos)
+            if pt is not None:
+                shift_held = bool(event.modifiers() & Qt.ShiftModifier)
+                ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
+                if self._ang_v_canvas is not None:
+                    self._meas_p1_canvas = self._ang_v_canvas
+                    sx, sy, kind = self._apply_osnap(pt[0], pt[1], shift_held=shift_held, ctrl_held=ctrl_held)
+                    self._meas_p1_canvas = None
+                else:
+                    sx, sy, kind = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                s_scr = self._canvas_mm_to_screen(sx, sy) or pos
+                self._active_snap_kind = kind
+                self._active_snap_screen = s_scr if kind else None
+                if self._ang_v_canvas is not None:
+                    self._ang_cur_canvas = (sx, sy)
+                need_upd = True
+            elif self._active_snap_screen is not None:
+                self._active_snap_screen = None
+                self._active_snap_kind = ""
+                need_upd = True
+        if self.note_mode and self.layout_data is not None:
+            pt = self._screen_to_canvas_mm(pos)
+            if pt is not None:
+                shift_held = bool(event.modifiers() & Qt.ShiftModifier)
+                ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
+                if self._note_p1_canvas is None:
+                    sx, sy, kind = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                    s_scr = self._canvas_mm_to_screen(sx, sy) or pos
+                    self._active_snap_kind = kind
+                    self._active_snap_screen = s_scr if kind else None
+                else:
+                    tx, ty = self._note_p1_canvas
+                    ex, ey = pt[0], pt[1]
+                    if shift_held:
+                        if abs(ex - tx) >= abs(ey - ty):
+                            ey = ty
+                        else:
+                            ex = tx
+                    self._note_cur_canvas = (ex, ey)
+                    self._active_snap_screen = None
+                    self._active_snap_kind = ""
+                need_upd = True
             elif self._active_snap_screen is not None:
                 self._active_snap_screen = None
                 self._active_snap_kind = ""
@@ -1185,8 +1574,24 @@ class BlueprintCanvas(QWidget):
             if moved:
                 self.measurements_changed.emit()
             return
+        if self._drag_balloon_item is not None:
+            item_no = self._drag_balloon_item
+            moved = self._drag_balloon_moved
+            self._drag_balloon_item = None
+            self._drag_balloon_start_canvas = None
+            self._drag_balloon_moved = False
+            bhit = self._hit_test_balloon(event.position())
+            self._hover_balloon_item = bhit[0] if bhit is not None else None
+            self.setCursor(Qt.OpenHandCursor if self._hover_balloon_item is not None else Qt.ArrowCursor)
+            self._tile_pixmaps.clear()
+            self.update()
+            if moved:
+                cur_bo = getattr(self.config, "balloon_offsets", None) or {}
+                off = cur_bo.get(item_no) or cur_bo.get(str(item_no)) or (0.0, 0.0)
+                self.balloon_offset_committed.emit(int(item_no), float(off[0]), float(off[1]))
+            return
         self._dragging = False
-        self.setCursor(Qt.CrossCursor if (self.measure_mode or self.radial_mode) else (Qt.OpenHandCursor if (self.move_views_mode and self._hover_move_key) else Qt.ArrowCursor))
+        self.setCursor(Qt.CrossCursor if self._any_draw_mode() else (Qt.OpenHandCursor if ((self.move_views_mode and self._hover_move_key) or self._hover_balloon_item is not None) else Qt.ArrowCursor))
 
     def mouseDoubleClickEvent(self, event):
         if self.move_views_mode and self.layout_data is not None:
@@ -1199,9 +1604,14 @@ class BlueprintCanvas(QWidget):
                     return
             event.ignore()
             return
-        if self.measure_mode or self.radial_mode:
+        if self._any_draw_mode():
             event.ignore()
             return
+        if not self.move_views_mode and self.layout_data is not None:
+            bhit = self._hit_test_balloon(event.position())
+            if bhit is not None:
+                self.balloon_offset_reset_requested.emit(bhit[0])
+                return
         self.fit_view()
 
     def leaveEvent(self, event):
@@ -1381,8 +1791,60 @@ class BlueprintCanvas(QWidget):
                 p.drawText(badge, Qt.AlignCenter, format_dim_value(dist_mm, self.config.dim_unit))
             p.restore()
 
+        # Live interactive 3-click angular preview
+        if self.angle_mode and self._ang_v_canvas is not None and self.layout_data is not None:
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing, True)
+            sv = self._canvas_mm_to_screen(*self._ang_v_canvas)
+            if self._ang_p1_canvas is not None and self._ang_cur_canvas is not None:
+                sp1 = self._canvas_mm_to_screen(*self._ang_p1_canvas)
+                sp2 = self._canvas_mm_to_screen(*self._ang_cur_canvas)
+                if sv and sp1 and sp2:
+                    p.setPen(QPen(QColor(239, 68, 68, 175), 1.4, Qt.DashLine))
+                    p.drawLine(sv, sp1)
+                    p.drawLine(sv, sp2)
+                    vx, vy = self._ang_v_canvas
+                    p1x, p1y = self._ang_p1_canvas
+                    p2x, p2y = self._ang_cur_canvas
+                    ang = self._compute_angle_deg(vx, vy, p1x, p1y, p2x, p2y)
+                    r_px = max(18.0, min(math.hypot(sp1.x() - sv.x(), sp1.y() - sv.y()), math.hypot(sp2.x() - sv.x(), sp2.y() - sv.y())) * 0.55)
+                    dx1, dy1 = p1x - vx, p1y - vy
+                    dx2, dy2 = p2x - vx, p2y - vy
+                    cross = dx1 * dy2 - dy1 * dx2
+                    qt_start = math.degrees(math.atan2(-dy1, dx1))
+                    qt_span = ang if cross < 0.0 else -ang
+                    p.setPen(QPen(QColor(239, 68, 68), 2.0, Qt.SolidLine))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawArc(QRectF(sv.x() - r_px, sv.y() - r_px, 2.0 * r_px, 2.0 * r_px), int(round(qt_start * 16.0)), int(round(qt_span * 16.0)))
+                    badge = QRectF(sp2.x() - 36, sp2.y() - 26, 72, 20)
+                    p.setBrush(QColor(220, 38, 38, 235))
+                    p.setPen(Qt.NoPen)
+                    p.drawRoundedRect(badge, 4, 4)
+                    p.setPen(QColor(255, 255, 255))
+                    p.setFont(QFont("Consolas", 9, QFont.Bold))
+                    p.drawText(badge, Qt.AlignCenter, f"{ang:.1f}°")
+            elif self._ang_cur_canvas is not None:
+                sc = self._canvas_mm_to_screen(*self._ang_cur_canvas)
+                if sv and sc:
+                    p.setPen(QPen(QColor(239, 68, 68), 1.8, Qt.DashLine))
+                    p.drawLine(sv, sc)
+            p.restore()
+
+        # Live interactive 2-click leader note preview
+        if self.note_mode and self._note_p1_canvas is not None and self._note_cur_canvas is not None and self.layout_data is not None:
+            st = self._canvas_mm_to_screen(*self._note_p1_canvas)
+            se = self._canvas_mm_to_screen(*self._note_cur_canvas)
+            if st and se:
+                p.save()
+                p.setRenderHint(QPainter.Antialiasing, True)
+                p.setPen(QPen(QColor(239, 68, 68), 1.8, Qt.DashLine))
+                p.drawLine(st, se)
+                h_dir = 1.0 if se.x() >= st.x() else -1.0
+                p.drawLine(se, QPointF(se.x() + h_dir * 38.0, se.y()))
+                p.restore()
+
         # CAD OSNAP reticle (green circle = hole center, amber square = vertex/edge)
-        if self.measure_mode and self._active_snap_screen is not None:
+        if (self.measure_mode or self.angle_mode or self.note_mode) and self._active_snap_screen is not None:
             p.save()
             p.setRenderHint(QPainter.Antialiasing, True)
             sp = self._active_snap_screen
@@ -1470,16 +1932,14 @@ class BlueprintCanvas(QWidget):
                     p.drawText(badge, Qt.AlignCenter, format_dim_value(val_mm, self.config.dim_unit, pref))
             p.restore()
 
-        # Draw interactive grip handles on custom dimensions (when hovering or in measure/radial mode)
-        if self.layout_data is not None and self.config.custom_dims and (self.measure_mode or self.radial_mode or self._hover_dim_handle is not None or self._drag_dim_handle is not None):
+        # Draw interactive grip handles on custom dimensions (when hovering or in measure/radial/angle/note mode)
+        if self.layout_data is not None and self.config.custom_dims and (self._any_draw_mode() or self._hover_dim_handle is not None or self._drag_dim_handle is not None):
             p.save()
             p.setRenderHint(QPainter.Antialiasing, True)
             for idx, cd in enumerate(self.config.custom_dims):
                 if not cd.visible:
                     continue
-                p1, p2, pmid = self._dim_handle_points_canvas(cd)
-                handles = (("off", pmid),) if getattr(cd, "kind", "linear") in ("diameter", "radius") else (("p1", p1), ("p2", p2), ("off", pmid))
-                for kind, (cx, cy) in handles:
+                for kind, (cx, cy) in self._dim_handles_list(cd):
                     sp = self._canvas_mm_to_screen(cx, cy)
                     if sp is None:
                         continue
@@ -1489,6 +1949,27 @@ class BlueprintCanvas(QWidget):
                     p.setPen(QPen(QColor(255, 255, 255), 1.4))
                     p.drawEllipse(sp, r, r)
             p.restore()
+
+        # Draw highlight halo around hovered or dragged exploded balloon
+        if (
+            self.layout_data is not None
+            and not self.move_views_mode
+            and not self._any_draw_mode()
+            and (self._hover_balloon_item is not None or self._drag_balloon_item is not None)
+        ):
+            active_b = self._drag_balloon_item if self._drag_balloon_item is not None else self._hover_balloon_item
+            for b_item, _ax, _ay, bx, by, r_b, _fh in self._get_exploded_balloons():
+                if b_item == active_b:
+                    sp = self._canvas_mm_to_screen(bx, by)
+                    if sp is not None:
+                        p.save()
+                        p.setRenderHint(QPainter.Antialiasing, True)
+                        r_px = max(8.0, r_b * self.zoom) + 2.5
+                        p.setPen(QPen(QColor(56, 189, 248), 2.2, Qt.SolidLine))
+                        p.setBrush(QColor(56, 189, 248, 35))
+                        p.drawEllipse(sp, r_px, r_px)
+                        p.restore()
+                    break
 
         # Sims-style interactive "Mover vistas" overlay (multi-select + live auto-reflow ghosts + green/red)
         if self.move_views_mode and self.layout_data is not None:

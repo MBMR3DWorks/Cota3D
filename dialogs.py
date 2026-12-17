@@ -446,6 +446,8 @@ class EditDimensionDialog(QDialog):
         cur_u = getattr(cd, "unit", "")
         u_idx = self._UNIT_VALUES.index(cur_u) if cur_u in self._UNIT_VALUES else 0
         self.cmb_unit.setCurrentIndex(u_idx)
+        if getattr(cd, "kind", "linear") in ("angle", "note"):
+            self.cmb_unit.setEnabled(False)
         form.addRow("Unidad de esta cota:", self.cmb_unit)
 
         self.lbl_preview = QLabel("")
@@ -469,8 +471,14 @@ class EditDimensionDialog(QDialog):
         lay.addWidget(btns)
 
     def _update_preview(self):
-        u = self._UNIT_VALUES[self.cmb_unit.currentIndex()] or self.global_unit
         k = getattr(self.cd, "kind", "linear")
+        if k == "angle":
+            self.lbl_preview.setText(f"∠ {self.cd.dist_mm:.1f}°")
+            return
+        if k == "note":
+            self.lbl_preview.setText(self.cd.label.strip() or "Nota")
+            return
+        u = self._UNIT_VALUES[self.cmb_unit.currentIndex()] or self.global_unit
         pref = "Ø " if k == "diameter" else ("R " if k == "radius" else "")
         self.lbl_preview.setText(format_dim_value(self.cd.dist_mm, u, pref))
 

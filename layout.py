@@ -54,10 +54,12 @@ class CustomDimension:
     offset_mm: float = 0.0   # Perpendicular offset in canvas mm (pulls linear dim outside the part)
     label: str = ""          # Optional custom text override
     visible: bool = True
-    kind: str = "linear"     # "linear", "diameter", or "radius"
-    radius_mm: float = 0.0   # Circle/arc radius in canvas mm (for "diameter"/"radius")
+    kind: str = "linear"     # "linear", "diameter", "radius", "angle", or "note"
+    radius_mm: float = 0.0   # Circle/arc radius in canvas mm (for "diameter"/"radius"/"angle")
     unit: str = ""           # "" = inherit global dim_unit, or "mm"/"cm"/"m"/"in"
     view_name: str = ""      # Parent orthographic view name ("front", "top", etc.) so dims reflow with view
+    x3: float = 0.0          # 2nd arm point X in canvas mm (used by kind == "angle")
+    y3: float = 0.0          # 2nd arm point Y in canvas mm (used by kind == "angle")
 
 
 @dataclass
@@ -87,9 +89,11 @@ class BlueprintConfig:
     show_grid: bool = True
     grid_step_mm: float = 10.0     # Adjustable grid spacing (mm)
     show_dimensions: bool = True
+    show_centerlines: bool = True
     show_labels: bool = True
     show_calibration: bool = True
     theme: str = "white"           # "white", "blueprint", "dark"
+    blueprint_font: str = "tecnico"  # "tecnico" (IRAM 4503) or "mono" (Consolas/DejaVu)
     # IRAM 4502 line weights (exact mm)
     vis_width_mm: float = 0.35
     hid_width_mm: float = 0.18
@@ -116,19 +120,63 @@ class BlueprintConfig:
     exploded_factor: float = 1.0
     exploded_mode: str = "auto"
     show_balloons: bool = True
+    balloon_offsets: Dict[int, Tuple[float, float]] = field(default_factory=dict)
     show_bom: bool = True
     bom_entries: List[Any] = field(default_factory=list)
     show_shaded: bool = False
 
 
-def bom_table_size_mm(cfg: BlueprintConfig, draw_w: float) -> Tuple[float, float]:
-    """Return physical (width_mm, height_mm) of the top-left BOM table when active."""
+def bom_table_metrics(
+    cfg: BlueprintConfig,
+    draw_w: float,
+    draw_h: float = 240.0,
+) -> Tuple[float, float, int, int, float, float]:
+    """
+    Compute adaptive BOM table metrics:
+      (total_w, total_h, n_cols, rows_per_col, hdr_h, row_h).
+    Supports >18 items seamlessly via compact rows and optional 2-column layout.
+    """
     if not (getattr(cfg, "show_bom", True) and getattr(cfg, "bom_entries", None)):
-        return 0.0, 0.0
+        return 0.0, 0.0, 1, 0, 5.8, 4.6
     entries = cfg.bom_entries
-    w = min(88.0, max(58.0, draw_w * 0.34))
-    n_rows = min(len(entries), 18)
-    h = 5.8 + n_rows * 4.6 + (4.2 if len(entries) > 18 else 0.0)
+    n = len(entries)
+    col_w = min(88.0, max(58.0, draw_w * 0.34))
+
+    if n <= 18:
+        hdr_h, row_h = 5.8, 4.6
+    elif n <= 30:
+        hdr_h, row_h = 5.2, 4.0
+    else:
+        hdr_h, row_h = 4.8, 3.5
+
+    cal_top = 10.0 if cfg.show_calibration else 3.0
+    avail_h = max(60.0, float(draw_h) - cal_top - 6.0)
+    max_per_col = max(10, int((avail_h - hdr_h - 4.2) // row_h))
+    col_gap = 2.5
+
+    if n <= max_per_col:
+        n_cols = 1
+        rows_per_col = n
+        extra = 0
+    elif col_w * 2.0 + col_gap + 0.5 <= draw_w * 0.72:
+        n_cols = 2
+        cap = 2 * max_per_col
+        shown = min(n, cap)
+        rows_per_col = min(max_per_col, (shown + 1) // 2)
+        extra = max(0, n - shown)
+    else:
+        n_cols = 1
+        rows_per_col = max_per_col
+        extra = max(0, n - max_per_col)
+
+    total_w = col_w if n_cols == 1 else (col_w * 2.0 + col_gap)
+    total_h = hdr_h + rows_per_col * row_h + (4.2 if extra > 0 else 0.0)
+    return total_w, total_h, n_cols, rows_per_col, hdr_h, row_h
+
+
+def bom_table_size_mm(cfg: BlueprintConfig, draw_w: float, draw_h: float = 240.0) -> Tuple[float, float]:
+    """Return physical (width_mm, height_mm) of the top-left BOM table when active."""
+    w, h, _, _, _, _ = bom_table_metrics(cfg, draw_w, draw_h=draw_h)
     return w, h
 
 
@@ -136,6 +184,7 @@ def bom_table_rect_mm(
     cfg: BlueprintConfig,
     draw_w: float,
     has_exploded: bool = False,
+    draw_h: float = 240.0,
 ) -> Optional[Tuple[float, float, float, float]]:
     """Return physical (x0, y0, x1, y1) on Sheet A1 of the BOM table when active, or None."""
     if not (
@@ -144,7 +193,7 @@ def bom_table_rect_mm(
         and (getattr(cfg, "exploded_enabled", False) or has_exploded)
     ):
         return None
-    bom_w, bom_h = bom_table_size_mm(cfg, draw_w)
+    bom_w, bom_h = bom_table_size_mm(cfg, draw_w, draw_h=draw_h)
     if bom_w <= 0.0 or bom_h <= 0.0:
         return None
     cal_top = 10.0 if cfg.show_calibration else 3.0
@@ -691,7 +740,7 @@ def _pick_best_placement(
     for ori in orientations:
         _, _, sw, sh = _sheet_metrics(config.paper_size, ori, config.margin_mm, title_h)
         _, _, mw, mh = _sheet_metrics(config.paper_size, ori, config.margin_mm, 0.0)
-        bom_rect_s = bom_table_rect_mm(config, sw, has_exploded=has_exp)
+        bom_rect_s = bom_table_rect_mm(config, sw, has_exploded=has_exp, draw_h=sh)
         for slot_idx, iso_slot in enumerate(iso_cands):
             placed_cand, tw, th = _place_views_at_scale(
                 views,
@@ -915,7 +964,7 @@ def compute_layout(
         best_area = 1e18
         for ori in orientations:
             _, _, dw, dh = _sheet_metrics(config.paper_size, ori, margin, title_h)
-            bom_rect_ori = bom_table_rect_mm(config, dw, has_exploded=has_exp)
+            bom_rect_ori = bom_table_rect_mm(config, dw, has_exploded=has_exp, draw_h=dh)
             zones = ("full", "right", "below") if bom_rect_ori is not None else ("full",)
             for iso_slot in iso_cands:
                 for zn in zones:
@@ -951,7 +1000,7 @@ def compute_layout(
         step_round = 0.01 if best_scale >= 0.2 else 0.001
         eff_scale = max(0.001, math.floor(best_scale / step_round) * step_round)
         _, _, best_dw, best_dh = _sheet_metrics(config.paper_size, best_ori, margin, title_h)
-        best_bom = bom_table_rect_mm(config, best_dw, has_exploded=has_exp)
+        best_bom = bom_table_rect_mm(config, best_dw, has_exploded=has_exp, draw_h=best_dh)
         for _ in range(6):
             pl_chk, tw_chk, th_chk = _place_views_at_scale(
                 views, eff_scale, config.standard, config.view_gap_mm, iso_slot=best_iso, extra_pads=extra_pads
@@ -976,7 +1025,7 @@ def compute_layout(
     is_mosaic = (cols > 1 or rows > 1)
     draw_w = mosaic_w if is_mosaic else single_w
     draw_h = mosaic_h if is_mosaic else single_h
-    bom_rect = bom_table_rect_mm(config, draw_w, has_exploded=has_exp)
+    bom_rect = bom_table_rect_mm(config, draw_w, has_exploded=has_exp, draw_h=draw_h)
 
     # Check if fixed scale + BOM needs a multi-sheet expansion when 1 sheet cannot clear BOM
     if not is_mosaic and config.scale > 0.0 and bom_rect is not None:
@@ -990,7 +1039,7 @@ def compute_layout(
             is_mosaic = (cols > 1 or rows > 1)
             draw_w = mosaic_w if is_mosaic else single_w
             draw_h = mosaic_h if is_mosaic else single_h
-            bom_rect = bom_table_rect_mm(config, draw_w, has_exploded=has_exp)
+            bom_rect = bom_table_rect_mm(config, draw_w, has_exploded=has_exp, draw_h=draw_h)
 
     step_x = draw_w - config.overlap_mm
     step_y = draw_h - config.overlap_mm
@@ -1139,6 +1188,7 @@ def build_sheet_configs(
         exploded_enabled=False,
         show_bom=False,
         show_balloons=False,
+        balloon_offsets={},
         custom_dims=[cd for cd in cfg.custom_dims if getattr(cd, "view_name", "") != "exploded"],
         view_offsets={k: v for k, v in cfg.view_offsets.items() if k != "exploded"},
         title_block=tb_main,
@@ -1155,6 +1205,7 @@ def build_sheet_configs(
         scale=0.0,
         exploded_enabled=True,
         show_balloons=cfg.show_balloons,
+        balloon_offsets=dict(getattr(cfg, "balloon_offsets", {}) or {}),
         show_bom=cfg.show_bom,
         bom_entries=list(cfg.bom_entries),
         section_enabled=False,
@@ -1228,6 +1279,11 @@ def view_clearance_rect(
             x1 = max(x1, cd.x1 + 4.0, cd.x2 + 4.0)
             y0 = min(y0, cd.y1 - 4.0, cd.y2 - 4.0)
             y1 = max(y1, cd.y1 + 4.0, cd.y2 + 4.0)
+            if getattr(cd, "kind", "linear") == "angle":
+                x0 = min(x0, cd.x3 - 4.0)
+                x1 = max(x1, cd.x3 + 4.0)
+                y0 = min(y0, cd.y3 - 4.0)
+                y1 = max(y1, cd.y3 + 4.0)
             off = float(getattr(cd, "offset_mm", 0.0) or 0.0)
             if getattr(cd, "kind", "linear") == "linear" and abs(off) > 0.1:
                 dx = cd.x2 - cd.x1
@@ -1294,7 +1350,7 @@ def validate_view_placement(
                 return False, "Pisa la barra de calibración (50 mm)"
 
     has_exp = any(pv.view.name == "exploded" for pv in layout.placed_views)
-    bom_r = bom_table_rect_mm(cfg, layout.draw_w, has_exploded=has_exp)
+    bom_r = bom_table_rect_mm(cfg, layout.draw_w, has_exploded=has_exp, draw_h=layout.draw_h)
     if bom_r is not None:
         bx0, by0, bx1, by1 = bom_r[0] - 1.5, bom_r[1] - 1.5, bom_r[2] + 3.0, bom_r[3] + 3.0
         for (x0, y0, x1, y1) in moved_rects:
@@ -1350,7 +1406,7 @@ def _check_single_rect_bounds(
         if min(x1, cx1) - max(x0, cx0) > 0.0 and min(y1, cy1) - max(y0, cy0) > 0.0:
             return False, "Pisa la barra de calibración (50 mm)"
     has_exp = any(pv.view.name == "exploded" for pv in layout.placed_views)
-    bom_r = bom_table_rect_mm(cfg, layout.draw_w, has_exploded=has_exp)
+    bom_r = bom_table_rect_mm(cfg, layout.draw_w, has_exploded=has_exp, draw_h=layout.draw_h)
     if bom_r is not None:
         bx0, by0, bx1, by1 = bom_r[0] - 1.5, bom_r[1] - 1.5, bom_r[2] + 3.0, bom_r[3] + 3.0
         if min(x1, bx1) - max(x0, bx0) > 0.0 and min(y1, by1) - max(y0, by0) > 0.0:

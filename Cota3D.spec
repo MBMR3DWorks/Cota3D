@@ -3,7 +3,7 @@
 
 import os
 import sys
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 ocp_bins = collect_dynamic_libs("OCP")
 try:
@@ -50,7 +50,7 @@ a = Analysis(
         "OCP.collections",
         "PySide6.QtSvg",
         "PySide6.QtPrintSupport",
-    ] + (["certifi"] if certifi_datas else []),
+    ] + collect_submodules("ezdxf") + (["certifi"] if certifi_datas else []),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

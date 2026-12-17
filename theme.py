@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPainterPath
 
 from layout import PAPER_SIZES_MM
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 PROJECT_EXT = ".cota3d"
 PROJECT_SCHEMA_VERSION = 1
 HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
@@ -24,6 +24,7 @@ HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
     ("export_pdf", "Archivo", "Exportar PDF vectorial 1:1", "Ctrl+E"),
     ("export_png300", "Archivo", "Exportar PNG 300 DPI", "Ctrl+Shift+E"),
     ("export_svg", "Archivo", "Exportar SVG (hoja actual)", ""),
+    ("export_dxf", "Archivo", "Exportar DXF 1:1 con capas (CAD/CNC)", ""),
     ("new_tab", "Pestañas y Comparar", "Nueva pestaña vacía", "Ctrl+T"),
     ("dup_tab", "Pestañas y Comparar", "Duplicar pestaña actual", "Ctrl+Shift+T"),
     ("close_tab", "Pestañas y Comparar", "Cerrar pestaña actual", "Ctrl+W"),
@@ -71,10 +72,12 @@ FACTORY_PREFS: Dict[str, Any] = {
     "sec_axis": 0,
     "sec_pos": 50.0,
     "theme": 0,
+    "blueprint_font": 0,
     "grid_step": 10.0,
     "show_grid": True,
     "show_hidden": True,
     "show_dims": True,
+    "show_centerlines": True,
     "dim_unit": 0,
     "show_cal": True,
     "up_axis": 0,
@@ -257,6 +260,8 @@ I18N_UI: Dict[str, Dict[str, str]] = {
         "hud": "Info / Coords",
         "measure": "Acotar (3 clics)",
         "radial": "Ø / R",
+        "angle_dim": "∠ Ángulo",
+        "leader_note": "Nota",
         "move_views": "Mover vistas",
         "cotas": "Cotas",
         "compare": "Comparar",
@@ -298,6 +303,8 @@ I18N_UI: Dict[str, Dict[str, str]] = {
         "hud": "Info / Coords",
         "measure": "Dimension (3-click)",
         "radial": "Ø / R",
+        "angle_dim": "∠ Angle",
+        "leader_note": "Note",
         "move_views": "Move views",
         "cotas": "Dimensions",
         "compare": "Compare",

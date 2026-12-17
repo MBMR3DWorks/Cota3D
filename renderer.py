@@ -25,6 +25,7 @@ from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QFontDatabase,
     QFontMetricsF,
     QImage,
     QPageLayout,
@@ -41,8 +42,10 @@ from layout import (
     BlueprintConfig,
     BlueprintLayout,
     CustomDimension,
+    ORTHO_VIEWS,
     PlacedView,
     SheetTile,
+    bom_table_metrics,
     bom_table_rect_mm,
     bom_table_size_mm,
     format_dim_value,
@@ -141,6 +144,60 @@ def _get_cached_paths(v: ProjectedView):
     return v._cached_vis_path, v._cached_hid_path
 
 
+_LOADED_TECH_FONT_FAMILY: Optional[str] = None
+_TECH_FONTS_CHECKED: bool = False
+_ACTIVE_BLUEPRINT_FONT_PREF: str = "tecnico"
+
+
+def ensure_technical_fonts_loaded(fonts_dir: Optional[str] = None) -> Optional[str]:
+    """Load bundled IRAM 4503 technical fonts (e.g. Tecnico) into Qt if present."""
+    global _LOADED_TECH_FONT_FAMILY, _TECH_FONTS_CHECKED
+    if fonts_dir is None and _TECH_FONTS_CHECKED:
+        return _LOADED_TECH_FONT_FAMILY
+    from PySide6.QtWidgets import QApplication
+    if QApplication.instance() is None:
+        return None
+    if fonts_dir is None:
+        _TECH_FONTS_CHECKED = True
+        base_dirs = [getattr(sys, "_MEIPASS", ""), os.path.dirname(os.path.abspath(__file__))]
+        cand_dirs = [os.path.join(d, "assets", "fonts") for d in base_dirs if d]
+    else:
+        cand_dirs = [fonts_dir]
+
+    families: List[str] = []
+    for fdir in cand_dirs:
+        if not os.path.isdir(fdir):
+            continue
+        for fname in sorted(os.listdir(fdir)):
+            if not fname.lower().endswith((".ttf", ".otf")):
+                continue
+            fpath = os.path.join(fdir, fname)
+            fid = QFontDatabase.addApplicationFont(fpath)
+            if fid != -1:
+                families.extend(QFontDatabase.applicationFontFamilies(fid))
+
+    chosen: Optional[str] = None
+    for fam in families:
+        if "tecnico" in fam.lower():
+            chosen = fam
+            break
+    if chosen is None and families:
+        chosen = families[0]
+    if fonts_dir is None and chosen:
+        _LOADED_TECH_FONT_FAMILY = chosen
+    return chosen
+
+
+def resolve_blueprint_font_family(font_pref: str = "tecnico") -> str:
+    """Return active Qt font family for blueprint text (Tecnico IRAM 4503 or monospace fallback)."""
+    pref = str(font_pref or "tecnico").lower()
+    if pref != "mono":
+        tech = ensure_technical_fonts_loaded()
+        if tech:
+            return tech
+    return "Consolas" if sys.platform.startswith("win") else "DejaVu Sans Mono"
+
+
 def _draw_text_mm(
     p: QPainter,
     x: float,
@@ -160,14 +217,21 @@ def _draw_text_mm(
     p.save()
     p.setPen(color)
     base_px = 100
-    scale = max(0.005, mm_height / 72.0)
-    f = QFont("Consolas" if sys.platform.startswith("win") else "DejaVu Sans Mono")
-    f.setStyleHint(QFont.TypeWriter)
+    pref = _ACTIVE_BLUEPRINT_FONT_PREF
+    fam = resolve_blueprint_font_family(pref)
+    f = QFont(fam)
+    f.setStyleHint(QFont.TypeWriter if pref == "mono" or fam in ("Consolas", "DejaVu Sans Mono") else QFont.SansSerif)
     f.setPixelSize(base_px)
     f.setBold(bold)
 
+    fm = QFontMetricsF(f)
+    cap_h = float(fm.capHeight()) if hasattr(fm, "capHeight") else 72.0
+    if not (50.0 <= cap_h <= 95.0):
+        cap_h = 72.0
+    scale = max(0.005, mm_height / cap_h)
+
     if auto_fit and box_w > 2.0:
-        adv_mm = QFontMetricsF(f).horizontalAdvance(text) * scale
+        adv_mm = fm.horizontalAdvance(text) * scale
         if adv_mm > box_w - 0.8:
             scale *= (box_w - 0.8) / adv_mm
 
@@ -321,14 +385,15 @@ def _seg_hits_rect(
     return t0 <= t1
 
 
-def _draw_exploded_balloons(
-    p: QPainter,
+def compute_exploded_balloons(
     pv: PlacedView,
     cfg: BlueprintConfig,
-    theme: Dict[str, QColor],
     layout: Optional[BlueprintLayout] = None,
-) -> List[Tuple[float, float, float]]:
-    """Draw Solid Edge-style numbered item balloons strictly inside margins and clear of views/parts/BOM."""
+) -> List[Tuple[int, float, float, float, float, float, float]]:
+    """
+    Compute (item_no, ax_mm, ay_mm, bx_mm, by_mm, r_b, font_h) for exploded view balloons,
+    combining automatic non-crossing placement with any user manual relative offsets.
+    """
     v = pv.view
     anchors = getattr(v, "part_anchors", None)
     if not anchors:
@@ -384,14 +449,14 @@ def _draw_exploded_balloons(
         hy0 = max(sheet_y0, min(sheet_y1, hy0))
         hy1 = max(hy0, min(sheet_y1, hy1))
     else:
-        sheet_x0, sheet_y0, sheet_x1, sheet_y1 = hx0, hy0, hx1, hy1
+        sheet_x0, sheet_y0, sheet_x1, sheet_y1 = -1e6, -1e6, 1e6, 1e6
 
     # Obstacles in canvas mm that balloons must stay clear of
     obstacles: List[Tuple[float, float, float, float]] = []
     if layout is not None:
         if cfg.show_calibration:
             obstacles.append((2.5, 2.0, 128.0, 8.2))
-        bom_r = bom_table_rect_mm(cfg, layout.draw_w, has_exploded=True)
+        bom_r = bom_table_rect_mm(cfg, layout.draw_w, has_exploded=True, draw_h=layout.draw_h)
         if bom_r is not None:
             obstacles.append(bom_r)
         for opv in layout.placed_views:
@@ -548,11 +613,52 @@ def _draw_exploded_balloons(
             nodes[i][3] = max(hx0, min(hx1, nodes[i][3]))
             nodes[i][4] = max(hy0, min(hy1, nodes[i][4]))
 
+    manual_offsets = getattr(cfg, "balloon_offsets", None) or {}
+    balloons: List[Tuple[int, float, float, float, float, float, float]] = []
+    for item_no_f, ax_mm, ay_mm, bx, by in nodes:
+        item_no = int(item_no_f)
+        off = manual_offsets.get(item_no)
+        if off is None:
+            off = manual_offsets.get(str(item_no))
+        if off is not None and len(off) >= 2:
+            odx, ody = float(off[0]), float(off[1])
+            if abs(odx) > 1e-4 or abs(ody) > 1e-4:
+                bx = max(sheet_x0, min(sheet_x1, bx + odx))
+                by = max(sheet_y0, min(sheet_y1, by + ody))
+                part_info = best_by_item.get(item_no)
+                if part_info is not None:
+                    _, _, _, rx0, ry0, rx1, ry1 = part_info
+                    rcx, rcy = 0.5 * (rx0 + rx1), 0.5 * (ry0 + ry1)
+                    rw, rh = max(1.0, rx1 - rx0), max(1.0, ry1 - ry0)
+                    dx_b, dy_b = bx - rcx, by - rcy
+                    dn_b = math.hypot(dx_b, dy_b)
+                    if dn_b > 1e-4:
+                        ux_b, uy_b = dx_b / dn_b, dy_b / dn_b
+                        tx_p = (0.5 * rw / abs(ux_b)) if abs(ux_b) > 1e-6 else 1e9
+                        ty_p = (0.5 * rh / abs(uy_b)) if abs(uy_b) > 1e-6 else 1e9
+                        t_part = min(tx_p, ty_p)
+                        ax_mm = rcx + ux_b * (t_part * 0.52)
+                        ay_mm = rcy + uy_b * (t_part * 0.52)
+        balloons.append((item_no, ax_mm, ay_mm, bx, by, r_b, font_h))
+    return balloons
+
+
+def _draw_exploded_balloons(
+    p: QPainter,
+    pv: PlacedView,
+    cfg: BlueprintConfig,
+    theme: Dict[str, QColor],
+    layout: Optional[BlueprintLayout] = None,
+) -> List[Tuple[float, float, float]]:
+    """Draw Solid Edge-style numbered item balloons strictly inside margins and clear of views/parts/BOM."""
+    balloons = compute_exploded_balloons(pv, cfg, layout=layout)
+    if not balloons:
+        return []
+
     p.save()
     line_col = theme["text"]
     result_circles: List[Tuple[float, float, float]] = []
-    for item_no_f, ax_mm, ay_mm, bx, by in nodes:
-        item_no = int(item_no_f)
+    for item_no, ax_mm, ay_mm, bx, by, r_b, font_h in balloons:
         dx = bx - ax_mm
         dy = by - ay_mm
         dist = math.hypot(dx, dy)
@@ -598,69 +704,150 @@ def _draw_bom_table(
     w: float,
     entries: List[object],
     theme: Dict[str, QColor],
+    n_cols: int = 1,
+    rows_per_col: int = 18,
+    hdr_h: float = 5.8,
+    row_h: float = 4.6,
+    col_gap: float = 2.5,
 ) -> None:
-    """Draw Solid Edge-style Bill of Materials (BOM) table in top-left of Sheet A1."""
+    """Draw Solid Edge-style Bill of Materials (BOM) table in top-left of Sheet A1 (1 or 2 columns)."""
     if not entries or w <= 5.0:
         return
-    hdr_h = 5.8
-    row_h = 4.6
-    max_rows = 18
-    vis_entries = entries[:max_rows]
-    extra = len(entries) - len(vis_entries)
-    total_h = hdr_h + len(vis_entries) * row_h + (4.2 if extra > 0 else 0.0)
+    n_cols = max(1, int(n_cols))
+    rows_per_col = max(1, int(rows_per_col))
+    cap = n_cols * rows_per_col
+    extra = max(0, len(entries) - cap)
+    col_w = w if n_cols == 1 else (w - col_gap * (n_cols - 1)) / n_cols
 
-    c1 = x + w * 0.12
-    c2 = x + w * 0.62
-    c3 = x + w * 0.86
+    f_hdr = 2.0 if hdr_h >= 5.2 else 1.75
+    f_row = 1.9 if row_h >= 4.2 else (1.7 if row_h >= 3.8 else 1.55)
+    f_sub = max(1.45, f_row - 0.05)
 
     p.save()
-    p.fillRect(QRectF(x, y, w, hdr_h), theme["title_bg"])
-    p.fillRect(QRectF(x, y + hdr_h, w, total_h - hdr_h), theme["bg"])
+    max_col_h = 0.0
+    for ci in range(n_cols):
+        start_i = ci * rows_per_col
+        col_entries = entries[start_i : start_i + rows_per_col]
+        if not col_entries:
+            continue
+        cx0 = x + ci * (col_w + col_gap)
+        col_body_h = len(col_entries) * row_h
+        col_h = hdr_h + col_body_h
+        max_col_h = max(max_col_h, col_h)
 
-    p.setPen(QPen(theme["border"], 0.40))
-    p.setBrush(Qt.NoBrush)
-    p.drawRect(QRectF(x, y, w, total_h))
+        c1 = cx0 + col_w * 0.12
+        c2 = cx0 + col_w * 0.62
+        c3 = cx0 + col_w * 0.86
 
-    p.setPen(QPen(theme["border"], 0.30))
-    p.drawLine(QPointF(x, y + hdr_h), QPointF(x + w, y + hdr_h))
+        p.fillRect(QRectF(cx0, y, col_w, hdr_h), theme["title_bg"])
+        p.fillRect(QRectF(cx0, y + hdr_h, col_w, col_body_h), theme["bg"])
 
-    p.setPen(QPen(theme["border"], 0.22))
-    p.drawLine(QPointF(c1, y), QPointF(c1, y + hdr_h + len(vis_entries) * row_h))
-    p.drawLine(QPointF(c2, y), QPointF(c2, y + hdr_h + len(vis_entries) * row_h))
-    p.drawLine(QPointF(c3, y), QPointF(c3, y + hdr_h + len(vis_entries) * row_h))
+        p.setPen(QPen(theme["border"], 0.40))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(QRectF(cx0, y, col_w, col_h))
 
-    # Header text
-    _draw_text_mm(p, (x + c1) * 0.5, y + hdr_h * 0.5, "Nº", 2.0, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(c1 - x) - 1.0, box_h=hdr_h)
-    _draw_text_mm(p, c1 + 1.4, y + hdr_h * 0.5, "PIEZA / DESCRIPCIÓN", 2.0, theme["text"], bold=True, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c2 - c1) - 2.4, box_h=hdr_h)
-    _draw_text_mm(p, c2 + 1.4, y + hdr_h * 0.5, "MATERIAL", 2.0, theme["text"], bold=True, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c3 - c2) - 2.4, box_h=hdr_h)
-    _draw_text_mm(p, (c3 + x + w) * 0.5, y + hdr_h * 0.5, "CANT.", 2.0, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(x + w - c3) - 1.0, box_h=hdr_h)
+        p.setPen(QPen(theme["border"], 0.30))
+        p.drawLine(QPointF(cx0, y + hdr_h), QPointF(cx0 + col_w, y + hdr_h))
 
-    for ri, e in enumerate(vis_entries):
-        ry = y + hdr_h + ri * row_h
-        if ri > 0:
-            p.setPen(QPen(theme["border"], 0.20))
-            p.drawLine(QPointF(x, ry), QPointF(x + w, ry))
-        cy_row = ry + row_h * 0.5
-        item_no = str(getattr(e, "item_no", ri + 1))
-        name_txt = str(getattr(e, "name", "") or "Pieza")
-        mat_txt = str(getattr(e, "material", "") or "—")
-        qty_txt = str(getattr(e, "quantity", 1))
+        p.setPen(QPen(theme["border"], 0.22))
+        p.drawLine(QPointF(c1, y), QPointF(c1, y + col_h))
+        p.drawLine(QPointF(c2, y), QPointF(c2, y + col_h))
+        p.drawLine(QPointF(c3, y), QPointF(c3, y + col_h))
 
-        _draw_text_mm(p, (x + c1) * 0.5, cy_row, item_no, 1.9, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(c1 - x) - 1.0, box_h=row_h)
-        _draw_text_mm(p, c1 + 1.4, cy_row, name_txt, 1.9, theme["text"], bold=False, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c2 - c1) - 2.4, box_h=row_h)
-        _draw_text_mm(p, c2 + 1.4, cy_row, mat_txt, 1.85, theme["subtext"], bold=False, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c3 - c2) - 2.4, box_h=row_h)
-        _draw_text_mm(p, (c3 + x + w) * 0.5, cy_row, qty_txt, 1.9, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(x + w - c3) - 1.0, box_h=row_h)
+        _draw_text_mm(p, (cx0 + c1) * 0.5, y + hdr_h * 0.5, "Nº", f_hdr, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(c1 - cx0) - 1.0, box_h=hdr_h)
+        _draw_text_mm(p, c1 + 1.2, y + hdr_h * 0.5, "PIEZA / DESCRIPCIÓN", f_hdr, theme["text"], bold=True, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c2 - c1) - 2.0, box_h=hdr_h)
+        _draw_text_mm(p, c2 + 1.2, y + hdr_h * 0.5, "MATERIAL", f_hdr, theme["text"], bold=True, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c3 - c2) - 2.0, box_h=hdr_h)
+        _draw_text_mm(p, (c3 + cx0 + col_w) * 0.5, y + hdr_h * 0.5, "CANT.", f_hdr, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(cx0 + col_w - c3) - 1.0, box_h=hdr_h)
+
+        for ri, e in enumerate(col_entries):
+            ry = y + hdr_h + ri * row_h
+            if ri > 0:
+                p.setPen(QPen(theme["border"], 0.20))
+                p.drawLine(QPointF(cx0, ry), QPointF(cx0 + col_w, ry))
+            cy_row = ry + row_h * 0.5
+            item_no = str(getattr(e, "item_no", start_i + ri + 1))
+            name_txt = str(getattr(e, "name", "") or "Pieza")
+            mat_txt = str(getattr(e, "material", "") or "—")
+            qty_txt = str(getattr(e, "quantity", 1))
+
+            _draw_text_mm(p, (cx0 + c1) * 0.5, cy_row, item_no, f_row, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(c1 - cx0) - 1.0, box_h=row_h)
+            _draw_text_mm(p, c1 + 1.2, cy_row, name_txt, f_row, theme["text"], bold=False, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c2 - c1) - 2.0, box_h=row_h)
+            _draw_text_mm(p, c2 + 1.2, cy_row, mat_txt, f_sub, theme["subtext"], bold=False, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c3 - c2) - 2.0, box_h=row_h)
+            _draw_text_mm(p, (c3 + cx0 + col_w) * 0.5, cy_row, qty_txt, f_row, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(cx0 + col_w - c3) - 1.0, box_h=row_h)
 
     if extra > 0:
-        fy = y + hdr_h + len(vis_entries) * row_h
-        p.setPen(QPen(theme["border"], 0.22))
-        p.drawLine(QPointF(x, fy), QPointF(x + w, fy))
-        _draw_text_mm(p, x + 2.0, fy + 2.1, f"... +{extra} ítem(s) adicionales", 1.8, theme["subtext"], bold=False, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=w - 4.0, box_h=4.0)
+        fy = y + max_col_h
+        p.fillRect(QRectF(x, fy, w, 4.2), theme["bg"])
+        p.setPen(QPen(theme["border"], 0.30))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(QRectF(x, fy, w, 4.2))
+        _draw_text_mm(p, x + 2.0, fy + 2.1, f"... +{extra} ítem(s) adicionales", 1.7, theme["subtext"], bold=False, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=w - 4.0, box_h=4.0)
 
     p.restore()
 
 
+def _draw_view_centerlines(
+    p: QPainter,
+    pv: PlacedView,
+    cfg: BlueprintConfig,
+    theme: Dict[str, QColor],
+) -> None:
+    """Draw IRAM 4502 dash-dot centerlines (+) through detected full holes on orthographic views."""
+    if not getattr(cfg, "show_centerlines", True) or pv.view.name not in ORTHO_VIEWS:
+        return
+    det = getattr(pv.view, "detected_circles", None)
+    if not det:
+        return
+    v = pv.view
+    s = pv.scale
+    by_center: Dict[Tuple[int, int], Tuple[float, float, float]] = {}
+    for cx_m, cy_m, r_m, is_full, is_hid, _as, _sw in det:
+        if not is_full or is_hid:
+            continue
+        r_c = float(r_m) * s
+        if r_c < 1.2 or r_c > 1500.0:
+            continue
+        ccx = pv.x + (float(cx_m) - v.xmin) * s
+        ccy = pv.y + (v.ymax - float(cy_m)) * s
+        key = (int(round(ccx * 2.0)), int(round(ccy * 2.0)))
+        prev = by_center.get(key)
+        if prev is None or r_c > prev[2]:
+            by_center[key] = (ccx, ccy, r_c)
+    if not by_center:
+        return
+
+    p.save()
+    col_cl = QColor(theme["subtext"])
+    col_cl.setAlpha(205)
+    pen_cl = QPen(col_cl, max(0.14, cfg.hid_width_mm * 0.85), Qt.CustomDashLine)
+    pen_cl.setDashPattern([16.0, 5.0, 3.0, 5.0])
+    pen_cl.setCapStyle(Qt.FlatCap)
+    p.setPen(pen_cl)
+    for ccx, ccy, r_c in by_center.values():
+        ext = max(1.8, min(4.5, r_c * 0.25))
+        arm = r_c + ext
+        p.drawLine(QPointF(ccx - arm, ccy), QPointF(ccx + arm, ccy))
+        p.drawLine(QPointF(ccx, ccy - arm), QPointF(ccx, ccy + arm))
+    p.restore()
+
+
 def _draw_placed_view(
+    p: QPainter,
+    pv: PlacedView,
+    cfg: BlueprintConfig,
+    theme: Dict[str, QColor],
+    layout: Optional[BlueprintLayout] = None,
+) -> None:
+    global _ACTIVE_BLUEPRINT_FONT_PREF
+    prev_fp = _ACTIVE_BLUEPRINT_FONT_PREF
+    _ACTIVE_BLUEPRINT_FONT_PREF = getattr(cfg, "blueprint_font", "tecnico") or "tecnico"
+    try:
+        _draw_placed_view_inner(p, pv, cfg, theme, layout=layout)
+    finally:
+        _ACTIVE_BLUEPRINT_FONT_PREF = prev_fp
+
+
+def _draw_placed_view_inner(
     p: QPainter,
     pv: PlacedView,
     cfg: BlueprintConfig,
@@ -726,6 +913,8 @@ def _draw_placed_view(
         p.drawPath(vis_path)
 
     p.restore()
+
+    _draw_view_centerlines(p, pv, cfg, theme)
 
     drawn_balloons: List[Tuple[float, float, float]] = []
     if v.name == "exploded" and getattr(cfg, "show_balloons", True) and getattr(v, "part_anchors", None):
@@ -1041,17 +1230,172 @@ def _draw_radial_dim(
     p.restore()
 
 
+def _draw_angle_dim(
+    p: QPainter,
+    cd: CustomDimension,
+    cfg: BlueprintConfig,
+    color: QColor,
+) -> None:
+    """Draw an IRAM 4513 angular dimension (∠) defined by vertex (x1,y1) and two arm points (x2,y2), (x3,y3)."""
+    vx, vy = cd.x1, cd.y1
+    dx1, dy1 = cd.x2 - vx, cd.y2 - vy
+    dx2, dy2 = cd.x3 - vx, cd.y3 - vy
+    l1 = math.hypot(dx1, dy1)
+    l2 = math.hypot(dx2, dy2)
+    if l1 < 0.2 or l2 < 0.2:
+        return
+
+    u1x, u1y = dx1 / l1, dy1 / l1
+    u2x, u2y = dx2 / l2, dy2 / l2
+    dot = max(-1.0, min(1.0, u1x * u2x + u1y * u2y))
+    ang_deg = math.degrees(math.acos(dot))
+    if ang_deg < 0.2:
+        return
+
+    r_arc = max(4.0, float(getattr(cd, "radius_mm", 0.0) or 12.0))
+    cross = u1x * u2y - u1y * u2x
+    qt_start_deg = math.degrees(math.atan2(-u1y, u1x))
+    qt_span_deg = ang_deg if cross < 0.0 else -ang_deg
+
+    ax1, ay1 = vx + u1x * r_arc, vy + u1y * r_arc
+    ax2, ay2 = vx + u2x * r_arc, vy + u2y * r_arc
+
+    p.save()
+    ext_col = QColor(color)
+    ext_col.setAlpha(185)
+    p.setPen(QPen(ext_col, max(0.14, cfg.dim_width_mm * 0.65), Qt.SolidLine))
+    over = 1.8
+    e1_start = min(l1, r_arc) * 0.2 if l1 < r_arc else 0.0
+    p.drawLine(QPointF(cd.x2, cd.y2), QPointF(vx + u1x * (max(l1, r_arc) + over), vy + u1y * (max(l1, r_arc) + over)))
+    p.drawLine(QPointF(cd.x3, cd.y3), QPointF(vx + u2x * (max(l2, r_arc) + over), vy + u2y * (max(l2, r_arc) + over)))
+    if l1 < r_arc:
+        p.drawLine(QPointF(vx + u1x * e1_start, vy + u1y * e1_start), QPointF(ax1 + u1x * over, ay1 + u1y * over))
+    if l2 < r_arc:
+        p.drawLine(QPointF(vx + u2x * e1_start, vy + u2y * e1_start), QPointF(ax2 + u2x * over, ay2 + u2y * over))
+
+    p.setPen(QPen(color, max(0.22, cfg.dim_width_mm), Qt.SolidLine))
+    p.setBrush(Qt.NoBrush)
+    p.drawArc(
+        QRectF(vx - r_arc, vy - r_arc, 2.0 * r_arc, 2.0 * r_arc),
+        int(round(qt_start_deg * 16.0)),
+        int(round(qt_span_deg * 16.0)),
+    )
+
+    aw = max(1.6, 2.0 * (cfg.dim_width_mm / 0.22) ** 0.4)
+    ah = aw * 0.22
+    if cross < 0.0:
+        t1x, t1y = u1y, -u1x
+        t2x, t2y = -u2y, u2x
+    else:
+        t1x, t1y = -u1y, u1x
+        t2x, t2y = u2y, -u2x
+    _draw_filled_arrow(p, ax1, ay1, t1x, t1y, aw, ah, color)
+    _draw_filled_arrow(p, ax2, ay2, t2x, t2y, aw, ah, color)
+
+    mx, my = u1x + u2x, u1y + u2y
+    mn = math.hypot(mx, my)
+    if mn > 1e-4:
+        umx, umy = mx / mn, my / mn
+    else:
+        umx, umy = (-u1y, u1x) if cross >= 0.0 else (u1y, -u1x)
+
+    val_deg = cd.dist_mm if cd.dist_mm > 0.0 else ang_deg
+    txt = cd.label.strip() if cd.label.strip() else f"{val_deg:.1f}°"
+    lbl_r = r_arc + cfg.dim_text_mm * 0.95
+    _draw_text_mm(
+        p,
+        vx + umx * lbl_r,
+        vy + umy * lbl_r,
+        txt,
+        mm_height=cfg.dim_text_mm,
+        color=color,
+        bold=True,
+        align=Qt.AlignHCenter | Qt.AlignVCenter,
+        box_w=36.0,
+        box_h=cfg.dim_text_mm * 2.2,
+    )
+    p.restore()
+
+
+def _draw_note_dim(
+    p: QPainter,
+    cd: CustomDimension,
+    cfg: BlueprintConfig,
+    color: QColor,
+) -> None:
+    """Draw a CAD leader note with arrow tip (x1,y1), elbow (x2,y2), horizontal shelf, and label."""
+    tx, ty = cd.x1, cd.y1
+    ex, ey = cd.x2, cd.y2
+    dx, dy = ex - tx, ey - ty
+    dist = math.hypot(dx, dy)
+    if dist < 0.2:
+        ux, uy = 0.7071, -0.7071
+        ex, ey = tx + ux * 8.0, ty + uy * 8.0
+    else:
+        ux, uy = dx / dist, dy / dist
+
+    txt = cd.label.strip() or "Nota"
+    aw = max(1.6, 2.0 * (cfg.dim_width_mm / 0.22) ** 0.4)
+    ah = aw * 0.22
+
+    p.save()
+    p.setPen(QPen(color, max(0.20, cfg.dim_width_mm), Qt.SolidLine))
+    p.drawLine(QPointF(tx, ty), QPointF(ex, ey))
+    _draw_filled_arrow(p, tx, ty, ux, uy, aw, ah, color)
+
+    h_dir = 1.0 if (ex - tx) >= -0.05 else -1.0
+    shelf_len = max(9.0, len(txt) * cfg.dim_text_mm * 0.66 + 2.5)
+    sx_end = ex + h_dir * shelf_len
+    p.drawLine(QPointF(ex, ey), QPointF(sx_end, ey))
+
+    _draw_text_mm(
+        p,
+        (ex + sx_end) * 0.5,
+        ey - cfg.dim_text_mm * 0.78,
+        txt,
+        mm_height=cfg.dim_text_mm,
+        color=color,
+        bold=True,
+        align=Qt.AlignHCenter | Qt.AlignVCenter,
+        box_w=shelf_len + 8.0,
+        box_h=cfg.dim_text_mm * 2.2,
+    )
+    p.restore()
+
+
 def _draw_custom_dim(
     p: QPainter,
     cd: CustomDimension,
     cfg: BlueprintConfig,
     color: QColor,
 ) -> None:
-    """Draw a CAD-style linear, diameter (Ø), or radius (R) dimension per IRAM 4513."""
+    """Draw a CAD-style linear, diameter (Ø), radius (R), angular (∠), or leader note dimension."""
     if not cd.visible:
         return
-    if getattr(cd, "kind", "linear") in ("diameter", "radius"):
+    global _ACTIVE_BLUEPRINT_FONT_PREF
+    prev_fp = _ACTIVE_BLUEPRINT_FONT_PREF
+    _ACTIVE_BLUEPRINT_FONT_PREF = getattr(cfg, "blueprint_font", "tecnico") or "tecnico"
+    try:
+        _draw_custom_dim_inner(p, cd, cfg, color)
+    finally:
+        _ACTIVE_BLUEPRINT_FONT_PREF = prev_fp
+
+
+def _draw_custom_dim_inner(
+    p: QPainter,
+    cd: CustomDimension,
+    cfg: BlueprintConfig,
+    color: QColor,
+) -> None:
+    k = getattr(cd, "kind", "linear")
+    if k in ("diameter", "radius"):
         _draw_radial_dim(p, cd, cfg, color)
+        return
+    if k == "angle":
+        _draw_angle_dim(p, cd, cfg, color)
+        return
+    if k == "note":
+        _draw_note_dim(p, cd, cfg, color)
         return
     dx = cd.x2 - cd.x1
     dy = cd.y2 - cd.y1
@@ -1328,6 +1672,22 @@ def render_sheet(
     cfg: BlueprintConfig,
     model_name: str,
 ) -> None:
+    global _ACTIVE_BLUEPRINT_FONT_PREF
+    prev_fp = _ACTIVE_BLUEPRINT_FONT_PREF
+    _ACTIVE_BLUEPRINT_FONT_PREF = getattr(cfg, "blueprint_font", "tecnico") or "tecnico"
+    try:
+        _render_sheet_inner(p, layout, tile, cfg, model_name)
+    finally:
+        _ACTIVE_BLUEPRINT_FONT_PREF = prev_fp
+
+
+def _render_sheet_inner(
+    p: QPainter,
+    layout: BlueprintLayout,
+    tile: SheetTile,
+    cfg: BlueprintConfig,
+    model_name: str,
+) -> None:
     theme = THEMES.get(cfg.theme, THEMES["white"])
     pw, ph = layout.paper_w, layout.paper_h
     dx, dy, dw, dh = layout.draw_x, layout.draw_y, layout.draw_w, layout.draw_h
@@ -1380,10 +1740,13 @@ def render_sheet(
 
     if tile.col == 0 and tile.row == 0 and getattr(cfg, "show_bom", True) and getattr(cfg, "bom_entries", None):
         if getattr(cfg, "exploded_enabled", False) or any(pv.view.name == "exploded" for pv in layout.placed_views):
-            bom_w, _ = bom_table_size_mm(cfg, dw)
+            bom_w, _bom_h, n_cols, rows_pc, hdr_h, row_h = bom_table_metrics(cfg, dw, draw_h=dh)
             if bom_w > 0.0:
                 bom_y = dy + (10.0 if cfg.show_calibration else 3.0)
-                _draw_bom_table(p, dx + 3.0, bom_y, bom_w, cfg.bom_entries, theme)
+                _draw_bom_table(
+                    p, dx + 3.0, bom_y, bom_w, cfg.bom_entries, theme,
+                    n_cols=n_cols, rows_per_col=rows_pc, hdr_h=hdr_h, row_h=row_h,
+                )
 
     # 2d) Interior seam cut lines & crosshairs
     _draw_registration_marks(p, layout, tile, cfg.overlap_mm, theme)
