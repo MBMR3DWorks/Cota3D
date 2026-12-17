@@ -6,6 +6,8 @@
   <a href="README.md"><strong>🇬🇧 English</strong></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <strong>🇪🇸 Español</strong>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="https://mbmr3dworks.github.io/Cota3D/"><strong>🌐 Web del Proyecto</strong></a>
 </p>
 
 <p align="center">
@@ -29,12 +31,31 @@ Ideal para:
 - Armar pósters o cuadros técnicos de piezas o vehículos completos en estilo **Blueprint Clásico**, **Blanco Técnico** o **CAD Oscuro** (en `A5` a `A0`, `Carta`, `Oficio`, `Tabloide` o divididos automáticamente en mosaico multi-hoja).
 
 <p align="center">
-  <img src="docs/screenshot_01_step_dark_iram.jpg" alt="Cota3D — Plano técnico 1:1 desde STEP en Modo Oscuro con cotas IRAM 4513" width="95%" />
+  <img src="docs/demo_cota3d.gif" alt="Demo en vivo de Cota3D — Vista Explotada, Sombreado 3D, Ángulos Exteriores y Exportación 1:1" width="95%" />
+</p>
+
+<p align="center">
+  <strong>Láminas PDF 1:1 reales exportadas con Cota3D:</strong>
+  &nbsp;<a href="docs/abrecartas_V4_FINAL_Blueprint_1to1.pdf">📄 Abrecartas M9 (STEP + Explotada + BOM)</a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="docs/Xbox360_Slim_RF_Pico_Case_FullAssembly_Blueprint_1to1.pdf">📄 Carcasa Xbox 360 RF (Ensamble + BOM)</a>
 </p>
 
 ---
 
 ## Galería de interfaz y modos
+
+| v1.5.1: Ensamble STEP con Sombreado 3D + Explotada + BOM + `Tecnico` | Plano STEP Multi-Pieza con Sombreado 3D y Globos |
+| :---: | :---: |
+| ![Xbox 360 Explotada y BOM](docs/screenshot_09_xbox_shaded_exploded.jpg) | ![Abrecartas M9 Explotada](docs/screenshot_10_abrecartas_exploded_shaded.jpg) |
+
+| Cota Angular Exterior en 4 Clics (`49.0°`) | Nota con Flecha en 2 Clics (`M2.5x6`) |
+| :---: | :---: |
+| ![Cota Angular Exterior 49°](docs/screenshot_11_exterior_angle_49deg.png) | ![Nota con flecha M2.5x6](docs/screenshot_12_leader_note_m25.jpg) |
+
+| Malla STL: Líneas de Centro Automáticas (`+` IRAM 4502) + Sombreado 3D | Plano STEP en Modo Oscuro + Cotas IRAM 4513 |
+| :---: | :---: |
+| ![STL Líneas de centro](docs/screenshot_13_mbmr_centerlines_stl.jpg) | ![STEP Modo Oscuro](docs/screenshot_01_step_dark_iram.jpg) |
 
 | Modo Claro + Blueprint Clásico + Corte `A-A` | Malla `.KN5` (907k triángulos — Toyota Cressida RX60 '81) + HUD |
 | :---: | :---: |

@@ -6,6 +6,8 @@
   <strong>🇬🇧 English</strong>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="README.es.md"><strong>🇪🇸 Español</strong></a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="https://mbmr3dworks.github.io/Cota3D/"><strong>🌐 Project Website</strong></a>
 </p>
 
 <p align="center">
@@ -30,12 +32,31 @@
 - **Assembly Documentation & Technical School Standards:** Generate **exploded views**, **draggable numbered balloons**, **adaptive 1/2-column BOM tables**, **IRAM 4503 `Tecnico` technical lettering**, **ISO (1st-angle)** or **ANSI (3rd-angle)** projection symbols, **cross-sections (`A-A`)**, and editable **IRAM 4508** title blocks.
 
 <p align="center">
-  <img src="docs/screenshot_01_step_dark_iram.jpg" alt="Cota3D — 1:1 Technical Blueprint from STEP in Dark Mode with IRAM 4513 Dimensions" width="95%" />
+  <img src="docs/demo_cota3d.gif" alt="Cota3D Live Demo — STEP Exploded View, 3D Shading, Exterior Angles & 1:1 Export" width="95%" />
+</p>
+
+<p align="center">
+  <strong>Real 1:1 Exported Sample PDFs:</strong>
+  &nbsp;<a href="docs/abrecartas_V4_FINAL_Blueprint_1to1.pdf">📄 M9 Letter Opener (STEP + Exploded + BOM)</a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="docs/Xbox360_Slim_RF_Pico_Case_FullAssembly_Blueprint_1to1.pdf">📄 Xbox 360 RF Case (Full Assembly + BOM)</a>
 </p>
 
 ---
 
 ## Interface & Mode Gallery
+
+| v1.5.1: 3D Shaded STEP Assembly + Exploded + BOM + `Tecnico` Font | Multi-Part STEP Blueprint with 3D Shading & Balloons |
+| :---: | :---: |
+| ![Xbox 360 Shaded Exploded BOM](docs/screenshot_09_xbox_shaded_exploded.jpg) | ![Abrecartas M9 Shaded Exploded](docs/screenshot_10_abrecartas_exploded_shaded.jpg) |
+
+| 4-Click Exterior Angular Dimension (`49.0°`) | 2-Click Leader Callout Note (`M2.5x6`) |
+| :---: | :---: |
+| ![Exterior Angular Dim 49 deg](docs/screenshot_11_exterior_angle_49deg.png) | ![Leader Note M2.5x6](docs/screenshot_12_leader_note_m25.jpg) |
+
+| STL Mesh: Auto Hole Centerlines (`+` IRAM 4502) + 3D Shading | Exact STEP HLR Blueprint in Dark Mode + IRAM 4513 Dimensions |
+| :---: | :---: |
+| ![STL Hole Centerlines](docs/screenshot_13_mbmr_centerlines_stl.jpg) | ![STEP Dark Mode Blueprint](docs/screenshot_01_step_dark_iram.jpg) |
 
 | Light Mode + Classic Blueprint + Section `A-A` | High-Poly `.KN5` Mesh (907k triangles — Toyota Cressida RX60 '81) + HUD |
 | :---: | :---: |
