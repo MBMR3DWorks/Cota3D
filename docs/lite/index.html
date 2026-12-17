@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Cota3D Lite — 1:1 Blueprints in Browser & Android</title>
+  <meta name="description" content="Cota3D Lite: Convert STL, OBJ & 3MF models into 1:1 orthographic blueprints, vector PDF, SVG & layered DXF directly on Android, iOS or desktop browser." />
+  <meta name="theme-color" content="#0b1220" />
+  <link rel="icon" type="image/png" href="logo.png" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btnMenu" class="btn btn-sm mobile-only" type="button" aria-label="Panel">☰</button>
+        <a class="brand" href="../index.html" title="Cota3D Home">
+          <img src="logo.png" alt="Cota3D" />
+          <span>Cota3D</span>
+          <span class="lite-badge">LITE</span>
+        </a>
+        <button id="btnOpen" class="btn btn-primary btn-sm" type="button" data-en="Open 3D" data-es="Abrir 3D">Open 3D</button>
+        <input id="fileInput" type="file" accept=".stl,.obj,.3mf" hidden />
+        <span id="filePill" class="file-pill hide-sm" data-en="No model loaded" data-es="Sin modelo">No model loaded</span>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btnInstall" class="btn btn-sm" type="button" style="display:none;" data-en="📲 Install App" data-es="📲 Instalar App">📲 Install App</button>
+        <div class="dropdown">
+          <button id="btnExport" class="btn btn-green btn-sm" type="button" disabled data-en="Export ▾" data-es="Exportar ▾">Export ▾</button>
+          <div id="exportMenu" class="dropdown-menu">
+            <button id="actPrintPdf" type="button" data-en="🖨 Print / Save 1:1 PDF" data-es="🖨 Imprimir / Guardar PDF 1:1">🖨 Print / Save 1:1 PDF</button>
+            <button id="actDxf" type="button" data-en="📐 Layered DXF 1:1 (CAD/CNC)" data-es="📐 DXF 1:1 con Capas (CAD/CNC)">📐 Layered DXF 1:1 (CAD/CNC)</button>
+            <button id="actSvg" type="button" data-en="✏ Vector SVG 1:1" data-es="✏ SVG Vectorial 1:1">✏ Vector SVG 1:1</button>
+            <button id="actPng" type="button" data-en="🖼 PNG 300 DPI" data-es="🖼 PNG 300 DPI">🖼 PNG 300 DPI</button>
+          </div>
+        </div>
+        <button id="btnLang" class="btn btn-sm" type="button">🇪🇸 ES</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <div id="drawerBackdrop" class="drawer-backdrop"></div>
+
+      <aside id="sidebar" class="sidebar">
+        <div class="sec">
+          <div class="sec-title" data-en="Orthographic Views" data-es="Vistas Ortográficas">Orthographic Views</div>
+          <div class="grid-2" style="margin-bottom:8px;">
+            <label class="check-row"><input type="checkbox" id="vTop" checked /> <span data-en="Top" data-es="Planta">Top</span></label>
+            <label class="check-row"><input type="checkbox" id="vFront" checked /> <span data-en="Front" data-es="Frente">Front</span></label>
+            <label class="check-row"><input type="checkbox" id="vRight" checked /> <span data-en="Right" data-es="Perfil Der.">Right</span></label>
+            <label class="check-row"><input type="checkbox" id="vLeft" /> <span data-en="Left" data-es="Perfil Izq.">Left</span></label>
+            <label class="check-row"><input type="checkbox" id="vIso" checked /> <span data-en="Isometric" data-es="Isométrica">Isometric</span></label>
+          </div>
+          <div class="field">
+            <label data-en="Projection Standard" data-es="Norma de Proyección">Projection Standard</label>
+            <select id="selStandard">
+              <option value="ISO">ISO (1st Angle / IRAM)</option>
+              <option value="ANSI">ANSI (3rd Angle)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-title" data-en="Model Orientation" data-es="Orientación y Unidades">Model Orientation</div>
+          <div class="rot-row"><span>X: <b id="lblRotX">0°</b></span><div class="rot-btns"><button type="button" data-rot="x:-90">-90°</button><button type="button" data-rot="x:90">+90°</button></div></div>
+          <div class="rot-row"><span>Y: <b id="lblRotY">0°</b></span><div class="rot-btns"><button type="button" data-rot="y:-90">-90°</button><button type="button" data-rot="y:90">+90°</button></div></div>
+          <div class="rot-row"><span>Z: <b id="lblRotZ">0°</b></span><div class="rot-btns"><button type="button" data-rot="z:-90">-90°</button><button type="button" data-rot="z:90">+90°</button></div></div>
+          <div class="grid-2" style="margin-top:8px;">
+            <div class="field">
+              <label data-en="Up Axis" data-es="Eje Vertical">Up Axis</label>
+              <select id="selUp">
+                <option value="Z">Z-up (CAD/3D)</option>
+                <option value="Y">Y-up (Blender)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label data-en="File Units" data-es="Unidades 3D">File Units</label>
+              <select id="selFileUnit">
+                <option value="mm">mm</option>
+                <option value="cm">cm</option>
+                <option value="m">m</option>
+                <option value="in">in</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-title" data-en="Scale & Sheet" data-es="Escala y Hoja">Scale &amp; Sheet</div>
+          <div class="field">
+            <label data-en="Scale" data-es="Escala">Scale</label>
+            <select id="selScale">
+              <option value="0" data-en="Auto-Fit (1 Sheet)" data-es="Ajustar a 1 hoja">Auto-Fit (1 Sheet)</option>
+              <option value="1">1:1 (Real)</option>
+              <option value="0.5">1:2</option>
+              <option value="0.2">1:5</option>
+              <option value="2">2:1</option>
+            </select>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label data-en="Paper" data-es="Papel">Paper</label>
+              <select id="selPaper">
+                <option value="A4">A4</option>
+                <option value="A3">A3</option>
+                <option value="Letter">Letter</option>
+                <option value="A5">A5</option>
+              </select>
+            </div>
+            <div class="field">
+              <label data-en="Orientation" data-es="Orientación">Orientation</label>
+              <select id="selOrient">
+                <option value="Auto">Auto</option>
+                <option value="Landscape">Landscape</option>
+                <option value="Portrait">Portrait</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-title" data-en="Style & Edges" data-es="Estilo y Aristas">Style &amp; Edges</div>
+          <div class="grid-2" style="margin-bottom:8px;">
+            <div class="field">
+              <label data-en="Sheet Theme" data-es="Tema plano">Sheet Theme</label>
+              <select id="selTheme">
+                <option value="white">Blanco Técnico</option>
+                <option value="blueprint">Blueprint Azul</option>
+                <option value="dark">CAD Oscuro</option>
+              </select>
+            </div>
+            <div class="field">
+              <label data-en="Dim Units" data-es="Unidad cotas">Dim Units</label>
+              <select id="selDimUnit">
+                <option value="mm">mm</option>
+                <option value="cm">cm</option>
+                <option value="in">in</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label><span data-en="Edge Crease Angle" data-es="Ángulo aristas">Edge Crease Angle</span>: <b id="lblCrease">25°</b></label>
+            <input id="rngCrease" type="range" min="5" max="60" value="25" />
+          </div>
+          <div class="grid-2" style="margin-top:6px;">
+            <label class="check-row"><input type="checkbox" id="chkGrid" checked /> <span data-en="10mm Grid" data-es="Grilla 10mm">10mm Grid</span></label>
+            <label class="check-row"><input type="checkbox" id="chkDims" checked /> <span data-en="Auto Dims" data-es="Cotas auto">Auto Dims</span></label>
+            <label class="check-row"><input type="checkbox" id="chkCal" checked /> <span data-en="50mm Bar" data-es="Barra 50mm">50mm Bar</span></label>
+            <label class="check-row"><input type="checkbox" id="chkShaded" checked /> <span data-en="3D Shading" data-es="Sombreado 3D">3D Shading</span></label>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-title" data-en="Title Block" data-es="Rótulo Técnico">Title Block</div>
+          <div class="field">
+            <label data-en="Style" data-es="Formato">Style</label>
+            <select id="selTbStyle">
+              <option value="iram">IRAM 4508 (22 mm)</option>
+              <option value="compact">Compact (14 mm)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label data-en="Title" data-es="Título">Title</label>
+            <input id="txtTitle" type="text" placeholder="Auto (filename)" />
+          </div>
+          <div class="field">
+            <label data-en="Author" data-es="Autor">Author</label>
+            <input id="txtAuthor" type="text" placeholder="MBMR 3D Works" />
+          </div>
+        </div>
+
+        <a class="btn btn-sm" href="https://github.com/MBMR3DWorks/Cota3D/releases" target="_blank" rel="noopener" style="justify-content:center;"
+           data-en="⬇ Need STEP / BOM / 900k meshes? Get Desktop"
+           data-es="⬇ ¿Necesitás STEP / BOM / KN5? Bajá Desktop">
+          ⬇ Need STEP / BOM / 900k meshes? Get Desktop
+        </a>
+      </aside>
+
+      <main id="viewport" class="viewport-wrap">
+        <div id="stage" class="stage">
+          <div id="sheetContainer" class="sheet-shadow"></div>
+        </div>
+
+        <div id="emptyState" class="empty-state">
+          <img src="logo.png" alt="Cota3D Lite" style="width:68px; height:68px; border-radius:14px;" />
+          <h2 data-en="Drop a 3D Model (.STL, .OBJ, .3MF)" data-es="Arrastrá un modelo 3D (.STL, .OBJ, .3MF)">Drop a 3D Model (.STL, .OBJ, .3MF)</h2>
+          <p data-en="100% local & private — runs offline in your browser or Android phone. Exports 1:1 PDF, SVG & 3-layer DXF."
+             data-es="100% local y privado — corre offline en tu navegador o celular Android. Exporta PDF 1:1, SVG y DXF con capas.">
+            100% local &amp; private — runs offline in your browser or Android phone. Exports 1:1 PDF, SVG &amp; 3-layer DXF.
+          </p>
+          <div class="empty-actions">
+            <button id="btnEmptyOpen" class="btn btn-primary" type="button" data-en="📂 Choose 3D File" data-es="📂 Elegir archivo 3D">📂 Choose 3D File</button>
+            <button id="btnLoadDemo" class="btn" type="button" data-en="⚡ Try Demo L-Bracket" data-es="⚡ Probar pieza de ejemplo">⚡ Try Demo L-Bracket</button>
+          </div>
+        </div>
+
+        <div id="statusBar" class="status-bar" data-en="Ready — 100% client-side" data-es="Listo — 100% local en tu dispositivo">Ready — 100% client-side</div>
+
+        <div class="vp-controls">
+          <button id="btnZoomOut" class="btn btn-sm" type="button" title="Zoom -">−</button>
+          <button id="btnFit" class="btn btn-sm" type="button" data-en="Fit" data-es="Ajustar">Fit</button>
+          <button id="btnZoomIn" class="btn btn-sm" type="button" title="Zoom +">+</button>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

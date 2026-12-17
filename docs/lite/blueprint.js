@@ -1,0 +1,437 @@
+/* Cota3D Lite — 1:1 Orthographic Layout Engine, Vector SVG Renderer & Layered DXF Exporter */
+
+export const PAPER_SIZES_MM = {
+  A4: [210, 297],
+  A3: [297, 420],
+  Letter: [215.9, 279.4],
+  A5: [148, 210],
+};
+
+export const THEMES = {
+  white: {
+    bg: "#ffffff",
+    gridMin: "#e5ecf5",
+    gridMaj: "#cbd5e1",
+    visible: "#0f2544",
+    border: "#1e3a6e",
+    text: "#0f2544",
+    subtext: "#475569",
+    dim: "#c81e1e",
+    cal: "#c81e1e",
+    titleBg: "#f8fafc",
+    shadeBase: [148, 178, 214],
+  },
+  blueprint: {
+    bg: "#0b3d7a",
+    gridMin: "#124c94",
+    gridMaj: "#1a5fb4",
+    visible: "#ffffff",
+    border: "#e0f2fe",
+    text: "#ffffff",
+    subtext: "#bae6fd",
+    dim: "#fde047",
+    cal: "#fde047",
+    titleBg: "#093366",
+    shadeBase: [56, 130, 210],
+  },
+  dark: {
+    bg: "#0f172a",
+    gridMin: "#18233a",
+    gridMaj: "#243454",
+    visible: "#f1f5f9",
+    border: "#38bdf8",
+    text: "#f8fafc",
+    subtext: "#94a3b8",
+    dim: "#f87171",
+    cal: "#f87171",
+    titleBg: "#131f38",
+    shadeBase: [92, 130, 178],
+  },
+};
+
+function escXml(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function formatDim(mmVal, unit) {
+  if (unit === "cm") return `${(mmVal / 10).toFixed(2)} cm`;
+  if (unit === "in") return `${(mmVal / 25.4).toFixed(3)} in`;
+  return `${mmVal.toFixed(2)} mm`;
+}
+
+export function computeSheetLayout(views, cfg) {
+  const [baseW, baseH] = PAPER_SIZES_MM[cfg.paper] || PAPER_SIZES_MM.A4;
+  const margin = 10;
+  const titleH = cfg.tbStyle === "iram" ? 22 : 14;
+  const gap = 18;
+
+  // Grid slots per standard (ISO 1st-angle vs ANSI 3rd-angle)
+  const isISO = cfg.standard !== "ANSI";
+  const gridPos = isISO
+    ? { right: [0, 0], front: [1, 0], left: [2, 0], top: [1, 1], iso: [0, 1] }
+    : { left: [0, 0], top: [1, 0], right: [2, 1], front: [1, 1], iso: [2, 0] };
+
+  const activeNames = Object.keys(views).filter((k) => views[k] && views[k].width > 1e-4 && views[k].height > 1e-4);
+  if (!activeNames.length) return null;
+
+  // Compact occupied rows & cols
+  const usedCols = [...new Set(activeNames.map((n) => gridPos[n][0]))].sort((a, b) => a - b);
+  const usedRows = [...new Set(activeNames.map((n) => gridPos[n][1]))].sort((a, b) => a - b);
+
+  const colW = new Map();
+  const rowH = new Map();
+  for (const n of activeNames) {
+    const [c, r] = gridPos[n];
+    colW.set(c, Math.max(colW.get(c) || 0, views[n].width));
+    rowH.set(r, Math.max(rowH.get(r) || 0, views[n].height));
+  }
+
+  const totalModelW = usedCols.reduce((s, c) => s + colW.get(c), 0);
+  const totalModelH = usedRows.reduce((s, r) => s + rowH.get(r), 0);
+  const nGapX = Math.max(0, usedCols.length - 1);
+  const nGapY = Math.max(0, usedRows.length - 1);
+
+  const padL = 14, padR = 10, padT = 16, padB = 14;
+  const evalOrientation = (pw, ph) => {
+    const drawW = pw - 2 * margin;
+    const drawH = ph - 2 * margin - titleH;
+    const availW = Math.max(20, drawW - padL - padR - nGapX * gap);
+    const availH = Math.max(20, drawH - padT - padB - nGapY * gap);
+    const fitScale = Math.min(availW / Math.max(1e-3, totalModelW), availH / Math.max(1e-3, totalModelH));
+    return { pw, ph, drawW, drawH, fitScale };
+  };
+
+  let chosen;
+  if (cfg.orientation === "Portrait") {
+    chosen = evalOrientation(Math.min(baseW, baseH), Math.max(baseW, baseH));
+  } else if (cfg.orientation === "Landscape") {
+    chosen = evalOrientation(Math.max(baseW, baseH), Math.min(baseW, baseH));
+  } else {
+    const p = evalOrientation(Math.min(baseW, baseH), Math.max(baseW, baseH));
+    const l = evalOrientation(Math.max(baseW, baseH), Math.min(baseW, baseH));
+    chosen = l.fitScale > p.fitScale ? l : p;
+  }
+
+  const scale = cfg.scale > 0 ? cfg.scale : Math.min(1.0, Math.max(0.02, chosen.fitScale * 0.96));
+
+  const scaledW = totalModelW * scale + nGapX * gap;
+  const scaledH = totalModelH * scale + nGapY * gap;
+  const startX = margin + Math.max(padL, (chosen.drawW - scaledW) * 0.5);
+  const startY = margin + Math.max(padT, (chosen.drawH - scaledH) * 0.5);
+
+  const colX = new Map();
+  let curX = startX;
+  for (const c of usedCols) {
+    colX.set(c, curX);
+    curX += colW.get(c) * scale + gap;
+  }
+  const rowY = new Map();
+  let curY = startY;
+  for (const r of usedRows) {
+    rowY.set(r, curY);
+    curY += rowH.get(r) * scale + gap;
+  }
+
+  const placed = activeNames.map((n) => {
+    const v = views[n];
+    const [c, r] = gridPos[n];
+    const w = v.width * scale;
+    const h = v.height * scale;
+    const x = colX.get(c) + (colW.get(c) * scale - w) * 0.5;
+    const y = rowY.get(r) + (rowH.get(r) * scale - h) * 0.5;
+    return { name: n, view: v, x, y, w, h, scale };
+  });
+
+  return {
+    paperW: chosen.pw,
+    paperH: chosen.ph,
+    drawX: margin,
+    drawY: margin,
+    drawW: chosen.drawW,
+    drawH: chosen.drawH,
+    titleH,
+    scale,
+    placed,
+  };
+}
+
+function svgArrowDim(x1, y1, x2, y2, label, color, horizontal) {
+  const aw = 2.0, ah = 0.55;
+  const parts = [];
+  parts.push(`<line x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}" stroke="${color}" stroke-width="0.22" />`);
+  if (horizontal) {
+    parts.push(`<line x1="${x1.toFixed(2)}" y1="${(y1 - 1.5).toFixed(2)}" x2="${x1.toFixed(2)}" y2="${(y1 + 1.5).toFixed(2)}" stroke="${color}" stroke-width="0.18" />`);
+    parts.push(`<line x1="${x2.toFixed(2)}" y1="${(y2 - 1.5).toFixed(2)}" x2="${x2.toFixed(2)}" y2="${(y2 + 1.5).toFixed(2)}" stroke="${color}" stroke-width="0.18" />`);
+    if (Math.abs(x2 - x1) > 5) {
+      parts.push(`<polygon points="${x1},${y1} ${x1 + aw},${y1 - ah} ${x1 + aw},${y1 + ah}" fill="${color}" />`);
+      parts.push(`<polygon points="${x2},${y2} ${x2 - aw},${y2 - ah} ${x2 - aw},${y2 + ah}" fill="${color}" />`);
+    }
+    const mx = (x1 + x2) * 0.5;
+    parts.push(`<text x="${mx.toFixed(2)}" y="${(y1 - 1.3).toFixed(2)}" fill="${color}" font-size="2.6" font-weight="700" text-anchor="middle">${escXml(label)}</text>`);
+  } else {
+    parts.push(`<line x1="${(x1 - 1.5).toFixed(2)}" y1="${y1.toFixed(2)}" x2="${(x1 + 1.5).toFixed(2)}" y2="${y1.toFixed(2)}" stroke="${color}" stroke-width="0.18" />`);
+    parts.push(`<line x1="${(x2 - 1.5).toFixed(2)}" y1="${y2.toFixed(2)}" x2="${(x2 + 1.5).toFixed(2)}" y2="${y2.toFixed(2)}" stroke="${color}" stroke-width="0.18" />`);
+    if (Math.abs(y2 - y1) > 5) {
+      parts.push(`<polygon points="${x1},${y1} ${x1 - ah},${y1 + aw} ${x1 + ah},${y1 + aw}" fill="${color}" />`);
+      parts.push(`<polygon points="${x2},${y2} ${x2 - ah},${y2 - aw} ${x2 + ah},${y2 - aw}" fill="${color}" />`);
+    }
+    const my = (y1 + y2) * 0.5;
+    parts.push(`<text x="${(x1 - 1.5).toFixed(2)}" y="${my.toFixed(2)}" fill="${color}" font-size="2.6" font-weight="700" text-anchor="middle" transform="rotate(-90 ${(x1 - 1.5).toFixed(2)} ${my.toFixed(2)})">${escXml(label)}</text>`);
+  }
+  return parts.join("");
+}
+
+function svgProjectionSymbol(cx, cy, h, standard, color) {
+  const rBig = h * 0.42;
+  const rSmall = rBig * 0.52;
+  const trapW = h * 0.78;
+  const gap = h * 0.42;
+  let circX, coneX0, coneX1;
+  if (standard === "ANSI") {
+    circX = cx - (trapW * 0.5 + gap * 0.5);
+    coneX0 = cx + (gap * 0.5 - trapW * 0.5) + rBig * 0.5;
+    coneX1 = coneX0 + trapW;
+  } else {
+    coneX0 = cx - (trapW + gap * 0.5 + rBig) * 0.5;
+    coneX1 = coneX0 + trapW;
+    circX = coneX1 + gap + rBig * 0.5;
+  }
+  return [
+    `<line x1="${(Math.min(coneX0, circX - rBig) - 1).toFixed(2)}" y1="${cy.toFixed(2)}" x2="${(Math.max(coneX1, circX + rBig) + 1).toFixed(2)}" y2="${cy.toFixed(2)}" stroke="${color}" stroke-width="0.14" stroke-dasharray="2,0.8,0.4,0.8" />`,
+    `<line x1="${circX.toFixed(2)}" y1="${(cy - rBig - 0.8).toFixed(2)}" x2="${circX.toFixed(2)}" y2="${(cy + rBig + 0.8).toFixed(2)}" stroke="${color}" stroke-width="0.14" stroke-dasharray="2,0.8,0.4,0.8" />`,
+    `<circle cx="${circX.toFixed(2)}" cy="${cy.toFixed(2)}" r="${rBig.toFixed(2)}" fill="none" stroke="${color}" stroke-width="0.24" />`,
+    `<circle cx="${circX.toFixed(2)}" cy="${cy.toFixed(2)}" r="${rSmall.toFixed(2)}" fill="none" stroke="${color}" stroke-width="0.24" />`,
+    `<polygon points="${coneX0},${cy - rSmall} ${coneX1},${cy - rBig} ${coneX1},${cy + rBig} ${coneX0},${cy + rSmall}" fill="none" stroke="${color}" stroke-width="0.24" />`,
+  ].join("");
+}
+
+export function renderBlueprintSvg(layout, cfg, meta) {
+  const th = THEMES[cfg.theme] || THEMES.white;
+  const { paperW: pw, paperH: ph, drawX: dx, drawY: dy, drawW: dw, drawH: dh, titleH } = layout;
+  const out = [];
+  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${pw}mm" height="${ph}mm" viewBox="0 0 ${pw} ${ph}" style="font-family: 'TecnicoLite', 'Consolas', sans-serif;">`);
+
+  // Paper background
+  out.push(`<rect x="0" y="0" width="${pw}" height="${ph}" fill="${th.bg}" />`);
+
+  // Clipped drawing region
+  out.push(`<defs><clipPath id="drawClip"><rect x="${dx}" y="${dy}" width="${dw}" height="${dh}" /></clipPath></defs>`);
+  out.push(`<g clip-path="url(#drawClip)">`);
+
+  // 10 mm engineering grid
+  if (cfg.showGrid) {
+    const step = 10;
+    const gMin = [], gMaj = [];
+    for (let x = dx; x <= dx + dw + 0.1; x += step) {
+      const target = Math.round((x - dx) / 50) * 50 === Math.round(x - dx) ? gMaj : gMin;
+      target.push(`M${x.toFixed(1)},${dy}V${(dy + dh).toFixed(1)}`);
+    }
+    for (let y = dy; y <= dy + dh + 0.1; y += step) {
+      const target = Math.round((y - dy) / 50) * 50 === Math.round(y - dy) ? gMaj : gMin;
+      target.push(`M${dx},${y.toFixed(1)}H${(dx + dw).toFixed(1)}`);
+    }
+    if (gMin.length) out.push(`<path d="${gMin.join(" ")}" stroke="${th.gridMin}" stroke-width="0.12" fill="none" />`);
+    if (gMaj.length) out.push(`<path d="${gMaj.join(" ")}" stroke="${th.gridMaj}" stroke-width="0.22" fill="none" />`);
+  }
+
+  // Calibration bar (50.0 mm real)
+  if (cfg.showCal) {
+    const bx = dx + 3, by = dy + 3;
+    for (let i = 0; i < 5; i++) {
+      out.push(`<rect x="${bx + i * 10}" y="${by}" width="10" height="2.8" fill="${i % 2 === 0 ? th.cal : "none"}" stroke="${th.cal}" stroke-width="0.22" />`);
+    }
+    const sStr = Math.abs(layout.scale - 1.0) < 1e-3 ? "1:1" : `${layout.scale.toFixed(2)}:1`;
+    out.push(`<text x="${bx + 53}" y="${by + 2.3}" fill="${th.cal}" font-size="2.3" font-weight="700">50.0 mm REALES — VERIFICAR CON REGLA (Escala ${sStr})</text>`);
+  }
+
+  // Views
+  for (const pv of layout.placed) {
+    const v = pv.view;
+    const s = pv.scale;
+
+    // Optional flat technical shading on Isometric
+    if (cfg.shaded && v.shadedTris && v.shadedTris.length) {
+      const st = v.shadedTris;
+      const [br, bg, bb] = th.shadeBase;
+      const polys = [];
+      for (let i = 0; i < st.length; i += 7) {
+        const x0 = (pv.x + (st[i] - v.xmin) * s).toFixed(2);
+        const y0 = (pv.y + (v.ymax - st[i + 1]) * s).toFixed(2);
+        const x1 = (pv.x + (st[i + 2] - v.xmin) * s).toFixed(2);
+        const y1 = (pv.y + (v.ymax - st[i + 3]) * s).toFixed(2);
+        const x2 = (pv.x + (st[i + 4] - v.xmin) * s).toFixed(2);
+        const y2 = (pv.y + (v.ymax - st[i + 5]) * s).toFixed(2);
+        const sh = st[i + 6];
+        const col = `rgb(${Math.round(br * sh)},${Math.round(bg * sh)},${Math.round(bb * sh)})`;
+        polys.push(`<polygon points="${x0},${y0} ${x1},${y1} ${x2},${y2}" fill="${col}" stroke="${col}" stroke-width="0.06" />`);
+      }
+      out.push(`<g>${polys.join("")}</g>`);
+    }
+
+    // Crisp feature & silhouette edges
+    const segs = v.segs;
+    const dParts = [];
+    for (let i = 0; i < segs.length; i += 4) {
+      const x1 = (pv.x + (segs[i] - v.xmin) * s).toFixed(2);
+      const y1 = (pv.y + (v.ymax - segs[i + 1]) * s).toFixed(2);
+      const x2 = (pv.x + (segs[i + 2] - v.xmin) * s).toFixed(2);
+      const y2 = (pv.y + (v.ymax - segs[i + 3]) * s).toFixed(2);
+      dParts.push(`M${x1},${y1}L${x2},${y2}`);
+    }
+    if (dParts.length) {
+      out.push(`<path d="${dParts.join(" ")}" stroke="${th.visible}" stroke-width="0.34" stroke-linecap="round" stroke-linejoin="round" fill="none" />`);
+    }
+
+    // View title
+    out.push(`<text x="${(pv.x + pv.w * 0.5).toFixed(2)}" y="${(pv.y - 3.0).toFixed(2)}" fill="${th.text}" font-size="2.7" font-weight="700" text-anchor="middle">${escXml(v.label)}</text>`);
+
+    // Automatic overall dimensions on orthographic views
+    if (cfg.showDims && pv.name !== "iso") {
+      if (v.width > 0.05) {
+        out.push(svgArrowDim(pv.x, pv.y + pv.h + 5.2, pv.x + pv.w, pv.y + pv.h + 5.2, formatDim(v.width, cfg.dimUnit), th.dim, true));
+      }
+      if (v.height > 0.05) {
+        out.push(svgArrowDim(pv.x - 5.2, pv.y, pv.x - 5.2, pv.y + pv.h, formatDim(v.height, cfg.dimUnit), th.dim, false));
+      }
+    }
+  }
+  out.push(`</g>`);
+
+  // Outer drawing border
+  out.push(`<rect x="${dx}" y="${dy}" width="${dw}" height="${dh}" fill="none" stroke="${th.border}" stroke-width="0.45" />`);
+
+  // Title Block
+  const ty = dy + dh;
+  const sTxt = Math.abs(layout.scale - 1.0) < 1e-3 ? "1:1 (REAL)" : `${layout.scale.toFixed(2)}:1`;
+  const stdTxt = cfg.standard === "ANSI" ? "ANSI (3er Diedro)" : "ISO (1er Diedro)";
+  const dateStr = new Date().toLocaleDateString("es-AR");
+  const titleStr = (cfg.tbTitle || meta.name.replace(/\.[^.]+$/, "")).toUpperCase();
+  const [mx, my, mz] = meta.dims || [0, 0, 0];
+
+  out.push(`<rect x="${dx}" y="${ty}" width="${dw}" height="${titleH}" fill="${th.titleBg}" stroke="${th.border}" stroke-width="0.48" />`);
+  if (cfg.tbStyle === "iram") {
+    const banH = 7.0;
+    const yMid = ty + banH;
+    const rowH = (titleH - banH) / 3;
+    const c1 = dx + dw * 0.36;
+    const c2 = dx + dw * 0.70;
+    out.push(`<line x1="${dx}" y1="${yMid}" x2="${dx + dw}" y2="${yMid}" stroke="${th.border}" stroke-width="0.4" />`);
+    out.push(`<line x1="${c1}" y1="${yMid}" x2="${c1}" y2="${ty + titleH}" stroke="${th.border}" stroke-width="0.38" />`);
+    out.push(`<line x1="${c2}" y1="${yMid}" x2="${c2}" y2="${ty + titleH}" stroke="${th.border}" stroke-width="0.38" />`);
+    for (const i of [1, 2]) {
+      const ry = yMid + i * rowH;
+      out.push(`<line x1="${dx}" y1="${ry}" x2="${c1}" y2="${ry}" stroke="${th.border}" stroke-width="0.24" />`);
+      out.push(`<line x1="${c2}" y1="${ry}" x2="${dx + dw}" y2="${ry}" stroke="${th.border}" stroke-width="0.24" />`);
+    }
+    const cySplit = yMid + (titleH - banH) * 0.56;
+    out.push(`<line x1="${c1}" y1="${cySplit}" x2="${c2}" y2="${cySplit}" stroke="${th.border}" stroke-width="0.2" />`);
+    out.push(`<text x="${dx + dw * 0.5}" y="${ty + 4.8}" fill="${th.text}" font-size="3.6" font-weight="700" text-anchor="middle">${escXml((cfg.tbHeader || "COTA3D LITE — PLANO TÉCNICO").toUpperCase())}</text>`);
+    out.push(`<text x="${dx + 2.2}" y="${yMid + rowH * 0.68}" fill="${th.text}" font-size="2.1" font-weight="700">AUTOR: ${escXml(cfg.tbAuthor || "")}</text>`);
+    out.push(`<text x="${dx + 2.2}" y="${yMid + rowH * 1.68}" fill="${th.text}" font-size="2.0">PROY.: ${escXml(cfg.tbProject || "")}</text>`);
+    out.push(`<text x="${dx + 2.2}" y="${yMid + rowH * 2.68}" fill="${th.text}" font-size="2.0">FECHA: ${dateStr}</text>`);
+    out.push(`<text x="${(c1 + c2) * 0.5}" y="${yMid + (cySplit - yMid) * 0.65}" fill="${th.text}" font-size="3.0" font-weight="700" text-anchor="middle">${escXml(titleStr.slice(0, 26))}</text>`);
+    out.push(`<text x="${(c1 + c2) * 0.5 - 5}" y="${cySplit + (ty + titleH - cySplit) * 0.66}" fill="${th.subtext}" font-size="1.9" font-weight="700" text-anchor="middle">ESC. ${sTxt} (${cfg.standard}) • ${mx.toFixed(1)}×${my.toFixed(1)}×${mz.toFixed(1)} mm</text>`);
+    out.push(svgProjectionSymbol(c2 - 7.5, cySplit + (ty + titleH - cySplit) * 0.5, 4.4, cfg.standard, th.text));
+    out.push(`<text x="${c2 + 2.2}" y="${yMid + rowH * 0.68}" fill="${th.text}" font-size="2.1" font-weight="700">LÁMINA Nº 1</text>`);
+    out.push(`<text x="${c2 + 2.2}" y="${yMid + rowH * 1.68}" fill="${th.text}" font-size="2.0">PAPEL: ${cfg.paper}</text>`);
+    out.push(`<text x="${c2 + 2.2}" y="${yMid + rowH * 2.68}" fill="${th.text}" font-size="2.0">MAT.: ${escXml(cfg.tbMaterial || "—")}</text>`);
+  } else {
+    const c1 = dx + dw * 0.44, c2 = dx + dw * 0.70, c3 = dx + dw * 0.86;
+    for (const cx of [c1, c2, c3]) {
+      out.push(`<line x1="${cx}" y1="${ty}" x2="${cx}" y2="${ty + titleH}" stroke="${th.border}" stroke-width="0.34" />`);
+    }
+    out.push(`<text x="${dx + 2.4}" y="${ty + 5.6}" fill="${th.text}" font-size="2.8" font-weight="700">${escXml(titleStr.slice(0, 32))}</text>`);
+    out.push(`<text x="${dx + 2.4}" y="${ty + 10.8}" fill="${th.subtext}" font-size="2.0">Dims: ${mx.toFixed(2)} × ${my.toFixed(2)} × ${mz.toFixed(2)} mm</text>`);
+    out.push(`<text x="${c1 + 2.0}" y="${ty + 5.6}" fill="${th.text}" font-size="2.3" font-weight="700">ESCALA: ${sTxt}</text>`);
+    out.push(`<text x="${c1 + 2.0}" y="${ty + 10.8}" fill="${th.subtext}" font-size="1.95">${stdTxt}</text>`);
+    out.push(svgProjectionSymbol(c2 - 8.5, ty + titleH * 0.5, 5.6, cfg.standard, th.text));
+    out.push(`<text x="${c2 + 2.0}" y="${ty + 5.6}" fill="${th.text}" font-size="2.2" font-weight="700">PAPEL: ${cfg.paper}</text>`);
+    out.push(`<text x="${c2 + 2.0}" y="${ty + 10.8}" fill="${th.subtext}" font-size="1.95">Fecha: ${dateStr}</text>`);
+    out.push(`<text x="${c3 + 2.0}" y="${ty + 5.6}" fill="${th.text}" font-size="2.2" font-weight="700">HOJA 1/1</text>`);
+    out.push(`<text x="${c3 + 2.0}" y="${ty + 10.8}" fill="${th.subtext}" font-size="1.9">Cota3D Lite</text>`);
+  }
+
+  out.push(`</svg>`);
+  return out.join("\n");
+}
+
+export function exportLayeredDxf(layout, cfg, meta) {
+  const { paperW: pw, paperH: ph, drawX: dx, drawY: dy, drawW: dw, drawH: dh, titleH } = layout;
+  const lines = [];
+  const push = (...a) => { for (const v of a) lines.push(String(v)); };
+
+  // Minimal clean R12 ASCII DXF with $INSUNITS mm + 3 CAD layers (CONTORNOS, COTAS, ROTULO)
+  push("0", "SECTION", "2", "HEADER", "9", "$MEASUREMENT", "70", "1", "9", "$INSUNITS", "70", "4", "0", "ENDSEC");
+  push("0", "SECTION", "2", "TABLES", "0", "TABLE", "2", "LAYER", "70", "3");
+  for (const [name, aci] of [["CONTORNOS", 7], ["COTAS", 1], ["ROTULO", 5]]) {
+    push("0", "LAYER", "2", name, "70", "0", "62", aci, "6", "CONTINUOUS");
+  }
+  push("0", "ENDTAB", "0", "ENDSEC");
+  push("0", "SECTION", "2", "ENTITIES");
+
+  const addLine = (x1, y1, x2, y2, layer) => {
+    push(
+      "0", "LINE", "8", layer,
+      "10", x1.toFixed(4), "20", (ph - y1).toFixed(4), "30", "0.0",
+      "11", x2.toFixed(4), "21", (ph - y2).toFixed(4), "31", "0.0"
+    );
+  };
+  const addRect = (x, y, w, h, layer) => {
+    addLine(x, y, x + w, y, layer);
+    addLine(x + w, y, x + w, y + h, layer);
+    addLine(x + w, y + h, x, y + h, layer);
+    addLine(x, y + h, x, y, layer);
+  };
+  const addText = (x, y, text, hMm, layer, rot = 0) => {
+    const clean = String(text || "").replace(/[^\x20-\x7E°Ø×—]/g, "");
+    push(
+      "0", "TEXT", "8", layer,
+      "10", x.toFixed(4), "20", (ph - y).toFixed(4), "30", "0.0",
+      "40", hMm.toFixed(2), "1", clean, "50", rot.toFixed(1)
+    );
+  };
+
+  // Margins & title block
+  addRect(0, 0, pw, ph, "ROTULO");
+  addRect(dx, dy, dw, dh, "ROTULO");
+  addRect(dx, dy + dh, dw, titleH, "ROTULO");
+  const titleStr = (cfg.tbTitle || meta.name.replace(/\.[^.]+$/, "")).toUpperCase();
+  const sTxt = Math.abs(layout.scale - 1.0) < 1e-3 ? "1:1" : `${layout.scale.toFixed(2)}:1`;
+  addText(dx + 3, dy + dh + titleH * 0.65, `${titleStr}  |  ESCALA ${sTxt} (${cfg.standard})`, 2.6, "ROTULO");
+
+  // Views & auto dims
+  for (const pv of layout.placed) {
+    const v = pv.view;
+    const s = pv.scale;
+    const segs = v.segs;
+    for (let i = 0; i < segs.length; i += 4) {
+      addLine(
+        pv.x + (segs[i] - v.xmin) * s,
+        pv.y + (v.ymax - segs[i + 1]) * s,
+        pv.x + (segs[i + 2] - v.xmin) * s,
+        pv.y + (v.ymax - segs[i + 3]) * s,
+        "CONTORNOS"
+      );
+    }
+    addText(pv.x + pv.w * 0.25, pv.y - 2.5, v.label, 2.4, "ROTULO");
+    if (cfg.showDims && pv.name !== "iso") {
+      if (v.width > 0.05) {
+        const yd = pv.y + pv.h + 5.2;
+        addLine(pv.x, yd, pv.x + pv.w, yd, "COTAS");
+        addText(pv.x + pv.w * 0.35, yd - 1.5, formatDim(v.width, cfg.dimUnit), 2.4, "COTAS");
+      }
+      if (v.height > 0.05) {
+        const xd = pv.x - 5.2;
+        addLine(xd, pv.y, xd, pv.y + pv.h, "COTAS");
+        addText(xd - 1.5, pv.y + pv.h * 0.65, formatDim(v.height, cfg.dimUnit), 2.4, "COTAS", 90);
+      }
+    }
+  }
+
+  push("0", "ENDSEC", "0", "EOF");
+  return lines.join("\n");
+}

@@ -1,0 +1,19 @@
+{
+  "name": "Cota3D Lite — 1:1 Technical Blueprints",
+  "short_name": "Cota3D Lite",
+  "description": "Convert STL, OBJ & 3MF 3D models into 1:1 orthographic blueprints, vector PDF, SVG & layered DXF directly in your browser or Android device.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#080f1d",
+  "theme_color": "#0b1220",
+  "icons": [
+    {
+      "src": "logo.png",
+      "sizes": "256x256",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
