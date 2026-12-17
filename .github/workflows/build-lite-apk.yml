@@ -83,16 +83,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          cat << 'EOF' > /tmp/release_notes.md
+          Standalone signed Android APK for **Cota3D Lite** (independent from Cota3D Desktop).
+
+          ### Included
+          - Native Android app wrapping Cota3D Lite 100% offline-ready (`STEP`, `STP`, `IGES`, `BREP`, `STL`, `OBJ`, `3MF`).
+          - Multi-part STEP assemblies, Smart Exploded View, perimeter numbered balloons & adaptive BOM table.
+          - Per-part visibility toggles, touch point-to-point measurement (`Medir`), and native Android Print/PDF, Downloads & Share sheet export (WhatsApp / Drive / Mail).
+          - You can also run it directly in any browser without installing at https://mbmr3dworks.github.io/Cota3D/lite/
+          EOF
           gh release create "${GITHUB_REF_NAME}" \
             "${{ steps.pkg.outputs.apk_file }}" \
             "${{ steps.pkg.outputs.apk_file }}.sha256" \
             --title "Cota3D Lite v${{ steps.pkg.outputs.ver }} (Android APK)" \
-            --notes "Standalone signed Android APK for **Cota3D Lite** (independent from Cota3D Desktop).
-
-### Included
-- Native Android app wrapping Cota3D Lite 100% offline-ready (`STEP`, `STP`, `IGES`, `BREP`, `STL`, `OBJ`, `3MF`).
-- Multi-part STEP assemblies, Smart Exploded View, perimeter numbered balloons & adaptive BOM table.
-- Per-part visibility toggles, touch point-to-point measurement (`Medir`), and native Android Print/PDF, Downloads & Share sheet export (WhatsApp / Drive / Mail).
-- You can also run it directly in any browser without installing at https://mbmr3dworks.github.io/Cota3D/lite/" \
-            --latest=false
+            --notes-file /tmp/release_notes.md \
+            --latest=false \
             --prerelease=false
