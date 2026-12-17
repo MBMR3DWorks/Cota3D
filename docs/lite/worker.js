@@ -575,15 +575,39 @@ self.onmessage = async (ev) => {
       const bom = assignBom(parts);
       const triCount = parts.reduce((s, p) => s + p.rawPos.length / 9, 0);
       if (triCount < 1) throw new Error("El archivo 3D no contiene triángulos válidos.");
+      const partsMeta = parts.map((p, idx) => ({ idx, name: p.name, itemNo: p.itemNo }));
       currentModel = { name: msg.name, parts, bom, triCount };
-      self.postMessage({ type: "loaded", name: msg.name, triCount, partCount: parts.length, bom });
+      self.postMessage({ type: "loaded", name: msg.name, triCount, partCount: parts.length, partsMeta, bom });
     }
 
     if (msg.type === "project" || (msg.type === "load" && msg.projectOpts)) {
       if (!currentModel) return;
       const opts = msg.projectOpts || msg.opts;
-      const { parts, dims } = transformParts(currentModel.parts, opts);
+      const mask = Array.isArray(opts.enabledParts) && opts.enabledParts.length === currentModel.parts.length
+        ? opts.enabledParts
+        : null;
+      const activeRawParts = mask ? currentModel.parts.filter((_, idx) => !!mask[idx]) : currentModel.parts;
+      if (!activeRawParts.length) {
+        self.postMessage({
+          type: "projected",
+          name: currentModel.name,
+          triCount: 0,
+          partCount: currentModel.parts.length,
+          bom: [],
+          dims: [0, 0, 0],
+          views: {},
+        });
+        return;
+      }
+      const activeBom = assignBom(activeRawParts.map((p) => ({ ...p })));
+      const { parts, dims } = transformParts(activeRawParts, opts);
+      // Stamp active itemNo onto transformed parts
+      for (let i = 0; i < parts.length; i++) {
+        const match = activeBom.find((b) => b.name === (parts[i].name.trim() || `Pieza_${i + 1}`));
+        if (match) parts[i].itemNo = match.itemNo;
+      }
       const withTopo = parts.map((p) => ({ ...p, topo: buildEdgeTopology(p.pos), shift: [0, 0, 0] }));
+      const activeTriCount = activeRawParts.reduce((s, p) => s + p.rawPos.length / 9, 0);
       const views = {};
       const transfers = [];
       for (const vName of opts.views) {
@@ -606,9 +630,9 @@ self.onmessage = async (ev) => {
       self.postMessage({
         type: "projected",
         name: currentModel.name,
-        triCount: currentModel.triCount,
+        triCount: activeTriCount,
         partCount: currentModel.parts.length,
-        bom: currentModel.bom,
+        bom: activeBom,
         dims,
         views,
       }, transfers);

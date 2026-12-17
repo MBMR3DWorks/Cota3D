@@ -8,7 +8,12 @@ const state = {
   rot: { x: 0, y: 0, z: 0 },
   modelLoaded: false,
   meta: { name: "", triCount: 0, partCount: 0, dims: [0, 0, 0] },
+  partsMeta: [],
+  enabledParts: [],
   bom: [],
+  customDims: [],
+  measureMode: false,
+  pendingPin: null,
   views: null,
   layout: null,
   svgText: "",
@@ -62,6 +67,9 @@ function readConfig() {
     showBalloons: $("chkBalloons").checked,
     showBom: $("chkBom").checked,
     bom: state.bom,
+    enabledParts: state.enabledParts,
+    customDims: state.customDims,
+    pendingPin: state.pendingPin,
     tbStyle: $("selTbStyle").value,
     tbTitle: $("txtTitle").value.trim(),
     tbAuthor: $("txtAuthor").value.trim(),
@@ -89,6 +97,7 @@ function rebuildSheet(resetFit = false) {
   $("sheetContainer").innerHTML = state.svgText;
   $("emptyState").style.display = "none";
   $("btnExport").disabled = false;
+  $("btnClearDims").style.display = state.customDims.length ? "inline-flex" : "none";
 
   const [dx, dy, dz] = state.meta.dims;
   const sStr = Math.abs(layout.scale - 1.0) < 1e-3 ? "1:1" : `${layout.scale.toFixed(2)}:1`;
@@ -125,6 +134,55 @@ function zoomAt(factor, cx, cy) {
   updateTransform();
 }
 
+function renderPartsList() {
+  const sec = $("secParts");
+  const list = $("partsList");
+  if (!state.partsMeta || state.partsMeta.length <= 1) {
+    sec.style.display = "none";
+    list.innerHTML = "";
+    return;
+  }
+  sec.style.display = "block";
+  list.innerHTML = "";
+  state.partsMeta.forEach((p, idx) => {
+    const lbl = document.createElement("label");
+    lbl.className = "check-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !!state.enabledParts[idx];
+    cb.addEventListener("change", () => {
+      state.enabledParts[idx] = cb.checked;
+      state.customDims = [];
+      state.pendingPin = null;
+      requestProjection();
+    });
+    const sp = document.createElement("span");
+    sp.textContent = p.name;
+    sp.style.overflow = "hidden";
+    sp.style.textOverflow = "ellipsis";
+    sp.style.whiteSpace = "nowrap";
+    lbl.append(cb, sp);
+    list.appendChild(lbl);
+  });
+}
+
+function snapSheetPoint(xMm, yMm) {
+  if (!state.layout) return { x: xMm, y: yMm };
+  const tolMm = Math.max(1.8, 16 / (state.zoom * 3.779527559));
+  let best = { x: xMm, y: yMm }, bestD = tolMm;
+  for (const pv of state.layout.placed) {
+    if (pv.name === "iso" || pv.name === "exploded") continue;
+    const v = pv.view, s = pv.scale, segs = v.segs;
+    for (let i = 0; i < segs.length; i += 2) {
+      const px = pv.x + (segs[i] - v.xmin) * s;
+      const py = pv.y + (v.ymax - segs[i + 1]) * s;
+      const d = Math.hypot(px - xMm, py - yMm);
+      if (d < bestD) { bestD = d; best = { x: px, y: py }; }
+    }
+  }
+  return best;
+}
+
 worker.onmessage = (ev) => {
   const msg = ev.data;
   if (msg.type === "status") {
@@ -134,13 +192,23 @@ worker.onmessage = (ev) => {
     state.meta.name = msg.name;
     state.meta.triCount = msg.triCount;
     state.meta.partCount = msg.partCount || 1;
+    state.partsMeta = msg.partsMeta || [];
+    state.enabledParts = state.partsMeta.map(() => true);
     state.bom = msg.bom || [];
+    state.customDims = [];
+    state.pendingPin = null;
     $("filePill").textContent = msg.name;
+    renderPartsList();
   } else if (msg.type === "projected") {
     state.meta = { name: msg.name, triCount: msg.triCount, partCount: msg.partCount || 1, dims: msg.dims };
-    state.bom = msg.bom || state.bom;
+    state.bom = msg.bom || [];
     state.views = msg.views;
     const isFirst = !state.layout;
+    if (!Object.keys(msg.views || {}).length) {
+      $("sheetContainer").innerHTML = "";
+      setStatus(state.lang === "es" ? "Activá al menos una pieza para proyectar." : "Enable at least one part to project.");
+      return;
+    }
     rebuildSheet(isFirst);
   } else if (msg.type === "error") {
     setStatus(`Error: ${msg.message}`);
@@ -191,10 +259,11 @@ vp.addEventListener("drop", (e) => {
   if (e.dataTransfer.files && e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
 });
 
-// Pointer pan + wheel zoom + 2-finger pinch-to-zoom (Android/iOS)
+// Pointer pan + wheel zoom + 2-finger pinch-to-zoom + tap-to-measure
 const pointers = new Map();
 let lastPinchDist = 0;
 let lastPan = null;
+let tapStart = null;
 
 vp.addEventListener("pointerdown", (e) => {
   if (e.target.closest("button, input, select, a")) return;
@@ -202,7 +271,9 @@ vp.addEventListener("pointerdown", (e) => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size === 1) {
     lastPan = { x: e.clientX, y: e.clientY };
+    tapStart = { x: e.clientX, y: e.clientY, t: Date.now() };
   } else if (pointers.size === 2) {
+    tapStart = null;
     const pts = [...pointers.values()];
     lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
   }
@@ -230,6 +301,36 @@ vp.addEventListener("pointermove", (e) => {
 });
 
 const endPointer = (e) => {
+  if (
+    state.measureMode &&
+    state.layout &&
+    tapStart &&
+    pointers.size === 1 &&
+    Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) < 9 &&
+    Date.now() - tapStart.t < 450
+  ) {
+    const rect = vp.getBoundingClientRect();
+    const xMm = (e.clientX - rect.left - state.panX) / (state.zoom * 3.779527559);
+    const yMm = (e.clientY - rect.top - state.panY) / (state.zoom * 3.779527559);
+    if (xMm >= 0 && xMm <= state.layout.paperW && yMm >= 0 && yMm <= state.layout.paperH) {
+      const snapped = snapSheetPoint(xMm, yMm);
+      if (!state.pendingPin) {
+        state.pendingPin = snapped;
+        rebuildSheet(false);
+        setStatus(state.lang === "es" ? "Medir: tocá el 2.º punto..." : "Measure: tap 2nd point...");
+      } else {
+        const p1 = state.pendingPin;
+        const p2 = snapped;
+        const distMm = Math.hypot(p2.x - p1.x, p2.y - p1.y) / Math.max(state.layout.scale, 1e-4);
+        if (distMm > 0.1) {
+          state.customDims.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, distMm });
+        }
+        state.pendingPin = null;
+        rebuildSheet(false);
+      }
+    }
+  }
+  tapStart = null;
   pointers.delete(e.pointerId);
   if (pointers.size < 2) lastPinchDist = 0;
   if (pointers.size === 1) {
@@ -253,6 +354,32 @@ $("btnZoomIn").addEventListener("click", () => zoomAt(1.2, vp.clientWidth * 0.5,
 $("btnZoomOut").addEventListener("click", () => zoomAt(1 / 1.2, vp.clientWidth * 0.5, vp.clientHeight * 0.5));
 $("btnFit").addEventListener("click", fitView);
 window.addEventListener("resize", () => { if (state.layout) fitView(); });
+
+$("btnMeasure").addEventListener("click", () => {
+  state.measureMode = !state.measureMode;
+  state.pendingPin = null;
+  $("btnMeasure").classList.toggle("btn-active", state.measureMode);
+  vp.classList.toggle("measure-cursor", state.measureMode);
+  if (state.layout) rebuildSheet(false);
+  if (state.measureMode) {
+    setStatus(state.lang === "es" ? "Medir activo: tocá 2 puntos (imán automático a vértices)." : "Measure active: tap 2 points (auto-snaps to vertices).");
+  }
+});
+$("btnClearDims").addEventListener("click", () => {
+  state.customDims = [];
+  state.pendingPin = null;
+  rebuildSheet(false);
+});
+$("btnPartsAll").addEventListener("click", () => {
+  state.enabledParts = state.partsMeta.map(() => true);
+  renderPartsList();
+  requestProjection();
+});
+$("btnPartsNone").addEventListener("click", () => {
+  state.enabledParts = state.partsMeta.map(() => false);
+  renderPartsList();
+  requestProjection();
+});
 
 // Sidebar parameter bindings
 const projIds = ["vTop", "vFront", "vRight", "vLeft", "vIso", "selUp", "selFileUnit", "chkShaded", "chkExploded"];

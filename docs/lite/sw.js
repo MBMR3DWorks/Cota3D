@@ -1,4 +1,4 @@
-const CACHE_NAME = "cota3d-lite-v2";
+const CACHE_NAME = "cota3d-lite-v3";
 const ASSETS = [
   "./",
   "./index.html",

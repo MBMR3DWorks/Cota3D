@@ -44,6 +44,14 @@
 
       <aside id="sidebar" class="sidebar">
         <button id="btnInstall" class="btn btn-primary btn-sm" type="button" style="display:none; justify-content:center;" data-en="📲 Install Cota3D Lite on Phone" data-es="📲 Instalar Cota3D Lite en el celular">📲 Install Cota3D Lite on Phone</button>
+        <div id="secParts" class="sec" style="display:none;">
+          <div class="sec-title" data-en="Model Parts / Bodies" data-es="Piezas / Cuerpos">Model Parts / Bodies</div>
+          <div class="grid-2">
+            <button id="btnPartsAll" class="btn btn-sm" type="button" style="justify-content:center;" data-en="All" data-es="Todas">All</button>
+            <button id="btnPartsNone" class="btn btn-sm" type="button" style="justify-content:center;" data-en="None" data-es="Ninguna">None</button>
+          </div>
+          <div id="partsList" class="parts-list"></div>
+        </div>
         <div class="sec">
           <div class="sec-title" data-en="Orthographic Views" data-es="Vistas Ortográficas">Orthographic Views</div>
           <div class="grid-2" style="margin-bottom:8px;">
@@ -212,6 +220,8 @@
         <div id="statusBar" class="status-bar" data-en="Ready — 100% client-side" data-es="Listo — 100% local en tu dispositivo">Ready — 100% client-side</div>
 
         <div class="vp-controls">
+          <button id="btnMeasure" class="btn btn-sm" type="button" data-en="📏 Measure" data-es="📏 Medir">📏 Measure</button>
+          <button id="btnClearDims" class="btn btn-sm" type="button" style="display:none;" title="Clear measurements">🗑</button>
           <button id="btnZoomOut" class="btn btn-sm" type="button" title="Zoom -">−</button>
           <button id="btnFit" class="btn btn-sm" type="button" data-en="Fit" data-es="Ajustar">Fit</button>
           <button id="btnZoomIn" class="btn btn-sm" type="button" title="Zoom +">+</button>

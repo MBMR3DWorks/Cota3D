@@ -114,6 +114,9 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(-
   border-radius: 6px; padding: 3px 8px; font-size: 0.76rem; cursor: pointer; font-weight: 600;
 }
 .rot-btns button:hover { border-color: var(--accent); }
+.parts-list { display: flex; flex-direction: column; gap: 5px; max-height: 150px; overflow-y: auto; margin-top: 6px; padding-right: 4px; }
+.btn-active { background: #dc2626 !important; border-color: #f87171 !important; color: #fff !important; }
+.viewport-wrap.measure-cursor { cursor: crosshair; }
 
 /* Viewport */
 .viewport-wrap {

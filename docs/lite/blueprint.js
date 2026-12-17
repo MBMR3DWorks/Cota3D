@@ -96,7 +96,10 @@ export function computeSheetLayout(views, cfg) {
   const nGapY = Math.max(0, usedRows.length - 1);
 
   const hasBom = !!(cfg.explodedEnabled && cfg.showBom && cfg.bom && cfg.bom.length > 0);
-  const padL = 14, padR = 12, padT = hasBom ? 24 : 16, padB = 14;
+  const bomRows = hasBom ? Math.min(cfg.bom.length, 22) : 0;
+  const bomRowH = bomRows > 12 ? 3.8 : 4.4;
+  const bomBottom = hasBom ? ((cfg.showCal ? 9.5 : 3.0) + 5.0 + bomRows * bomRowH) : 0;
+  const padL = 14, padR = 12, padT = Math.max(16, bomBottom + 9.0), padB = 14;
   const evalOrientation = (pw, ph) => {
     const drawW = pw - 2 * margin;
     const drawH = ph - 2 * margin - titleH;
@@ -357,6 +360,35 @@ export function renderBlueprintSvg(layout, cfg, meta) {
       out.push(`<text x="${(c2 + bomX + bomW) * 0.5}" y="${tyR}" fill="${th.text}" font-size="1.85" font-weight="700" text-anchor="middle">${e.quantity}</text>`);
     });
   }
+
+  // Custom touch-measured dimensions (Phase C)
+  for (const m of cfg.customDims || []) {
+    const dxM = m.x2 - m.x1, dyM = m.y2 - m.y1;
+    const len = Math.hypot(dxM, dyM);
+    if (len < 0.2) continue;
+    const ux = dxM / len, uy = dyM / len;
+    const aw = 2.0, ah = 0.55;
+    const nx = -uy, ny = ux;
+    out.push(`<line x1="${m.x1.toFixed(2)}" y1="${m.y1.toFixed(2)}" x2="${m.x2.toFixed(2)}" y2="${m.y2.toFixed(2)}" stroke="${th.dim}" stroke-width="0.28" />`);
+    out.push(`<circle cx="${m.x1.toFixed(2)}" cy="${m.y1.toFixed(2)}" r="0.6" fill="${th.dim}" />`);
+    out.push(`<circle cx="${m.x2.toFixed(2)}" cy="${m.y2.toFixed(2)}" r="0.6" fill="${th.dim}" />`);
+    if (len > 4.5) {
+      out.push(`<polygon points="${m.x1},${m.y1} ${m.x1 + ux * aw + nx * ah},${m.y1 + uy * aw + ny * ah} ${m.x1 + ux * aw - nx * ah},${m.y1 + uy * aw - ny * ah}" fill="${th.dim}" />`);
+      out.push(`<polygon points="${m.x2},${m.y2} ${m.x2 - ux * aw + nx * ah},${m.y2 - uy * aw + ny * ah} ${m.x2 - ux * aw - nx * ah},${m.y2 - uy * aw - ny * ah}" fill="${th.dim}" />`);
+    }
+    let ang = (Math.atan2(dyM, dxM) * 180) / Math.PI;
+    if (ang >= 89.5) ang -= 180;
+    else if (ang < -90.5) ang += 180;
+    const rad = (ang * Math.PI) / 180;
+    const lx = 0.5 * (m.x1 + m.x2) + Math.sin(rad) * 2.2;
+    const ly = 0.5 * (m.y1 + m.y2) - Math.cos(rad) * 2.2;
+    out.push(`<text x="${lx.toFixed(2)}" y="${ly.toFixed(2)}" fill="${th.dim}" font-size="2.7" font-weight="700" text-anchor="middle" transform="rotate(${ang.toFixed(1)} ${lx.toFixed(2)} ${ly.toFixed(2)})">${escXml(formatDim(m.distMm, cfg.dimUnit))}</text>`);
+  }
+  if (cfg.pendingPin) {
+    const pp = cfg.pendingPin;
+    out.push(`<circle cx="${pp.x.toFixed(2)}" cy="${pp.y.toFixed(2)}" r="1.4" fill="none" stroke="#10b981" stroke-width="0.45" />`);
+    out.push(`<circle cx="${pp.x.toFixed(2)}" cy="${pp.y.toFixed(2)}" r="0.45" fill="#10b981" />`);
+  }
   out.push(`</g>`);
 
   // Outer drawing border
@@ -542,6 +574,11 @@ export function exportLayeredDxf(layout, cfg, meta) {
         addText(xd - 1.5, pv.y + pv.h * 0.65, formatDim(v.height, cfg.dimUnit), 2.4, "COTAS", 90);
       }
     }
+  }
+
+  for (const m of cfg.customDims || []) {
+    addLine(m.x1, m.y1, m.x2, m.y2, "COTAS");
+    addText(0.5 * (m.x1 + m.x2), 0.5 * (m.y1 + m.y2) - 1.5, formatDim(m.distMm, cfg.dimUnit), 2.5, "COTAS");
   }
 
   push("0", "ENDSEC", "0", "EOF");
