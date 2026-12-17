@@ -5,123 +5,109 @@
 <h1 align="center">Cota3D</h1>
 
 <p align="center">
-  <strong>De tu modelo 3D a un plano técnico real 1:1, listo para imprimir, verificar con piezas físicas o enmarcar.</strong>
+  <strong>🇬🇧 English</strong>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="README.es.md"><strong>🇪🇸 Español</strong></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versi%C3%B3n-1.5.1-2f6feb?style=flat-square" alt="Version" />
-  <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux%20%7C%20macOS-2b7a5b?style=flat-square" alt="Platforms" />
-  <img src="https://img.shields.io/badge/CAD%20%26%20Mallas-STEP%20%7C%20STL%20%7C%20OBJ%20%7C%203MF%20%7C%20GLB%20%7C%20KN5-4b5563?style=flat-square" alt="Formats" />
-  <img src="https://img.shields.io/badge/Licencia-MIT-64748b?style=flat-square" alt="License" />
+  <strong>Convert any 3D model (STEP, STL, 3MF, OBJ, GLB, IGES, KN5) into a true 1:1 orthographic technical blueprint, exploded BOM & layered DXF/PDF/SVG drawing in seconds.</strong>
 </p>
-
----
-
-**Cota3D** es una aplicación de escritorio gratuita y multiplataforma diseñada para makers, diseñadores 3D, estudiantes de escuelas técnicas e ingenieros que quieren convertir cualquier modelo 3D (`.STEP`, `.STL`, `.OBJ`, `.3MF`, `.GLB`/`.GLTF`, `.IGES`, `.KN5`) en un **plano técnico ortográfico a escala exacta 1:1** en segundos — sin necesidad de configurar láminas manualmente en un CAD pesado.
-
-Ideal para:
-- Imprimir un plano **1:1 en papel** y presentar tus PCBs, tornillos o piezas físicas encima antes de gastar horas de impresión 3D.
-- Presentar proyectos técnicos con **rótulo editable norma IRAM 4508**, cotas **IRAM 4513** (`mm`, `cm`, `m`, `in`, `Ø`, `R`), cortes/secciones y símbolo oficial **ISO / ANSI**.
-- Armar pósters o cuadros técnicos de piezas o vehículos completos en estilo **Blueprint Clásico**, **Blanco Técnico** o **CAD Oscuro** (en `A5` a `A0`, `Carta`, `Oficio`, `Tabloide` o divididos automáticamente en mosaico multi-hoja).
 
 <p align="center">
-  <img src="docs/screenshot_01_step_dark_iram.jpg" alt="Cota3D — Plano técnico 1:1 desde STEP en Modo Oscuro con cotas IRAM 4513" width="95%" />
+  <img src="https://img.shields.io/badge/Version-1.5.1-2f6feb?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS-2b7a5b?style=flat-square" alt="Platforms" />
+  <img src="https://img.shields.io/badge/3D%20Input-STEP%20%7C%20STL%20%7C%203MF%20%7C%20OBJ%20%7C%20GLB%20%7C%20KN5-4b5563?style=flat-square" alt="3D Input" />
+  <img src="https://img.shields.io/badge/2D%20Export-DXF%20%7C%20PDF%201%3A1%20%7C%20SVG%20%7C%20PNG%20300DPI-0ea5e9?style=flat-square" alt="2D Export" />
+  <img src="https://img.shields.io/badge/License-MIT-64748b?style=flat-square" alt="License" />
 </p>
 
 ---
 
-## Galería de interfaz y modos
+**Cota3D** is a free, open-source, cross-platform desktop application for **makers, 3D printing enthusiasts, CNC/laser operators, engineering students, and CAD designers**. Drop any 3D CAD file (`.STEP`, `.STP`, `.IGES`, `.BREP`) or 3D mesh (`.STL`, `.3MF`, `.OBJ`, `.GLB`/`.GLTF`, `.KN5`) and automatically generate a **true-scale 1:1 orthographic engineering drawing**, **exploded assembly view with Bill of Materials (BOM)**, and **layered 1:1 `.DXF` / vector `.PDF` / `.SVG`** — without configuring complex CAD drawing sheets by hand.
 
-| Modo Claro + Blueprint Clásico + Corte `A-A` | Malla `.KN5` (907k triángulos — Toyota Cressida RX60 '81) + HUD |
-| :---: | :---: |
-| ![Blueprint y Corte A-A](docs/screenshot_02_blueprint_section_light.jpg) | ![Toyota Cressida KN5 en CAD Oscuro](docs/screenshot_03_kn5_cressida_cad_dark.jpg) |
+### Built for real-world workflows
+- **Test-fit before 3D printing:** Print a true **1:1 paper template** (including multi-page tiled posters with cut marks & alignment crosshairs and a `50.0 mm` ruler verification bar) to test PCBs, bearings, or fasteners directly on paper before spending hours printing.
+- **STEP/STL to Layered DXF for CNC & Laser Cutting:** Export clean 1:1 **R2010 `.DXF`** files in millimeters with dedicated layers (`CONTORNOS`, `OCULTAS`, `EJES`, `COTAS`, `ROTULO`) and **true mathematical `CIRCLE` & `ARC` entities** ready for AutoCAD, LibreCAD, QCAD, LightBurn, or CAM software.
+- **Assembly Documentation & Technical School Standards:** Generate **exploded views**, **draggable numbered balloons**, **adaptive 1/2-column BOM tables**, **IRAM 4503 `Tecnico` technical lettering**, **ISO (1st-angle)** or **ANSI (3rd-angle)** projection symbols, **cross-sections (`A-A`)**, and editable **IRAM 4508** title blocks.
 
-| Pantalla inicial (arrastrar o hacer clic) | Ventana de Ajustes y Configuración (`⚙`) |
-| :---: | :---: |
-| ![Pantalla inicial](docs/screenshot_04_welcome_screen.png) | ![Ajustes y Configuración Cota3D](docs/screenshot_06_settings.png) |
-
-| Guía rápida y Acerca de (`?`) | Modo Comparar alineado lado a lado |
-| :---: | :---: |
-| ![Ayuda y Acerca de Cota3D](docs/screenshot_05_about_guide.png) | ![Modo Comparar](assets/help_comparar.png) |
-
-| Vista Explotada Smart + Globos numerados (Ensamble STEP) | Hoja 2 independiente: Ensamble 21 piezas + Tabla BOM |
-| :---: | :---: |
-| ![Vista Explotada Smart y Globos](docs/screenshot_07_exploded_xbox_case.jpg) | ![Hoja 2 Ensamble y Tabla BOM](docs/screenshot_08_assembly_sheet_bom.jpg) |
+<p align="center">
+  <img src="docs/screenshot_01_step_dark_iram.jpg" alt="Cota3D — 1:1 Technical Blueprint from STEP in Dark Mode with IRAM 4513 Dimensions" width="95%" />
+</p>
 
 ---
 
-## Características principales
+## Interface & Mode Gallery
 
-- **Novedades v1.5.0 – v1.5.1 (DXF 1:1 con capas, Tipografía `Tecnico` IRAM 4503, Cotas Angulares/Notas y Globos Arrastrables):**
-  - **Exportación `.DXF` 1:1 con capas (`ezdxf`):** genera archivos DXF **R2010** en milímetros reales con 5 capas estándar (**`CONTORNOS`**, **`OCULTAS`**, **`EJES`**, **`COTAS`**, **`ROTULO`**), entidades matemáticas reales **`CIRCLE`** / **`ARC`** sin polilíneas duplicadas listas para AutoCAD, LibreCAD, corte láser o CNC, y soporte separado `_Plano.dxf` / `_Ensamble.dxf`.
-  - **Tipografía técnica `Tecnico` (IRAM 4503, SIL OFL):** incluida de serie con sus **4 variantes seleccionables** (*Tecnico Fino*, *Tecnico Fino Inclinado 75°*, *Tecnico Grueso* y *Tecnico Grueso Inclinado*) además de *Monoespaciada (Consolas)*.
-  - **Cotas angulares (`∠`) en 4 clics con ubicación exterior:** `Vértice → Lado 1 → Lado 2 → Clic 4 afuera` para elegir el radio y volcar el arco al exterior del vértice (opuesto por el vértice) sin pisar la pieza, con *grip* verde arrastrable, líneas auxiliares limpias y flechas externas en arcos angostos.
-  - **Notas con flecha (`Nota` en 2 clics) y Líneas de centro automáticas (`+` IRAM 4502):** anotaciones técnicas editables y ejes trazo-punto automáticos en todos los agujeros detectados de las vistas ortográficas.
-  - **Globos numerados arrastrables directamente en el lienzo:** reubicá cualquier globo de la Vista Explotada con reanclaje automático de su línea guía, doble clic / clic medio / menú contextual para restaurar a automático, `Ctrl+Z`/`Ctrl+Y` y guardado en `.cota3d`.
-  - **Rótulo inteligente por pestaña y Tabla BOM adaptativa:** conserva datos globales (*autor*, *encabezado*, *revisor*) sin arrastrar títulos de piezas anteriores, y la tabla BOM se adapta automáticamente en **1 o 2 columnas** para ensambles largos sin truncar ítems.
-- **Ensambles STEP (`XCAFDoc`), Vista Explotada, Globos y Tabla BOM:**
-  - Lectura multi-pieza de ensambles `.STEP`/`.STP` preservando jerarquía, nombres de instancia/definición (con fallback a nombres de sólidos BREP), colores y transformaciones reales.
-  - Proyección de **Vista Explotada** en modo **`Automático (Smart)`**, **`Eje X/Y/Z`** o **`Radial 3D`** sobre base **Isométrica (ISO)** o **Caballera (45°)**, con separación `0–200 %`, trazas punteadas y **sombreado técnico 3D** opcional.
-  - **Globos numerados (`1, 2, 3...`)** arrastrables con enrutamiento inteligente anti-cruces y **Tabla BOM adaptativa** (1 o 2 columnas para ensambles largos, diálogo **`Editar Tabla BOM...`**, botón **`⚡ Solo Lámina de Ensamble`**) más modo **`Vista de ensamble en hoja aparte`** (`Hoja 1: Plano` + `Hoja 2: Ensamble` navegables y exportables juntos en PDF, DXF o impresión).
-- **Auto-actualizador integrado (GitHub Releases):**
-  - Verificación automática o manual de nuevas versiones desde *Acerca de / Ajustes*, descarga con validación **SHA-256** e instalación silenciosa con reinicio automático en Windows, Linux y macOS.
+| Light Mode + Classic Blueprint + Section `A-A` | High-Poly `.KN5` Mesh (907k triangles — Toyota Cressida RX60 '81) + HUD |
+| :---: | :---: |
+| ![Blueprint and Section A-A](docs/screenshot_02_blueprint_section_light.jpg) | ![Toyota Cressida KN5 in CAD Dark](docs/screenshot_03_kn5_cressida_cad_dark.jpg) |
 
-- **Soporte nativo de CAD y Mallas (sin FreeCAD instalado):**
-  - **CAD vectorial exacto:** `.STEP`, `.STP`, `.IGES`, `.IGS`, `.BREP` mediante OpenCASCADE (`cadquery-ocp`) con aristas visibles sólidas y ocultas punteadas matemáticas.
-  - **Mallas 3D de alto rendimiento:** `.STL` (binario/ASCII), `.OBJ`, `.3MF`, `.GLB` / `.GLTF` y `.KN5` (*Assetto Corsa*), con motor NumPy vectorizado multi-núcleo capaz de proyectar mallas de **900k+ triángulos** en segundos, filtro de ángulo de aristas editable (`°` + slider) y selector de piezas individuales.
-- **Proyecciones ortográficas reales y alineadas:**
-  - Norma **ISO (1er Diedro / IRAM 4501)** y **ANSI (3er Diedro)** con su **símbolo oficial de proyección** dibujado en vector dentro del rótulo.
-  - Planta, Frente, Perfiles (Derecho/Izquierdo), Inferior, Posterior, Isométrica y **Caballera (45° — IRAM 4540)** con acomodo automático en **2 fases estrictas** (bloque ortográfico compacto sin columnas fantasma primero, vistas secundarias en huecos libres después).
-  - Herramienta **`Mover vistas` estilo *Los Sims* (`Ctrl+Shift+V`)** para reubicar libremente *Isométrica*, *Caballera*, *Corte A-A* o todo el *Bloque Ortográfico en grupo* con validación en vivo **Verde / Rojo** (respeta márgenes, rótulo IRAM, barra de `50 mm` y cotas ancladas), doble clic para volver a automático y guardado por pestaña en `.cota3d`.
-  - Rotación rápida **`±90°` en X, Y, Z**, selector de eje vertical (`Z-up` / `Y-up`) y conversión de unidades de archivo (`mm`, `cm`, `m`, `in`).
-- **Acotación técnica completa (Norma IRAM 4513):**
-  - **Lineal en 3 clics (`Acotar`):** `Clic 1 (P1)` → `Clic 2 (P2)` → `Clic 3` para ubicar la cota afuera de la pieza con líneas auxiliares finas y flechas rellenas 4:1, manteniendo `Ctrl` para **OSNAP** (centros `⊙`, vértices `□`, aristas `◇`) y `Shift` para traba ortogonal `0°/90°`.
-  - **Diámetros (`Ø`) y Radios (`R`):** detección automática de agujeros, círculos y bordes redondeados (*fillets*) en modelos CAD y mallas, con clic derecho para alternar `Ø ↔ R` y brazo horizontal según IRAM 4513.
-  - **Ángulos (`∠` en 4 clics), Notas con flecha (`Nota`) y Líneas de centro (`+` IRAM 4502):** acotación angular con colocación exterior/interior libre, notas técnicas con punta de flecha y ejes trazo-punto automáticos en agujeros.
-  - **Edición directa y segura:** *grips* arrastrables para reubicar extremos o brazos, **anclaje automático a cada vista** (las cotas acompañan a su vista al activar Cortes `A-A` o cambiar la escala), **unidades globales o por cota** (`mm`, `cm`, `m`, `in`), historial **`Ctrl+Z` / `Ctrl+Y`** y borrado con **`Supr`**.
-- **Escala exacta 1:1 + Auto-Tiling multi-hoja:**
-  - Escalas `1:1`, `1:2`, `1:5`, `1:10`, `1:20`, `2:1` y **`Ajustar a 1 hoja`** con cálculo exacto y protección automática al abrir modelos a escala real (autos/aviones).
-  - Formatos **`A5`**, **`A4`**, **`A3`**, **`A2`**, **`A1`**, **`A0`**, **`Carta`**, **`Oficio`** y **`Tabloide`**.
-  - Mosaico continuo multi-hoja con solape configurable, líneas de corte punteadas, cruces de registro (`+`), caché LRU por viewport, una sola barra de calibración (`50.0 mm` en `A1`) y un solo rótulo abajo a la derecha.
-- **Cortes, Rótulo y Exportación:**
-  - **Cortes / Secciones (`CORTE A-A`)** en planos X, Y o Z con casilleros editables en **`%` y `mm` exactos** sincronizados con el slider.
-  - **Rótulo técnico editable** (Compacto `14 mm` o IRAM 4508 `22 mm`) con memoria automática entre sesiones, grosores IRAM 4502 configurables y calibración fina de impresora (`X%` / `Y%`).
-  - **Exportación e Impresión directa (`Ctrl+P`):** **PDF Vectorial 1:1** (600 DPI), **DXF 1:1 con capas**, **PNG 300 / 150 DPI** y **SVG Vectorial**.
-  - Interfaz moderna con **Modo Oscuro / Modo Claro**, panel lateral colapsable (`Ctrl+B`), HUD flotante (`Info / Coords`), recuadro inicial clickeable y guía rápida integrada (`?`).
-- **Proyectos editables por pestaña (`.cota3d`) + Autoguardado estilo Blender:**
-  - Guardá la pestaña activa (**`Guardar ▾`** / `Ctrl+S` / `Ctrl+Shift+S`) en un archivo **`.cota3d`** con ruta relativa + absoluta al modelo 3D, piezas activas, rotación, corte `A-A`, parámetros, rótulo y todas las cotas manuales (con relink guiado si moviste o renombraste el modelo 3D).
-  - **Autoguardado automático configurable** en *Ajustes → General e Interfaz* (activar/desactivar, intervalo en minutos de `1` a `60`, copias de respaldo en `autosave/` y opción de guardar también directo sobre `.cota3d` guardados).
-- **Ventana dedicada de Ajustes y Configuración (`⚙` / `Ctrl+,`):**
-  - **Aplicación instantánea por diferencia:** al guardar ajustes solo se actualiza el parámetro o subsistema cambiado sin recargar estilos ni caché innecesariamente.
-  - **6 secciones especializadas:** *General e Interfaz* (idioma **Español / English**, tema Oscuro / Claro / **Seguir al sistema**, **modo compacto**, autoguardado, confirmaciones y memoria de sesión), *Usabilidad y Lienzo* (sensibilidad de zoom, invertir rueda, botón de paneo, toggles de rueda lateral/clic medio, radio e imán OSNAP siempre activo, precisión de `0` a `3` decimales en cotas), *Atajos de teclado*, *Predeterminados de trabajo* (norma, papel, unidad, calibración fija, autor y encabezado), *Rendimiento y 3D* (calidad de vista previa, caché LRU de hojas, suavizado rápido y umbrales de modelos grandes/mallas) y *Diagnóstico y Respaldo* (nivel/tamaño/retención de logs y exportar/importar `config.json`).
-- **Indicadores de parámetros modificados, buscador e íconos vectoriales:**
-  - **Buscador de propiedades tipo Orca Slicer (`Ctrl+F`):** filtrá cualquier parámetro por nombre o palabra clave sin importar tildes; al elegirlo, expande su bloque, hace scroll automático y parpadea para ubicarlo al instante.
-  - Íconos vectoriales HiDPI nítidos en encabezados y cada parámetro modificado en **naranja** junto a su flecha de restaurar, **clic medio en el encabezado de cualquier sección** para restaurar toda la sección entera a valores de fábrica, más protección de rueda lateral.
-- **Atajos de teclado de fábrica y personalizables:**
-  - **31 acciones mapeables** (abrir, guardar `Ctrl+S` / `Ctrl+Shift+S`, imprimir, exportar PDF/DXF/PNG/SVG, zoom `Ctrl++` / `Ctrl+-` / `Ctrl+0`, ajustar vista, **Mover vistas `Ctrl+Shift+V`**, **Deshacer/Rehacer global `Ctrl+Z` / `Ctrl+Y`** para parámetros, vistas, globos y cotas, nueva/duplicar/cerrar pestaña, comparar, acotar, buscar, Ajustes `Ctrl+,`, tema y más) editables en vivo desde **Ajustes (`⚙`) → Atajos de teclado** con buscador, detección de conflictos y guardado automático.
-- **Espacio de trabajo Multitab y Modo Comparar alineado:**
-  - Múltiples pestañas dentro del proyecto con **botón `+` estilo navegador pegado a la última pestaña** (`Ctrl+T`), `⧉ Duplicar` compartiendo el modelo 3D sin duplicar RAM y doble clic para renombrar.
-  - **Comparar lado a lado** con barra superior única (`A vs B`), **planos A y B perfectamente alineados horizontal y verticalmente** (`Alinear ambos`), **zoom y paneo sincronizados** más tabla en vivo con diferencias (`Δ mm` y `%`) de dimensiones y cotas manuales.
+| Exploded View (Smart Auto) + Numbered Balloons | Independent Sheet 2: 21-Part Assembly + BOM Table |
+| :---: | :---: |
+| ![Smart Exploded View & Balloons](docs/screenshot_07_exploded_xbox_case.jpg) | ![Sheet 2 Assembly & BOM](docs/screenshot_08_assembly_sheet_bom.jpg) |
+
+| Welcome Drop Zone | Settings & Preferences (`⚙`) |
+| :---: | :---: |
+| ![Welcome Screen](docs/screenshot_04_welcome_screen.png) | ![Settings Dialog](docs/screenshot_06_settings.png) |
+
+| Quick Guide & About (`?`) | Side-by-Side Aligned Compare Mode |
+| :---: | :---: |
+| ![About & Quick Guide](docs/screenshot_05_about_guide.png) | ![Compare Mode](assets/help_comparar.png) |
 
 ---
 
-## Descarga rápida (sin instalar Python)
+## Key Features
 
-Andá a la sección **[Releases](../../releases)** y bajá la versión para tu sistema:
-- **Windows (Instalador):** `Instalar_Cota3D_v1.5.1.exe`
-- **Windows (Portable):** `Cota3D_v1.5.1_Portable_Win64.zip` *(descomprimir y ejecutar `Cota3D.exe`)*
-- **Linux x86_64 (Portable — Debian, Ubuntu, Bazzite, Fedora, Arch):** `Cota3D_v1.5.1_Linux_x64.tar.gz` *(descomprimir y correr `./instalar_icono.sh` para agregar el ícono al menú)*
-- **macOS Apple Silicon (M1 / M2 / M3 / M4):** `Cota3D_v1.5.1_macOS_AppleSilicon.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
-- **macOS Intel (x86_64):** `Cota3D_v1.5.1_macOS_Intel.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
-
-> **Nota para macOS:** Al no contar con firma paga/notarización de Apple Developer, la primera vez podés abrirla con **Clic derecho → Abrir → Abrir**, o ejecutando en Terminal: `xattr -cr /Applications/Cota3D.app`.
+- **1:1 Layered `.DXF` Export (`ezdxf`) for CAD, Laser & CNC (v1.5.0–v1.5.1):**
+  - Exports **DXF R2010** in exact millimeters (`$MEASUREMENT=1`, `$INSUNITS=4`) organized into 5 CAD layers: **`CONTORNOS`** (visible outlines), **`OCULTAS`** (dashed hidden edges), **`EJES`** (centerlines & trails), **`COTAS`** (dimensions & notes), and **`ROTULO`** (border, title block, balloons & BOM).
+  - Emits **true mathematical `CIRCLE` and `ARC` entities** on orthographic & section views with automatic deduplication of segmented polylines.
+  - Supports multi-sheet export (`_Plano.dxf` + `_Ensamble.dxf`) when **Assembly View on Separate Sheet** is active.
+- **Bundled `Tecnico` Technical Font (IRAM 4503, SIL OFL):**
+  - Ships with all **4 variants of `Tecnico`** (*Regular / Fino*, *Italic 75° / Fino Inclinado*, *Bold / Grueso*, and *Bold Italic / Grueso Inclinado*) plus *Monospace (Consolas / DejaVu Sans Mono)*, selectable live for dimensions, title blocks, balloons, and BOM tables.
+- **Complete Technical Dimensioning & Annotations (IRAM 4513 / ISO / ANSI):**
+  - **Linear 3-click (`Acotar`):** `Click 1 (P1)` → `Click 2 (P2)` → `Click 3` to pull the dimension line outside the part with fine extension lines, 4:1 filled arrowheads, `Ctrl` **OSNAP** (hole centers `⊙`, vertices `□`, edges `◇`), and `Shift` `0°/90°` lock.
+  - **Diameter (`Ø`) & Radius (`R`):** Automatic circle, hole, and fillet arc detection on both CAD and mesh views; right-click toggles `Ø ↔ R`.
+  - **Angular (`∠` in 4 clicks):** `Vertex → Arm 1 → Arm 2 → Click 4` to freely place the arc radius outside the part or flip it to the exterior vertical-angle quadrant with clean extension lines and a draggable green grip.
+  - **Leader Notes (`Nota` in 2 clicks) & Automatic Hole Centerlines (`+` IRAM 4502):** Editable callout notes with arrowheads and automatic dash-dot centerlines through detected orthographic holes.
+  - **View-anchored & Editable:** Draggable grips, per-dimension or global units (`mm`, `cm`, `m`, `in`), precision (`0–3` decimals), and automatic reflow when changing scale or toggling cross-sections.
+- **Multi-Part STEP Assemblies (`XCAFDoc`), Exploded View, Draggable Balloons & BOM:**
+  - Reads multi-part `.STEP`/`.STP` assemblies preserving hierarchy, part names (with `MANIFOLD_SOLID_BREP` fallback), colors, and transforms.
+  - **Exploded View** in **`Smart Auto`**, **`X / Y / Z Axis`**, or **`3D Radial`** modes over **Isometric** or **Cavalier (45°)** base views, with `0–200%` separation, dotted trajectory trails, and optional **3D technical flat shading**.
+  - **Draggable Numbered Balloons (`1, 2, 3...`):** Drag any balloon directly on the canvas with automatic leader re-anchoring, double-click / middle-click / context menu reset to auto, Undo/Redo, and `.cota3d` persistence.
+  - **Adaptive BOM Table & Separate Assembly Sheet:** Automatically scales row height and splits into **2 columns** for large assemblies without truncating items, includes **`Edit BOM...`** & **`Assembly Sheet Only`**, and supports **Sheet 1 (Orthographic Plan) + Sheet 2 (Assembly + BOM)** inside the same tab, exported together to PDF, DXF, PNG, or Print.
+- **Native CAD & High-Performance Mesh Engine (No FreeCAD required):**
+  - **Exact CAD HLR:** `.STEP`, `.STP`, `.IGES`, `.IGS`, `.BREP` via OpenCASCADE (`cadquery-ocp`) with exact visible and dashed hidden lines.
+  - **Vectorized NumPy Mesh Engine:** `.STL` (binary/ASCII), `.OBJ`, `.3MF`, `.GLB`/`.GLTF`, and `.KN5` (*Assetto Corsa*), capable of projecting **900k+ triangles** in seconds with adjustable crease angle (`°`) and per-part visibility toggles.
+- **2-Phase Orthographic Layout, Sims-Style `Move Views` & True 1:1 Multi-Page Tiling:**
+  - Strict 2-phase layout (compact aligned ISO/ANSI orthographic block first; Isometric, Cavalier 45°, and Section `A-A` placed in free pockets).
+  - Interactive **`Move Views` (`Ctrl+Shift+V`)** with live green/red collision validation, multi-select (`Ctrl+Click` or marquee box), and smart auto-reflow.
+  - Scales `1:1`, `1:2`, `1:5`, `1:10`, `1:20`, `2:1`, and `Fit to 1 Sheet` across **`A5`–`A0`**, **`Letter`**, **`Legal`**, and **`Tabloid`** with seamless multi-page tiling, overlap margins, cut lines, registration crosshairs (`+`), and printer `X% / Y%` calibration.
+- **Multitab Workspace, Side-by-Side Compare, `.cota3d` Projects & Auto-Updater:**
+  - Browser-style tabs (`Ctrl+T`, duplicate without duplicating mesh RAM), synchronized **Side-by-Side Compare** (`Δ mm` & `%` table), per-tab **`.cota3d`** editable project files, Blender-style configurable autosave, **50-step unified Undo/Redo (`Ctrl+Z`/`Ctrl+Y`)**, **English / Spanish UI**, Dark / Light / System themes, **31 customizable hotkeys**, and built-in **GitHub Releases Auto-Updater** with SHA-256 verification.
 
 ---
 
-## Ejecutar o compilar desde el código fuente
+## Quick Download (No Python Required)
 
-### Requisitos
-- Python 3.11 o 3.12 (`pip install -r requirements.txt`)
+Go to **[Releases](../../releases)** and download the latest build (`v1.5.1`) for your OS:
+
+| Platform | Package | Notes |
+| :--- | :--- | :--- |
+| **Windows x64 (Installer)** | `Instalar_Cota3D_v1.5.1.exe` | Standard Windows installer (no admin required) |
+| **Windows x64 (Portable)** | `Cota3D_v1.5.1_Portable_Win64.zip` | Unzip and run `Cota3D.exe` |
+| **Linux x86_64 (Portable)** | `Cota3D_v1.5.1_Linux_x64.tar.gz` | Works on Debian, Ubuntu, **Bazzite**, Fedora, Arch; run `./instalar_icono.sh` for menu shortcut |
+| **macOS Apple Silicon** | `Cota3D_v1.5.1_macOS_AppleSilicon.dmg` | M1 / M2 / M3 / M4 — drag `Cota3D.app` to Applications |
+| **macOS Intel (x86_64)** | `Cota3D_v1.5.1_macOS_Intel.dmg` | Drag `Cota3D.app` to Applications |
+
+> **macOS note:** Because the app is not notarized with a paid Apple Developer certificate, on first launch use **Right-click → Open → Open**, or run `xattr -cr /Applications/Cota3D.app` in Terminal.
+
+---
+
+## Run or Build from Source
+
+### Requirements
+- Python 3.11 or 3.12 (`pip install -r requirements.txt`)
 
 ### Windows
 ```bat
@@ -129,44 +115,50 @@ python -m venv .build_venv
 .build_venv\Scripts\pip install -r requirements.txt pyinstaller
 .build_venv\Scripts\python app.py
 ```
-Para compilar el ejecutable portable y el instalador (con Inno Setup 6):
+Build portable ZIP + Inno Setup installer:
 ```bat
 Compilar_Todo.bat
 ```
 
 ### Linux (Debian / Ubuntu / Bazzite / Fedora)
-En Debian/Ubuntu instalar primero las librerías base de Qt si no están presentes:
+On Debian/Ubuntu, install base Qt/OpenGL libraries if missing:
 ```bash
 sudo apt install -y python3-venv libgl1 libegl1 libxkbcommon0 libxcb-cursor0
 ```
-Luego instalar en espacio de usuario (sin `sudo`, ideal también para sistemas inmutables como **Bazzite**):
+User-space install (no `sudo`, works on immutable distros like **Bazzite**):
 ```bash
 chmod +x instalar_linux.sh
 ./instalar_linux.sh
 ```
-O compilar el paquete portable `.tar.gz`:
+Or build the standalone `.tar.gz` bundle:
 ```bash
 chmod +x compilar_linux.sh
 ./compilar_linux.sh
 ```
 
-### macOS (Apple Silicon y Intel)
+### macOS (Apple Silicon & Intel)
 ```bash
 python3 -m venv .build_venv_macos
 .build_venv_macos/bin/pip install -r requirements.txt pyinstaller
 .build_venv_macos/bin/python app.py
 ```
-O compilar la app `.app` y el instalador `.dmg`:
+Or build `.app` + `.dmg`:
 ```bash
 chmod +x compilar_macos.sh
 ./compilar_macos.sh
 ```
 
+### Run Unit Tests
+```bash
+python -m unittest discover -s tests -v
+```
+
 ---
 
-## Créditos
+## Credits
 
-- **Idea original, diseño de producto, pruebas y dirección técnica:** **MBMR 3D Works (Rodrigo Gelso)**
-- **Arquitectura, desarrollo e ingeniería de software:** **Gemini (Antigravity)** — diseño e implementación del motor de proyección 3D/HLR multipieza (CAD y mallas), sistema interactivo de acotación con OSNAP, exportación vectorial 1:1 e impresión multi-hoja, interfaz de usuario PySide6, sistema de logs/diagnóstico y pipelines de compilación multiplataforma (Windows, Linux y macOS).
+- **Original concept, product design, testing & technical direction:** **MBMR 3D Works (Rodrigo Gelso)**
+- **Architecture, software engineering & cross-platform pipelines:** **Gemini (Antigravity)**
+- **Bundled technical font:** **Tecnico** by Cristhian Gómez (SIL Open Font License 1.1, IRAM 4503 inspired)
 
-Publicado bajo licencia **MIT**.
+Released under the **MIT License**.
