@@ -44,9 +44,20 @@ Ideal para:
 | :---: | :---: |
 | ![Ayuda y Acerca de Cota3D](docs/screenshot_05_about_guide.png) | ![Modo Comparar](assets/help_comparar.png) |
 
+| Vista Explotada Smart + Globos numerados (Ensamble STEP) | Hoja 2 independiente: Ensamble 21 piezas + Tabla BOM |
+| :---: | :---: |
+| ![Vista Explotada Smart y Globos](docs/screenshot_07_exploded_xbox_case.jpg) | ![Hoja 2 Ensamble y Tabla BOM](docs/screenshot_08_assembly_sheet_bom.jpg) |
+
 ---
 
 ## Características principales
+
+- **Ensambles STEP (`XCAFDoc`), Vista Explotada, Globos y Tabla BOM (v1.4.0):**
+  - Lectura multi-pieza de ensambles `.STEP`/`.STP` preservando jerarquía, nombres de instancia/definición, colores y transformaciones reales.
+  - Proyección de **Vista Explotada** en modo **`Automático (Smart)`**, **`Eje X/Y/Z`** o **`Radial 3D`** sobre base **Isométrica (ISO)** o **Caballera (45°)**, con separación `0–200 %`, trazas punteadas y **sombreado técnico 3D** opcional.
+  - **Globos numerados (`1, 2, 3...`)** con enrutamiento inteligente anti-cruces y **Tabla BOM automática** editable (**`Editar Tabla BOM...`**, botón **`⚡ Solo Lámina de Ensamble`**) más modo **`Vista de ensamble en hoja aparte`** (`Hoja 1: Plano` + `Hoja 2: Ensamble` navegables y exportables juntos en PDF/impresión).
+- **Auto-actualizador integrado (GitHub Releases):**
+  - Verificación automática o manual de nuevas versiones desde *Acerca de / Ajustes*, descarga con validación **SHA-256** e instalación silenciosa con reinicio automático en Windows, Linux y macOS.
 
 - **Soporte nativo de CAD y Mallas (sin FreeCAD instalado):**
   - **CAD vectorial exacto:** `.STEP`, `.STP`, `.IGES`, `.IGS`, `.BREP` mediante OpenCASCADE (`cadquery-ocp`) con aristas visibles sólidas y ocultas punteadas matemáticas.
