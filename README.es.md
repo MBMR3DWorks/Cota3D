@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="assets/logo_256.png" alt="Cota3D Logo" width="110" />
+  <img src="docs/social_preview.png" alt="Cota3D — Planos técnicos 1:1, Vista Explotada + BOM y DXF con capas" width="100%" />
 </p>
-
-<h1 align="center">Cota3D</h1>
 
 <p align="center">
   <a href="README.md"><strong>🇬🇧 English</strong></a>
