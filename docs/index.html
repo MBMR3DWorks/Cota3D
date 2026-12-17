@@ -273,7 +273,7 @@
         </div>
 
         <div class="hero-banner">
-          <img src="social_preview.png" alt="Cota3D Interface Preview" />
+          <img id="heroBannerImg" src="social_preview.png" alt="Cota3D Interface Preview" />
         </div>
       </div>
     </section>
@@ -478,6 +478,40 @@
     (function () {
       let lang = (navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en";
       const btn = document.getElementById("langToggle");
+      const heroImg = document.getElementById("heroBannerImg");
+      const primaryDl = document.getElementById("primaryDl");
+
+      // Detect visitor OS for 1-click primary download button
+      const ua = (navigator.userAgent || "").toLowerCase();
+      const plat = (navigator.platform || "").toLowerCase();
+      const baseRel = "https://github.com/MBMR3DWorks/Cota3D/releases/download/v1.5.1/";
+      let osInfo = {
+        href: "#download",
+        en: "⬇ Download Cota3D v1.5.1",
+        es: "⬇ Descargar Cota3D v1.5.1",
+      };
+      if (ua.includes("win") || plat.includes("win")) {
+        osInfo = {
+          href: baseRel + "Instalar_Cota3D_v1.5.1.exe",
+          en: "⬇ Download for Windows (.exe)",
+          es: "⬇ Descargar para Windows (.exe)",
+        };
+      } else if (ua.includes("linux") && !ua.includes("android")) {
+        osInfo = {
+          href: baseRel + "Cota3D_v1.5.1_Linux_x64.tar.gz",
+          en: "⬇ Download for Linux x64 (.tar.gz)",
+          es: "⬇ Descargar para Linux x64 (.tar.gz)",
+        };
+      } else if (ua.includes("mac") || plat.includes("mac")) {
+        osInfo = {
+          href: baseRel + "Cota3D_v1.5.1_macOS_AppleSilicon.dmg",
+          en: "⬇ Download for macOS (.dmg)",
+          es: "⬇ Descargar para macOS (.dmg)",
+        };
+      }
+      primaryDl.href = osInfo.href;
+      primaryDl.setAttribute("data-en", osInfo.en);
+      primaryDl.setAttribute("data-es", osInfo.es);
 
       function applyLang(l) {
         lang = l;
@@ -485,6 +519,9 @@
         document.querySelectorAll("[data-en]").forEach(el => {
           el.textContent = el.getAttribute(l === "es" ? "data-es" : "data-en");
         });
+        if (heroImg) {
+          heroImg.src = l === "es" ? "social_preview_es.png" : "social_preview.png";
+        }
         btn.textContent = l === "es" ? "🇬🇧 English" : "🇪🇸 Español";
       }
 

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/social_preview.png" alt="Cota3D — Planos técnicos 1:1, Vista Explotada + BOM y DXF con capas" width="100%" />
+  <img src="docs/social_preview_es.png" alt="Cota3D — Planos técnicos 1:1, Vista Explotada + BOM y DXF con capas" width="100%" />
 </p>
 
 <p align="center">
