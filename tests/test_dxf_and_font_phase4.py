@@ -22,7 +22,7 @@ from dxf_exporter import (
 )
 from engine import BomEntry, PartAnchor2D, ProjectedView
 from layout import BlueprintConfig, BlueprintLayout, CustomDimension, PlacedView, SheetTile
-from renderer import ensure_technical_fonts_loaded, resolve_blueprint_font_family
+from renderer import ensure_technical_fonts_loaded, resolve_blueprint_font_family, resolve_blueprint_font_style
 
 
 class TestDxfAndFontPhase4(unittest.TestCase):
@@ -40,6 +40,10 @@ class TestDxfAndFontPhase4(unittest.TestCase):
 
         fam_tech = resolve_blueprint_font_family("tecnico")
         self.assertIn("tecnico", fam_tech.lower())
+        self.assertEqual(resolve_blueprint_font_style("tecnico", False)[1:], (False, False))
+        self.assertEqual(resolve_blueprint_font_style("tecnico_italic", False)[1:], (False, True))
+        self.assertEqual(resolve_blueprint_font_style("tecnico_bold", False)[1:], (True, False))
+        self.assertEqual(resolve_blueprint_font_style("tecnico_bold_italic", False)[1:], (True, True))
 
     def test_mainwindow_font_selector(self):
         with tempfile.TemporaryDirectory() as tmpd:
@@ -49,10 +53,11 @@ class TestDxfAndFontPhase4(unittest.TestCase):
             app_mod.AUTOSAVE_DIR = os.path.join(tmpd, "autosave")
 
             win = app_mod.MainWindow()
-            self.assertEqual(win.cmb_font.currentIndex(), 0)
-            self.assertEqual(win._read_config().blueprint_font, "tecnico")
-            win.cmb_font.setCurrentIndex(1)
-            self.assertEqual(win._read_config().blueprint_font, "mono")
+            self.assertEqual(win.cmb_font.count(), 5)
+            expected = ["tecnico", "tecnico_italic", "tecnico_bold", "tecnico_bold_italic", "mono"]
+            for idx, exp in enumerate(expected):
+                win.cmb_font.setCurrentIndex(idx)
+                self.assertEqual(win._read_config().blueprint_font, exp)
             win.close()
 
     def test_export_dxf_layers_circles_arcs_dims_and_no_duplicates(self):

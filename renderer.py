@@ -198,6 +198,19 @@ def resolve_blueprint_font_family(font_pref: str = "tecnico") -> str:
     return "Consolas" if sys.platform.startswith("win") else "DejaVu Sans Mono"
 
 
+def resolve_blueprint_font_style(font_pref: str = "tecnico", base_bold: bool = False) -> Tuple[str, bool, bool]:
+    """Return (family, is_bold, is_italic) for all Tecnico IRAM 4503 variants and monospace."""
+    pref = str(font_pref or "tecnico").lower()
+    fam = resolve_blueprint_font_family(pref)
+    if pref == "tecnico_italic":
+        return fam, bool(base_bold), True
+    if pref == "tecnico_bold":
+        return fam, True, False
+    if pref == "tecnico_bold_italic":
+        return fam, True, True
+    return fam, bool(base_bold), False
+
+
 def _draw_text_mm(
     p: QPainter,
     x: float,
@@ -218,11 +231,12 @@ def _draw_text_mm(
     p.setPen(color)
     base_px = 100
     pref = _ACTIVE_BLUEPRINT_FONT_PREF
-    fam = resolve_blueprint_font_family(pref)
+    fam, is_bold, is_italic = resolve_blueprint_font_style(pref, base_bold=bold)
     f = QFont(fam)
     f.setStyleHint(QFont.TypeWriter if pref == "mono" or fam in ("Consolas", "DejaVu Sans Mono") else QFont.SansSerif)
     f.setPixelSize(base_px)
-    f.setBold(bold)
+    f.setBold(is_bold)
+    f.setItalic(is_italic)
 
     fm = QFontMetricsF(f)
     cap_h = float(fm.capHeight()) if hasattr(fm, "capHeight") else 72.0
@@ -1253,25 +1267,41 @@ def _draw_angle_dim(
         return
 
     r_arc = max(4.0, float(getattr(cd, "radius_mm", 0.0) or 12.0))
-    cross = u1x * u2y - u1y * u2x
-    qt_start_deg = math.degrees(math.atan2(-u1y, u1x))
+    sgn = -1.0 if float(getattr(cd, "offset_mm", 0.0)) < 0.0 else 1.0
+    a1x, a1y = sgn * u1x, sgn * u1y
+    a2x, a2y = sgn * u2x, sgn * u2y
+
+    cross = a1x * a2y - a1y * a2x
+    qt_start_deg = math.degrees(math.atan2(-a1y, a1x))
     qt_span_deg = ang_deg if cross < 0.0 else -ang_deg
 
-    ax1, ay1 = vx + u1x * r_arc, vy + u1y * r_arc
-    ax2, ay2 = vx + u2x * r_arc, vy + u2y * r_arc
+    ax1, ay1 = vx + a1x * r_arc, vy + a1y * r_arc
+    ax2, ay2 = vx + a2x * r_arc, vy + a2y * r_arc
 
     p.save()
     ext_col = QColor(color)
     ext_col.setAlpha(185)
     p.setPen(QPen(ext_col, max(0.14, cfg.dim_width_mm * 0.65), Qt.SolidLine))
     over = 1.8
-    e1_start = min(l1, r_arc) * 0.2 if l1 < r_arc else 0.0
-    p.drawLine(QPointF(cd.x2, cd.y2), QPointF(vx + u1x * (max(l1, r_arc) + over), vy + u1y * (max(l1, r_arc) + over)))
-    p.drawLine(QPointF(cd.x3, cd.y3), QPointF(vx + u2x * (max(l2, r_arc) + over), vy + u2y * (max(l2, r_arc) + over)))
-    if l1 < r_arc:
-        p.drawLine(QPointF(vx + u1x * e1_start, vy + u1y * e1_start), QPointF(ax1 + u1x * over, ay1 + u1y * over))
-    if l2 < r_arc:
-        p.drawLine(QPointF(vx + u2x * e1_start, vy + u2y * e1_start), QPointF(ax2 + u2x * over, ay2 + u2y * over))
+    if sgn < 0.0:
+        # Exterior vertical-angle quadrant: project thin extension lines cleanly outside the vertex
+        gap = min(1.0, r_arc * 0.2)
+        p.drawLine(QPointF(vx + a1x * gap, vy + a1y * gap), QPointF(vx + a1x * (r_arc + over), vy + a1y * (r_arc + over)))
+        p.drawLine(QPointF(vx + a2x * gap, vy + a2y * gap), QPointF(vx + a2x * (r_arc + over), vy + a2y * (r_arc + over)))
+    else:
+        for ax_u, ay_u, arm_l in ((a1x, a1y, l1), (a2x, a2y, l2)):
+            if r_arc > arm_l + 0.8:
+                gap = min(1.0, (r_arc - arm_l) * 0.35)
+                p.drawLine(
+                    QPointF(vx + ax_u * (arm_l + gap), vy + ay_u * (arm_l + gap)),
+                    QPointF(vx + ax_u * (r_arc + over), vy + ay_u * (r_arc + over)),
+                )
+            else:
+                s0 = max(1.0, r_arc - 1.5)
+                p.drawLine(
+                    QPointF(vx + ax_u * s0, vy + ay_u * s0),
+                    QPointF(vx + ax_u * (r_arc + over), vy + ay_u * (r_arc + over)),
+                )
 
     p.setPen(QPen(color, max(0.22, cfg.dim_width_mm), Qt.SolidLine))
     p.setBrush(Qt.NoBrush)
@@ -1284,24 +1314,30 @@ def _draw_angle_dim(
     aw = max(1.6, 2.0 * (cfg.dim_width_mm / 0.22) ** 0.4)
     ah = aw * 0.22
     if cross < 0.0:
-        t1x, t1y = u1y, -u1x
-        t2x, t2y = -u2y, u2x
+        t1x, t1y = a1y, -a1x
+        t2x, t2y = -a2y, a2x
     else:
-        t1x, t1y = -u1y, u1x
-        t2x, t2y = u2y, -u2x
-    _draw_filled_arrow(p, ax1, ay1, t1x, t1y, aw, ah, color)
-    _draw_filled_arrow(p, ax2, ay2, t2x, t2y, aw, ah, color)
+        t1x, t1y = -a1y, a1x
+        t2x, t2y = a2y, -a2x
+    arc_len = r_arc * math.radians(ang_deg)
+    if arc_len >= aw * 3.2:
+        _draw_filled_arrow(p, ax1, ay1, t1x, t1y, aw, ah, color)
+        _draw_filled_arrow(p, ax2, ay2, t2x, t2y, aw, ah, color)
+    else:
+        # Tight angle arc: external arrows pointing cleanly inward at arc endpoints
+        _draw_filled_arrow(p, ax1, ay1, -t1x, -t1y, aw, ah, color)
+        _draw_filled_arrow(p, ax2, ay2, -t2x, -t2y, aw, ah, color)
 
-    mx, my = u1x + u2x, u1y + u2y
+    mx, my = a1x + a2x, a1y + a2y
     mn = math.hypot(mx, my)
     if mn > 1e-4:
         umx, umy = mx / mn, my / mn
     else:
-        umx, umy = (-u1y, u1x) if cross >= 0.0 else (u1y, -u1x)
+        umx, umy = (-a1y, a1x) if cross >= 0.0 else (a1y, -a1x)
 
     val_deg = cd.dist_mm if cd.dist_mm > 0.0 else ang_deg
     txt = cd.label.strip() if cd.label.strip() else f"{val_deg:.1f}°"
-    lbl_r = r_arc + cfg.dim_text_mm * 0.95
+    lbl_r = r_arc + cfg.dim_text_mm * 1.45
     _draw_text_mm(
         p,
         vx + umx * lbl_r,

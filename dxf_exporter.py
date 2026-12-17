@@ -491,29 +491,42 @@ def _emit_custom_dim(
         if ang_deg < 0.2:
             return
         r_arc = max(4.0, float(getattr(cd, "radius_mm", 0.0) or 12.0))
+        sgn = -1.0 if float(getattr(cd, "offset_mm", 0.0)) < 0.0 else 1.0
+        a1x, a1y = sgn * u1x, sgn * u1y
+        a2x, a2y = sgn * u2x, sgn * u2y
         over = 1.8
         v_dxf = _canvas_to_dxf(vx, vy, layout, tile)
-        msp.add_line(
-            _canvas_to_dxf(cd.x2, cd.y2, layout, tile),
-            _canvas_to_dxf(vx + u1x * (max(l1, r_arc) + over), vy + u1y * (max(l1, r_arc) + over), layout, tile),
-            dxfattribs={"layer": LAYER_COTAS},
-        )
-        msp.add_line(
-            _canvas_to_dxf(cd.x3, cd.y3, layout, tile),
-            _canvas_to_dxf(vx + u2x * (max(l2, r_arc) + over), vy + u2y * (max(l2, r_arc) + over), layout, tile),
-            dxfattribs={"layer": LAYER_COTAS},
-        )
-        a1 = math.degrees(math.atan2(-u1y, u1x)) % 360.0
-        a2 = math.degrees(math.atan2(-u2y, u2x)) % 360.0
+        if sgn < 0.0:
+            gap = min(1.0, r_arc * 0.2)
+            msp.add_line(
+                _canvas_to_dxf(vx + a1x * gap, vy + a1y * gap, layout, tile),
+                _canvas_to_dxf(vx + a1x * (r_arc + over), vy + a1y * (r_arc + over), layout, tile),
+                dxfattribs={"layer": LAYER_COTAS},
+            )
+            msp.add_line(
+                _canvas_to_dxf(vx + a2x * gap, vy + a2y * gap, layout, tile),
+                _canvas_to_dxf(vx + a2x * (r_arc + over), vy + a2y * (r_arc + over), layout, tile),
+                dxfattribs={"layer": LAYER_COTAS},
+            )
+        else:
+            for ax_u, ay_u, arm_l in ((a1x, a1y, l1), (a2x, a2y, l2)):
+                s0 = (arm_l + min(1.0, (r_arc - arm_l) * 0.35)) if r_arc > arm_l + 0.8 else max(1.0, r_arc - 1.5)
+                msp.add_line(
+                    _canvas_to_dxf(vx + ax_u * s0, vy + ay_u * s0, layout, tile),
+                    _canvas_to_dxf(vx + ax_u * (r_arc + over), vy + ay_u * (r_arc + over), layout, tile),
+                    dxfattribs={"layer": LAYER_COTAS},
+                )
+        a1 = math.degrees(math.atan2(-a1y, a1x)) % 360.0
+        a2 = math.degrees(math.atan2(-a2y, a2x)) % 360.0
         if (a2 - a1) % 360.0 <= 180.0:
             s_deg, e_deg = a1, a2
         else:
             s_deg, e_deg = a2, a1
         msp.add_arc(v_dxf, radius=r_arc, start_angle=s_deg, end_angle=e_deg, dxfattribs={"layer": LAYER_COTAS})
-        mx, my = u1x + u2x, u1y + u2y
+        mx, my = a1x + a2x, a1y + a2y
         mn = math.hypot(mx, my)
-        umx, umy = (mx / mn, my / mn) if mn > 1e-4 else (-u1y, u1x)
-        r_txt = r_arc + cfg.dim_text_mm * 1.15
+        umx, umy = (mx / mn, my / mn) if mn > 1e-4 else (-a1y, a1x)
+        r_txt = r_arc + cfg.dim_text_mm * 1.45
         tpt = _canvas_to_dxf(vx + umx * r_txt, vy + umy * r_txt, layout, tile)
         txt = cd.label.strip() if cd.label.strip() else f"{ang_deg:.1f}°"
         _add_text(msp, tpt[0], tpt[1], txt, cfg.dim_text_mm, LAYER_COTAS)

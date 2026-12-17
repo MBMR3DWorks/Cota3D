@@ -988,7 +988,7 @@ class MainWindow(QMainWindow):
             self.cmb_tb_style.setCurrentIndex(tb_idx)
             self.title_block.style = "iram" if tb_idx == 1 else "compact"
             self.cmb_theme.setCurrentIndex(int(prefs.get("theme", 0)))
-            self.cmb_font.setCurrentIndex(max(0, min(1, int(prefs.get("blueprint_font", 0)))))
+            self.cmb_font.setCurrentIndex(max(0, min(4, int(prefs.get("blueprint_font", 0)))))
             self.spn_grid_step.setValue(float(prefs.get("grid_step", 10.0)))
             self.chk_grid.setChecked(bool(prefs.get("show_grid", True)))
             self.chk_hidden.setChecked(bool(prefs.get("show_hidden", True)))
@@ -1932,8 +1932,14 @@ class MainWindow(QMainWindow):
         )
 
         self.cmb_font = QComboBox()
-        self.cmb_font.addItems(["Tecnico (IRAM 4503)", "Monoespaciada (Consolas)"])
-        self.cmb_font.setToolTip("Tipografía técnica para cotas, rótulo y anotaciones (colocá Tecnico .ttf en assets/fonts/ si falta).")
+        self.cmb_font.addItems([
+            "Tecnico Fino (IRAM 4503)",
+            "Tecnico Fino Inclinado (IRAM 75°)",
+            "Tecnico Grueso (Negrita)",
+            "Tecnico Grueso Inclinado",
+            "Monoespaciada (Consolas)",
+        ])
+        self.cmb_font.setToolTip("Tipografía técnica IRAM 4503 (Fino, Inclinado 75°, Grueso o Grueso Inclinado) o monoespaciada.")
         self.cmb_font.currentIndexChanged.connect(lambda _=0: self._rebuild_layout_only())
         self._bind_grid_param(
             "style", lay_style, 12, QLabel("Tipografía:"), self.cmb_font,
@@ -2640,7 +2646,7 @@ class MainWindow(QMainWindow):
             show_centerlines=bool(p.get("show_centerlines", True)),
             show_calibration=bool(p.get("show_cal", True)),
             theme=theme,
-            blueprint_font=("mono" if int(p.get("blueprint_font", 0)) == 1 else "tecnico"),
+            blueprint_font=["tecnico", "tecnico_italic", "tecnico_bold", "tecnico_bold_italic", "mono"][max(0, min(4, int(p.get("blueprint_font", 0))))],
             vis_width_mm=float(p.get("vis_w", 0.35)),
             hid_width_mm=float(p.get("hid_w", 0.18)),
             dim_width_mm=float(p.get("dim_w", 0.22)),
@@ -4177,7 +4183,7 @@ class MainWindow(QMainWindow):
             self._uncheck_other_canvas_tools(self.btn_angle)
         self.canvas.set_angle_mode(checked)
         if checked:
-            self._set_status("Acotar Ángulo (∠): Clic 1 (Vértice) → Clic 2 (Brazo 1) → Clic 3 (Brazo 2). Ctrl=imán, Shift=0°/90°, Esc=cancelar.")
+            self._set_status("Acotar Ángulo (∠): Clic 1 (Vértice) → Clic 2 (Lado 1) → Clic 3 (Lado 2) → Clic 4 afuera para ubicar el arco. Ctrl=imán, Shift=0°/90°, Esc=cancelar.")
         else:
             self._set_status("Herramienta de ángulo desactivada.")
 
@@ -5244,7 +5250,7 @@ class MainWindow(QMainWindow):
             show_centerlines=self.chk_centerlines.isChecked(),
             show_calibration=self.chk_cal.isChecked(),
             theme=theme,
-            blueprint_font=("mono" if self.cmb_font.currentIndex() == 1 else "tecnico"),
+            blueprint_font=["tecnico", "tecnico_italic", "tecnico_bold", "tecnico_bold_italic", "mono"][max(0, min(4, self.cmb_font.currentIndex()))],
             vis_width_mm=float(self.spn_vis_w.value()),
             hid_width_mm=float(self.spn_hid_w.value()),
             dim_width_mm=float(self.spn_dim_w.value()),
@@ -5367,7 +5373,8 @@ class MainWindow(QMainWindow):
                         if getattr(cd, "kind", "linear") == "angle":
                             cd.x3 = npv.x + (cd.x3 - opv.x) * ratio
                             cd.y3 = npv.y + (cd.y3 - opv.y) * ratio
-                        cd.offset_mm *= ratio
+                        else:
+                            cd.offset_mm *= ratio
                         cd.radius_mm *= ratio
             if asm_layout is not None:
                 cfg_main.custom_dims = [cd for cd in self.custom_dims if getattr(cd, "view_name", "") != "exploded"]

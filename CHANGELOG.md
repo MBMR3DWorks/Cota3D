@@ -4,6 +4,24 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [v1.5.1] — 2026-12-17
+
+### Mejoras y correcciones
+- **Cotas angulares (`∠`) con 4.º clic libre y ubicación exterior:**
+  - Nuevo 4.º clic (`Vértice → Lado 1 → Lado 2 → Clic 4 afuera`) y *grip* verde para arrastrar el arco libremente hacia afuera o volcarlo al cuadrante exterior del vértice (opuesto por el vértice, mismo ángulo `θ`), evitando superposiciones con la pieza.
+  - Líneas auxiliares limpias separadas del sólido, flechas externas automáticas en arcos angostos y texto despejado por fuera del arco (en pantalla, PDF, PNG, SVG y DXF).
+- **Selector completo de variantes `Tecnico` (IRAM 4503):**
+  - Ahora podés elegir las 4 variantes de **Tecnico** (*Fino*, *Fino Inclinado 75°*, *Grueso*, *Grueso Inclinado*) además de *Monoespaciada*.
+
+### Artefactos incluidos (`release/v1.5.1/`)
+- `Instalar_Cota3D_v1.5.1.exe` *(Instalador Windows x64)*
+- `Cota3D_v1.5.1_Portable_Win64.zip` *(Portable Windows x64)*
+- `Cota3D_v1.5.1_Linux_x64.tar.gz` *(Portable Linux x64)*
+- `Cota3D_v1.5.1_macOS_AppleSilicon.dmg` *(macOS M1/M2/M3/M4)*
+- `Cota3D_v1.5.1_macOS_Intel.dmg` *(macOS x86_64)*
+
+---
+
 ## [v1.5.0] — 2026-12-17
 
 ### Novedades principales

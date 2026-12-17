@@ -57,10 +57,10 @@ class TestAnnotationsPhase2(unittest.TestCase):
         # Centerline pixels must visibly change the rendered image
         self.assertNotEqual(img_on.bits().tobytes(), img_off.bits().tobytes())
 
-        # Render angular dimensions (45°, 90°, 135°) and leader note
-        cd_ang_45 = CustomDimension(x1=30.0, y1=60.0, x2=70.0, y2=60.0, x3=58.0, y3=32.0, dist_mm=45.0, kind="angle", radius_mm=15.0)
-        cd_ang_90 = CustomDimension(x1=90.0, y1=60.0, x2=120.0, y2=60.0, x3=90.0, y3=30.0, dist_mm=90.0, kind="angle", radius_mm=14.0)
-        cd_ang_135 = CustomDimension(x1=150.0, y1=60.0, x2=180.0, y2=60.0, x3=128.0, y3=38.0, dist_mm=135.0, kind="angle", radius_mm=12.0)
+        # Render angular dimensions (45°, 90° exterior, 135°) and leader note
+        cd_ang_45 = CustomDimension(x1=30.0, y1=60.0, x2=70.0, y2=60.0, x3=58.0, y3=32.0, dist_mm=45.0, offset_mm=1.0, kind="angle", radius_mm=15.0)
+        cd_ang_90 = CustomDimension(x1=90.0, y1=60.0, x2=120.0, y2=60.0, x3=90.0, y3=30.0, dist_mm=90.0, offset_mm=-1.0, kind="angle", radius_mm=14.0)
+        cd_ang_135 = CustomDimension(x1=150.0, y1=60.0, x2=180.0, y2=60.0, x3=128.0, y3=38.0, dist_mm=135.0, offset_mm=1.0, kind="angle", radius_mm=12.0)
         cd_note = CustomDimension(x1=45.0, y1=90.0, x2=65.0, y2=75.0, dist_mm=0.0, label="M3×0.5", kind="note")
 
         img_d = QImage(400, 400, QImage.Format_RGB32)
@@ -70,9 +70,14 @@ class TestAnnotationsPhase2(unittest.TestCase):
             _draw_custom_dim(pd, cd, cfg_on, THEMES["white"]["dim"])
         pd.end()
 
-        # Angle computation and serialization round-trip
+        # Angle computation, exterior sign flipping, and serialization round-trip
         self.assertAlmostEqual(BlueprintCanvas._compute_angle_deg(0.0, 0.0, 10.0, 0.0, 0.0, -10.0), 90.0, places=4)
         self.assertAlmostEqual(BlueprintCanvas._compute_angle_deg(0.0, 0.0, 10.0, 0.0, 10.0, -10.0), 45.0, places=4)
+        self.assertEqual(BlueprintCanvas._angle_bisector_sign(0.0, 0.0, 10.0, 0.0, 0.0, -10.0, 5.0, -5.0), 1.0)
+        self.assertEqual(BlueprintCanvas._angle_bisector_sign(0.0, 0.0, 10.0, 0.0, 0.0, -10.0, -5.0, 5.0), -1.0)
+        mid_ext = BlueprintCanvas._angle_arc_mid(cd_ang_90)
+        self.assertLess(mid_ext[0], cd_ang_90.x1)
+        self.assertGreater(mid_ext[1], cd_ang_90.y1)
         d_raw = dataclasses.asdict(cd_ang_45)
         valid_k = {f.name for f in dataclasses.fields(CustomDimension)}
         cd_rt = CustomDimension(**{k: v for k, v in d_raw.items() if k in valid_k})

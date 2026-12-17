@@ -158,9 +158,10 @@ class BlueprintCanvas(QWidget):
         self._hover_arc: Optional[Tuple[float, float]] = None
         self._radial_active: Optional[Tuple[float, float, float, str]] = None  # (cx, cy, r_canvas, "diameter"|"radius")
         self._radial_cur_canvas: Optional[Tuple[float, float]] = None
-        # Interactive 3-click angular dimension & 2-click leader note state
+        # Interactive 4-click angular dimension & 2-click leader note state
         self._ang_v_canvas: Optional[Tuple[float, float]] = None
         self._ang_p1_canvas: Optional[Tuple[float, float]] = None
+        self._ang_p2_canvas: Optional[Tuple[float, float]] = None
         self._ang_cur_canvas: Optional[Tuple[float, float]] = None
         self._note_p1_canvas: Optional[Tuple[float, float]] = None
         self._note_cur_canvas: Optional[Tuple[float, float]] = None
@@ -183,6 +184,7 @@ class BlueprintCanvas(QWidget):
         self._meas_cur_screen = None
         self._ang_v_canvas = None
         self._ang_p1_canvas = None
+        self._ang_p2_canvas = None
         self._ang_cur_canvas = None
         self._note_p1_canvas = None
         self._note_cur_canvas = None
@@ -861,6 +863,21 @@ class BlueprintCanvas(QWidget):
         return math.degrees(math.acos(dot))
 
     @staticmethod
+    def _angle_bisector_sign(
+        vx: float, vy: float, p1x: float, p1y: float, p2x: float, p2y: float, mx: float, my: float
+    ) -> float:
+        dx1, dy1 = p1x - vx, p1y - vy
+        dx2, dy2 = p2x - vx, p2y - vy
+        l1, l2 = math.hypot(dx1, dy1), math.hypot(dx2, dy2)
+        u1x, u1y = (dx1 / l1, dy1 / l1) if l1 > 1e-6 else (1.0, 0.0)
+        u2x, u2y = (dx2 / l2, dy2 / l2) if l2 > 1e-6 else (0.0, -1.0)
+        bx, by = u1x + u2x, u1y + u2y
+        bn = math.hypot(bx, by)
+        if bn < 1e-4:
+            bx, by = -u1y, u1x
+        return -1.0 if ((mx - vx) * bx + (my - vy) * by) < 0.0 else 1.0
+
+    @staticmethod
     def _angle_arc_mid(cd: CustomDimension) -> Tuple[float, float]:
         vx, vy = cd.x1, cd.y1
         dx1, dy1 = cd.x2 - vx, cd.y2 - vy
@@ -868,9 +885,10 @@ class BlueprintCanvas(QWidget):
         l1, l2 = math.hypot(dx1, dy1), math.hypot(dx2, dy2)
         u1x, u1y = (dx1 / l1, dy1 / l1) if l1 > 1e-6 else (1.0, 0.0)
         u2x, u2y = (dx2 / l2, dy2 / l2) if l2 > 1e-6 else (0.0, -1.0)
-        mx, my = u1x + u2x, u1y + u2y
+        sgn = -1.0 if float(getattr(cd, "offset_mm", 0.0)) < 0.0 else 1.0
+        mx, my = sgn * (u1x + u2x), sgn * (u1y + u2y)
         mn = math.hypot(mx, my)
-        umx, umy = (mx / mn, my / mn) if mn > 1e-4 else (-u1y, u1x)
+        umx, umy = (mx / mn, my / mn) if mn > 1e-4 else (-sgn * u1y, sgn * u1x)
         r = max(4.0, float(getattr(cd, "radius_mm", 0.0) or 12.0))
         return (vx + umx * r, vy + umy * r)
 
@@ -1170,7 +1188,7 @@ class BlueprintCanvas(QWidget):
                     self._ang_p1_canvas = (sx, sy)
                     self._ang_cur_canvas = (sx, sy)
                     self.update()
-                else:
+                elif self._ang_p2_canvas is None:
                     vx, vy = self._ang_v_canvas
                     p1x, p1y = self._ang_p1_canvas
                     self._meas_p1_canvas = (vx, vy)
@@ -1179,16 +1197,25 @@ class BlueprintCanvas(QWidget):
                     if math.hypot(sx - vx, sy - vy) < 0.2:
                         return
                     ang_deg = self._compute_angle_deg(vx, vy, p1x, p1y, sx, sy)
+                    if ang_deg < 0.2:
+                        return
+                    self._ang_p2_canvas = (sx, sy)
+                    self._ang_cur_canvas = pt
+                    self.update()
+                else:
+                    vx, vy = self._ang_v_canvas
+                    p1x, p1y = self._ang_p1_canvas
+                    p2x, p2y = self._ang_p2_canvas
+                    ang_deg = self._compute_angle_deg(vx, vy, p1x, p1y, p2x, p2y)
                     if ang_deg >= 0.2:
-                        l1 = math.hypot(p1x - vx, p1y - vy)
-                        l2 = math.hypot(sx - vx, sy - vy)
-                        r_arc = max(6.0, min(l1, l2) * 0.55)
+                        r_arc = max(4.0, math.hypot(pt[0] - vx, pt[1] - vy))
+                        sgn = self._angle_bisector_sign(vx, vy, p1x, p1y, p2x, p2y, pt[0], pt[1])
                         vname = _find_view_for_point(self.layout_data, vx, vy)
                         self.measurement_added.emit(
                             CustomDimension(
                                 x1=vx, y1=vy, x2=p1x, y2=p1y,
-                                x3=sx, y3=sy, dist_mm=ang_deg,
-                                kind="angle", radius_mm=r_arc, view_name=vname,
+                                x3=p2x, y3=p2y, dist_mm=ang_deg,
+                                offset_mm=sgn, kind="angle", radius_mm=r_arc, view_name=vname,
                             )
                         )
                     self._reset_measure_clicks()
@@ -1343,6 +1370,7 @@ class BlueprintCanvas(QWidget):
                 elif k == "angle":
                     if kind == "off":
                         cd.radius_mm = max(4.0, math.hypot(pt[0] - cd.x1, pt[1] - cd.y1))
+                        cd.offset_mm = self._angle_bisector_sign(cd.x1, cd.y1, cd.x2, cd.y2, cd.x3, cd.y3, pt[0], pt[1])
                     else:
                         sx, sy, snap_k = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
                         self._active_snap_kind = snap_k
@@ -1473,20 +1501,27 @@ class BlueprintCanvas(QWidget):
         if self.angle_mode and self.layout_data is not None:
             pt = self._screen_to_canvas_mm(pos)
             if pt is not None:
-                shift_held = bool(event.modifiers() & Qt.ShiftModifier)
-                ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
-                if self._ang_v_canvas is not None:
-                    self._meas_p1_canvas = self._ang_v_canvas
-                    sx, sy, kind = self._apply_osnap(pt[0], pt[1], shift_held=shift_held, ctrl_held=ctrl_held)
-                    self._meas_p1_canvas = None
+                if self._ang_p2_canvas is not None:
+                    # Step 4: glide freely to place arc & text outside the part (or flip exterior)
+                    self._ang_cur_canvas = pt
+                    self._active_snap_screen = None
+                    self._active_snap_kind = ""
+                    need_upd = True
                 else:
-                    sx, sy, kind = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
-                s_scr = self._canvas_mm_to_screen(sx, sy) or pos
-                self._active_snap_kind = kind
-                self._active_snap_screen = s_scr if kind else None
-                if self._ang_v_canvas is not None:
-                    self._ang_cur_canvas = (sx, sy)
-                need_upd = True
+                    shift_held = bool(event.modifiers() & Qt.ShiftModifier)
+                    ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
+                    if self._ang_v_canvas is not None:
+                        self._meas_p1_canvas = self._ang_v_canvas
+                        sx, sy, kind = self._apply_osnap(pt[0], pt[1], shift_held=shift_held, ctrl_held=ctrl_held)
+                        self._meas_p1_canvas = None
+                    else:
+                        sx, sy, kind = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                    s_scr = self._canvas_mm_to_screen(sx, sy) or pos
+                    self._active_snap_kind = kind
+                    self._active_snap_screen = s_scr if kind else None
+                    if self._ang_v_canvas is not None:
+                        self._ang_cur_canvas = (sx, sy)
+                    need_upd = True
             elif self._active_snap_screen is not None:
                 self._active_snap_screen = None
                 self._active_snap_kind = ""
@@ -1791,12 +1826,49 @@ class BlueprintCanvas(QWidget):
                 p.drawText(badge, Qt.AlignCenter, format_dim_value(dist_mm, self.config.dim_unit))
             p.restore()
 
-        # Live interactive 3-click angular preview
+        # Live interactive 4-click angular preview
         if self.angle_mode and self._ang_v_canvas is not None and self.layout_data is not None:
             p.save()
             p.setRenderHint(QPainter.Antialiasing, True)
             sv = self._canvas_mm_to_screen(*self._ang_v_canvas)
-            if self._ang_p1_canvas is not None and self._ang_cur_canvas is not None:
+            if self._ang_p1_canvas is not None and self._ang_p2_canvas is not None and self._ang_cur_canvas is not None:
+                vx, vy = self._ang_v_canvas
+                p1x, p1y = self._ang_p1_canvas
+                p2x, p2y = self._ang_p2_canvas
+                mx, my = self._ang_cur_canvas
+                ang = self._compute_angle_deg(vx, vy, p1x, p1y, p2x, p2y)
+                r_arc = max(4.0, math.hypot(mx - vx, my - vy))
+                sgn = self._angle_bisector_sign(vx, vy, p1x, p1y, p2x, p2y, mx, my)
+                l1 = max(1e-6, math.hypot(p1x - vx, p1y - vy))
+                l2 = max(1e-6, math.hypot(p2x - vx, p2y - vy))
+                a1x, a1y = sgn * (p1x - vx) / l1, sgn * (p1y - vy) / l1
+                a2x, a2y = sgn * (p2x - vx) / l2, sgn * (p2y - vy) / l2
+                e1 = self._canvas_mm_to_screen(vx + a1x * (r_arc + 1.8), vy + a1y * (r_arc + 1.8))
+                e2 = self._canvas_mm_to_screen(vx + a2x * (r_arc + 1.8), vy + a2y * (r_arc + 1.8))
+                if sv and e1 and e2:
+                    p.setPen(QPen(QColor(239, 68, 68, 165), 1.3, Qt.DotLine))
+                    p.drawLine(sv, e1)
+                    p.drawLine(sv, e2)
+                    r_px = max(10.0, r_arc * self.zoom)
+                    cross = a1x * a2y - a1y * a2x
+                    qt_start = math.degrees(math.atan2(-a1y, a1x))
+                    qt_span = ang if cross < 0.0 else -ang
+                    p.setPen(QPen(QColor(239, 68, 68), 2.0, Qt.SolidLine))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawArc(QRectF(sv.x() - r_px, sv.y() - r_px, 2.0 * r_px, 2.0 * r_px), int(round(qt_start * 16.0)), int(round(qt_span * 16.0)))
+                    bx, by = a1x + a2x, a1y + a2y
+                    bn = math.hypot(bx, by)
+                    ubx, uby = (bx / bn, by / bn) if bn > 1e-4 else (-a1y, a1x)
+                    lbl_pt = self._canvas_mm_to_screen(vx + ubx * (r_arc + 4.5), vy + uby * (r_arc + 4.5))
+                    if lbl_pt:
+                        badge = QRectF(lbl_pt.x() - 36, lbl_pt.y() - 10, 72, 20)
+                        p.setBrush(QColor(220, 38, 38, 235))
+                        p.setPen(Qt.NoPen)
+                        p.drawRoundedRect(badge, 4, 4)
+                        p.setPen(QColor(255, 255, 255))
+                        p.setFont(QFont("Consolas", 9, QFont.Bold))
+                        p.drawText(badge, Qt.AlignCenter, f"{ang:.1f}°")
+            elif self._ang_p1_canvas is not None and self._ang_cur_canvas is not None:
                 sp1 = self._canvas_mm_to_screen(*self._ang_p1_canvas)
                 sp2 = self._canvas_mm_to_screen(*self._ang_cur_canvas)
                 if sv and sp1 and sp2:
