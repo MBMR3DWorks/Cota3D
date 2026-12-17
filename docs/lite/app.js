@@ -1,5 +1,5 @@
 /* Cota3D Lite — Responsive Touch/Desktop Controller & PWA Wiring */
-import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js";
+import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=4";
 
 const $ = (id) => document.getElementById(id);
 
@@ -22,7 +22,7 @@ const state = {
   panY: 0,
 };
 
-const worker = new Worker("worker.js");
+const worker = new Worker("worker.js?v=4");
 
 function setStatus(txt) {
   $("statusBar").textContent = txt;
@@ -485,7 +485,9 @@ $("actPng").addEventListener("click", () => {
 
 // PWA Registration & Android Install CTA
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" })
+    .then((reg) => reg.update().catch(() => {}))
+    .catch(() => {});
 }
 let deferredPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
