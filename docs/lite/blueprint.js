@@ -114,10 +114,71 @@ const BP_I18N = {
     dateLocale: "es-AR",
     dxfLayers: { visible: "CONTORNOS", hidden: "OCULTAS", dims: "COTAS", title: "ROTULO" },
   },
+  pt: {
+    views: { top: "SUPERIOR", front: "FRONTAL", right: "LATERAL DIR.", left: "LATERAL ESQ.", iso: "ISOMÉTRICA", exploded: "VISTA EXPLODIDA" },
+    calBar: (s) => `50.0 mm REAIS — VERIFICAR COM RÉGUA (Escala ${s})`,
+    bomNo: "Nº", bomDesc: "PEÇA / DESCRIÇÃO", bomQty: "QTD.",
+    defaultHeader: "COTA3D LITE — DESENHO TÉCNICO",
+    author: "AUTOR", proj: "PROJ.", date: "DATA", scaleShort: "ESCALA", scaleReal: "1:1 (REAL)",
+    sheetNo: "FOLHA Nº 1", sheetCompact: "FOLHA 1/1", paper: "PAPEL", mat: "MAT.",
+    isoStd: "ISO (1º Diedro)", ansiStd: "ANSI (3º Diedro)", dateLocale: "pt-BR",
+    dxfLayers: { visible: "CONTORNOS", hidden: "OCULTAS", dims: "COTAS", title: "LEGENDA" },
+  },
+  de: {
+    views: { top: "DRAUFSICHT", front: "VORDERANSICHT", right: "RECHTS", left: "LINKS", iso: "ISOMETRIE", exploded: "EXPLOSIONSANSICHT" },
+    calBar: (s) => `50.0 mm ORIGINALMASS — MIT LINEAL PRÜFEN (Maßstab ${s})`,
+    bomNo: "POS.", bomDesc: "BAUTEIL / BENENNUNG", bomQty: "MENGE",
+    defaultHeader: "COTA3D LITE — TECHNISCHE ZEICHNUNG",
+    author: "ERSTELLER", proj: "PROJEKT", date: "DATUM", scaleShort: "MASSTAB", scaleReal: "1:1 (REAL)",
+    sheetNo: "BLATT NR. 1", sheetCompact: "BLATT 1/1", paper: "FORMAT", mat: "WERKST.",
+    isoStd: "ISO (1. Winkel)", ansiStd: "ANSI (3. Winkel)", dateLocale: "de-DE",
+    dxfLayers: { visible: "KANTEN", hidden: "VERDECKT", dims: "MASSE", title: "SCHRIFTFELD" },
+  },
+  fr: {
+    views: { top: "DESSUS", front: "FACE", right: "DROITE", left: "GAUCHE", iso: "ISOMÉTRIQUE", exploded: "VUE ÉCLATÉE" },
+    calBar: (s) => `50.0 mm ÉCHELLE RÉELLE — VÉRIFIER À LA RÈGLE (Échelle ${s})`,
+    bomNo: "REP.", bomDesc: "PIÈCE / DÉSIGNATION", bomQty: "QTÉ",
+    defaultHeader: "COTA3D LITE — DESSIN TECHNIQUE",
+    author: "AUTEUR", proj: "PROJET", date: "DATE", scaleShort: "ÉCHELLE", scaleReal: "1:1 (RÉEL)",
+    sheetNo: "FEUILLE Nº 1", sheetCompact: "FEUILLE 1/1", paper: "FORMAT", mat: "MAT.",
+    isoStd: "ISO (1er Dièdre)", ansiStd: "ANSI (3e Dièdre)", dateLocale: "fr-FR",
+    dxfLayers: { visible: "CONTOURS", hidden: "CACHEES", dims: "COTES", title: "CARTOUCHE" },
+  },
+  it: {
+    views: { top: "PIANTA", front: "FRONTE", right: "DESTRA", left: "SINISTRA", iso: "ISOMETRICA", exploded: "VISTA ESPLOSA" },
+    calBar: (s) => `50.0 mm REALI — VERIFICARE CON RIGHELLO (Scala ${s})`,
+    bomNo: "POS.", bomDesc: "PARTE / DESCRIZIONE", bomQty: "QTÀ",
+    defaultHeader: "COTA3D LITE — DISEGNO TECNICO",
+    author: "AUTORE", proj: "PROGETTO", date: "DATA", scaleShort: "SCALA", scaleReal: "1:1 (REALE)",
+    sheetNo: "TAVOLA Nº 1", sheetCompact: "FOGLIO 1/1", paper: "FORMATO", mat: "MAT.",
+    isoStd: "ISO (1° Diedro)", ansiStd: "ANSI (3° Diedro)", dateLocale: "it-IT",
+    dxfLayers: { visible: "CONTORNI", hidden: "NASCOSTE", dims: "QUOTE", title: "CARTIGLIO" },
+  },
+  zh: {
+    views: { top: "俯视图", front: "主视图", right: "右视图", left: "左视图", iso: "等轴测图", exploded: "爆炸图" },
+    calBar: (s) => `50.0 mm 实际尺寸 — 请用直尺校验 (比例 ${s})`,
+    bomNo: "序号", bomDesc: "零件 / 名称", bomQty: "数量",
+    defaultHeader: "COTA3D LITE — 工程图纸",
+    author: "制图", proj: "项目", date: "日期", scaleShort: "比例", scaleReal: "1:1 (实际)",
+    sheetNo: "图号 1", sheetCompact: "第 1/1 页", paper: "图幅", mat: "材料",
+    isoStd: "ISO (第一视角)", ansiStd: "ANSI (第三视角)", dateLocale: "zh-CN",
+    dxfLayers: { visible: "OUTLINES", hidden: "HIDDEN", dims: "DIMENSIONS", title: "TITLEBLOCK" },
+  },
+  ja: {
+    views: { top: "平面図", front: "正面図", right: "右側面図", left: "左側面図", iso: "等角投影図", exploded: "分解図" },
+    calBar: (s) => `50.0 mm 実寸 — 定規で確認 (尺度 ${s})`,
+    bomNo: "番号", bomDesc: "部品 / 名称", bomQty: "数量",
+    defaultHeader: "COTA3D LITE — 製作図面",
+    author: "作成者", proj: "案件", date: "日付", scaleShort: "尺度", scaleReal: "1:1 (現尺)",
+    sheetNo: "図番 1", sheetCompact: "シート 1/1", paper: "用紙", mat: "材質",
+    isoStd: "ISO (第一角法)", ansiStd: "ANSI (第三角法)", dateLocale: "ja-JP",
+    dxfLayers: { visible: "OUTLINES", hidden: "HIDDEN", dims: "DIMENSIONS", title: "TITLEBLOCK" },
+  },
 };
 
 function getBpLang(cfg) {
-  return cfg && cfg.lang === "es" ? BP_I18N.es : BP_I18N.en;
+  const k = String((cfg && cfg.lang) || "en").toLowerCase().split("-")[0];
+  return BP_I18N[k] || BP_I18N.en;
 }
 
 function localizedViewTitle(pv, tr) {
@@ -637,7 +698,7 @@ export function exportLayeredDxf(layout, cfg, meta) {
     addLine(x, y + h, x, y, layer);
   };
   const addText = (x, y, text, hMm, layer, rot = 0) => {
-    const clean = String(text || "").replace(/[^\x20-\x7E°Ø×—]/g, "");
+    const clean = String(text || "").replace(/[\r\n\t\x00-\x1F\x7F]/g, " ");
     push(
       "0", "TEXT", "8", layer,
       "10", x.toFixed(4), "20", (ph - y).toFixed(4), "30", "0.0",

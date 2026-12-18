@@ -1344,12 +1344,12 @@ class MainWindow(QMainWindow):
         sec_parts.content_layout.addWidget(self.list_parts)
 
         row_pbtns = QHBoxLayout()
-        btn_all = QPushButton("Todas")
-        btn_all.clicked.connect(lambda: self._set_all_parts(True))
-        btn_none = QPushButton("Ninguna")
-        btn_none.clicked.connect(lambda: self._set_all_parts(False))
-        row_pbtns.addWidget(btn_all)
-        row_pbtns.addWidget(btn_none)
+        self.btn_parts_all = QPushButton("Todas")
+        self.btn_parts_all.clicked.connect(lambda: self._set_all_parts(True))
+        self.btn_parts_none = QPushButton("Ninguna")
+        self.btn_parts_none.clicked.connect(lambda: self._set_all_parts(False))
+        row_pbtns.addWidget(self.btn_parts_all)
+        row_pbtns.addWidget(self.btn_parts_none)
         sec_parts.content_layout.addLayout(row_pbtns)
 
         # 2) Orthographic Views (Collapsible)
@@ -1357,8 +1357,8 @@ class MainWindow(QMainWindow):
         lay_views = QGridLayout()
         self.chk_views: Dict[str, QCheckBox] = {}
         view_defs = [
-            ("top", "Planta (Top)", True, 0, 0),
-            ("front", "Frente (Front)", True, 0, 1),
+            ("top", "Planta", True, 0, 0),
+            ("front", "Frente", True, 0, 1),
             ("right", "Perfil Der.", True, 1, 0),
             ("left", "Perfil Izq.", False, 1, 1),
             ("bottom", "Inferior", False, 2, 0),
@@ -1419,9 +1419,9 @@ class MainWindow(QMainWindow):
             self._rot_reset_btns.append(rbtn)
             lay_rot.addWidget(rbtn, axis_i, 4)
 
-        btn_rot_reset = QPushButton("↺ Resetear rotación (0°)")
-        btn_rot_reset.clicked.connect(self._reset_rotation)
-        lay_rot.addWidget(btn_rot_reset, 3, 0, 1, 5)
+        self.btn_rot_reset = QPushButton("↺ Resetear rotación (0°)")
+        self.btn_rot_reset.clicked.connect(self._reset_rotation)
+        lay_rot.addWidget(self.btn_rot_reset, 3, 0, 1, 5)
         sec_rot.content_layout.addLayout(lay_rot)
 
         # 4) Cross-Section / Cut Plane (Collapsible)
@@ -3478,39 +3478,59 @@ class MainWindow(QMainWindow):
         self.btn_fit_both.setText(_tr(lang, "fit_both"))
         self.chk_sync_view.setText(_tr(lang, "sync_view"))
 
-        # Sidebar checkboxes & view toggles (pure EN / pure ES)
-        is_en = str(lang).lower().startswith("en")
-        view_lbls = {
-            "top": "Top" if is_en else "Planta (Top)",
-            "front": "Front" if is_en else "Frente (Front)",
-            "right": "Right" if is_en else "Perfil Der.",
-            "left": "Left" if is_en else "Perfil Izq.",
-            "bottom": "Bottom" if is_en else "Inferior",
-            "back": "Back" if is_en else "Posterior",
-            "iso": "Isometric" if is_en else "Isométrica",
-            "cavalier": "Cavalier (45°)" if is_en else "Caballera (45°)",
-        }
+        # Sidebar checkboxes, view toggles & buttons (8 languages via i18n.py)
         for vk, cb in getattr(self, "chk_views", {}).items():
-            if vk in view_lbls:
-                cb.setText(view_lbls[vk])
-        chk_i18n = {
-            "chk_section": ("Enable Section A-A", "Activar Corte A-A"),
-            "chk_autotile": ("Auto-tiling multi-sheet", "Auto-tiling multi-hoja"),
-            "chk_hidden": ("Dashed hidden lines", "Líneas ocultas punteadas"),
-            "chk_grid": ("Technical grid (mm):", "Grilla técnica (mm):"),
-            "chk_dims": ("Auto overall dimensions", "Cotas generales automáticas"),
-            "chk_centerlines": ("Hole centerlines (+)", "Líneas de centro (+) en agujeros"),
-            "chk_cal": ("50 mm calibration bar", "Barra de calibración 50 mm"),
-            "chk_shaded": ("3D technical shading", "Sombreado técnico 3D"),
-            "chk_exploded": ("Enable Exploded View", "Activar Vista Explotada"),
-            "chk_exp_separate": ("Assembly view on separate sheet", "Vista de ensamble en hoja aparte"),
-            "chk_balloons": ("Numbered balloons (1, 2, 3...)", "Globos numerados (1, 2, 3...)"),
-            "chk_bom": ("BOM Table (Bill of Materials)", "Tabla BOM (Lista de Materiales)"),
-        }
-        for attr, (en_t, es_t) in chk_i18n.items():
+            cb.setText(_tr(lang, f"view_{vk}"))
+        for attr in (
+            "chk_section",
+            "chk_autotile",
+            "chk_hidden",
+            "chk_grid",
+            "chk_dims",
+            "chk_centerlines",
+            "chk_cal",
+            "chk_shaded",
+            "chk_exploded",
+            "chk_exp_separate",
+            "chk_balloons",
+            "chk_bom",
+        ):
             w = getattr(self, attr, None)
             if w is not None:
-                w.setText(en_t if is_en else es_t)
+                w.setText(_tr(lang, attr))
+        btn_i18n = {
+            "btn_parts_all": "btn_parts_all",
+            "btn_parts_none": "btn_parts_none",
+            "btn_assembly_sheet": "btn_only_asm",
+            "btn_edit_bom": "btn_edit_bom",
+            "btn_cal_help": "btn_cal_printer",
+            "btn_edit_tb": "btn_edit_tb",
+            "btn_rot_reset": "btn_rot_reset",
+        }
+        for attr, tkey in btn_i18n.items():
+            w = getattr(self, attr, None)
+            if w is not None:
+                w.setText(_tr(lang, tkey))
+        self.setWindowTitle(_tr(lang, "win_title"))
+        # Translate all sidebar form QLabels cleanly across all 8 languages
+        from i18n import SIDEBAR_LABELS, tr_sidebar_label
+        if hasattr(self, "sidebar_scroll"):
+            for lbl in self.sidebar_scroll.findChildren(QLabel):
+                k = lbl.property("_i18n_key")
+                if k is None:
+                    txt = lbl.text()
+                    if txt in SIDEBAR_LABELS:
+                        lbl.setProperty("_i18n_key", txt)
+                        k = txt
+                if k:
+                    lbl.setText(tr_sidebar_label(str(k), lang))
+        if hasattr(self, "_update_page_controls"):
+            try:
+                self._update_page_controls()
+            except Exception:
+                pass
+        from i18n_ui_full import translate_widget_tree
+        translate_widget_tree(self, lang)
         self._update_hotkey_tooltips()
 
     def apply_app_settings(
@@ -5501,7 +5521,8 @@ class MainWindow(QMainWindow):
                 self.btn_prev_page.setEnabled(self.active_sheet_kind == "assembly")
                 self.btn_next_page.setEnabled(self.active_sheet_kind == "main")
                 if self.active_sheet_kind == "assembly":
-                    self.lbl_page.setText(f"Hoja {n_tot}/{n_tot} — Ensamble")
+                    _sw = _tr(self.app_settings.get("language", "en"), "sheet_word")
+                    self.lbl_page.setText(f"{_sw} {n_tot}/{n_tot}")
                 else:
                     self.lbl_page.setText("Hoja 1/2 — Plano" if n_main == 1 else f"Plano ({n_main} hojas) • 1/2")
             else:
@@ -5514,7 +5535,8 @@ class MainWindow(QMainWindow):
                 else:
                     code = self.current_layout.tiles[self.canvas.current_page].code
                     tag = f"{code} • Plano"
-                self.lbl_page.setText(f"Hoja {cur_global + 1}/{n_tot} ({tag})")
+                _sw = _tr(self.app_settings.get("language", "en"), "sheet_word")
+                self.lbl_page.setText(f"{_sw} {cur_global + 1}/{n_tot} ({tag})")
             return
 
         n = len(self.current_layout.tiles)
@@ -5523,7 +5545,8 @@ class MainWindow(QMainWindow):
         self.btn_next_page.setEnabled(single and self.canvas.current_page < n - 1)
         if single:
             code = self.current_layout.tiles[self.canvas.current_page].code
-            self.lbl_page.setText(f"Hoja {self.canvas.current_page + 1}/{n} ({code})")
+            _sw = _tr(self.app_settings.get("language", "en"), "sheet_word")
+            self.lbl_page.setText(f"{_sw} {self.canvas.current_page + 1}/{n} ({code})")
         else:
             self.lbl_page.setText(f"Mosaico ({n} hoja{'s' if n > 1 else ''})")
 

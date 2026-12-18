@@ -364,12 +364,12 @@ def _transform_vertices(
     return v
 
 
-def _cad_shape_bbox(shape: Any) -> Tuple[List[float], List[float]]:
+def _cad_shape_bbox(shape: Any, use_triangulation: bool = False) -> Tuple[List[float], List[float]]:
     if CAD_BACKEND == "ocp":
         with _OCP_LOCK:
             box = Bnd_Box()
             fn = getattr(BRepBndLib, "AddOptimal_s", None) or getattr(BRepBndLib, "AddOptimal")
-            fn(shape, box, True, False)
+            fn(shape, box, bool(use_triangulation), False)
             pmin = box.CornerMin()
             pmax = box.CornerMax()
             return [pmin.X(), pmin.Y(), pmin.Z()], [pmax.X(), pmax.Y(), pmax.Z()]
@@ -1462,6 +1462,7 @@ def _project_cad_view_ocp(
     shapes: List[Any],
     view_name: str,
     include_hidden: bool = True,
+    exact_bbox: Optional[Tuple[List[float], List[float]]] = None,
 ) -> ProjectedView:
     if view_name == "cavalier":
         # Avoid BRepBuilderAPI_GTransform(comp, gt, True) which crashes OCP with access violation on complex trimmed NURBS.
@@ -1526,6 +1527,30 @@ def _project_cad_view_ocp(
             all_pts = np.vstack(vis_lines)
             xmin, xmax = float(all_pts[:, 0].min()), float(all_pts[:, 0].max())
             ymin, ymax = float(all_pts[:, 1].min()), float(all_pts[:, 1].max())
+            if view_name in ("front", "back", "left", "right", "top", "bottom"):
+                try:
+                    blo, bhi = exact_bbox if exact_bbox is not None else _cad_shape_bbox(comp, use_triangulation=False)
+                    corners = np.array(
+                        [
+                            [blo[0], blo[1], blo[2]],
+                            [bhi[0], blo[1], blo[2]],
+                            [blo[0], bhi[1], blo[2]],
+                            [bhi[0], bhi[1], blo[2]],
+                            [blo[0], blo[1], bhi[2]],
+                            [bhi[0], blo[1], bhi[2]],
+                            [blo[0], bhi[1], bhi[2]],
+                            [bhi[0], bhi[1], bhi[2]],
+                        ],
+                        dtype=np.float64,
+                    )
+                    ux = corners @ right_ax
+                    uy = corners @ up_ax
+                    xmin = min(xmin, float(ux.min()))
+                    xmax = max(xmax, float(ux.max()))
+                    ymin = min(ymin, float(uy.min()))
+                    ymax = max(ymax, float(uy.max()))
+                except Exception:
+                    pass
         else:
             xmin = xmax = ymin = ymax = 0.0
 
@@ -2454,13 +2479,27 @@ def project_model(
         if not shapes:
             return {}
         proj_fn = _project_cad_view_ocp if CAD_BACKEND == "ocp" else _project_cad_view_freecad
+        exact_bbox_ocp: Optional[Tuple[List[float], List[float]]] = None
+        if CAD_BACKEND == "ocp" and any(v in ("front", "back", "left", "right", "top", "bottom") for v in views):
+            try:
+                _b = BRep_Builder()
+                _c = TopoDS_Compound()
+                _b.MakeCompound(_c)
+                for _s in shapes:
+                    _b.Add(_c, _s)
+                exact_bbox_ocp = _cad_shape_bbox(_c, use_triangulation=False)
+            except Exception:
+                exact_bbox_ocp = None
         for i, vn in enumerate(views):
             if cancel_check and cancel_check():
                 raise ProjectionCancelled()
             if progress_cb:
                 progress_cb(i + 1, total, VIEW_LABELS_ES.get(vn, vn))
             inc_h = False if vn in ("iso", "cavalier") else include_hidden
-            result[vn] = proj_fn(shapes, vn, include_hidden=inc_h)
+            if CAD_BACKEND == "ocp":
+                result[vn] = _project_cad_view_ocp(shapes, vn, include_hidden=inc_h, exact_bbox=exact_bbox_ocp)
+            else:
+                result[vn] = proj_fn(shapes, vn, include_hidden=inc_h)
         if want_shade_views:
             cad_pairs = [(p, _transform_cad_shape(p.shape, up_axis, unit_scale, rot_deg)) for p in enabled_parts if p.shape is not None]
             shade_srcs = _build_shading_sources_for_parts(cad_pairs, up_axis, unit_scale, rot_deg)
@@ -2870,7 +2909,12 @@ def compute_explosion_offsets(
                     ov_main = ov_len / max(min(sizes[i][dom_i], sizes[anchor_idx][dom_i]), 1e-4)
                     ax_span = 0.5 * (sizes[i][dom_i] + sizes[anchor_idx][dom_i]) + 1e-6
                     norm_ax = abs(C[i][dom_i] - anchor_c[dom_i]) / ax_span
-                    if ov_main > 0.50 and norm_ax < 0.35:
+                    perp_axes_i = [ax for ax in range(3) if ax != dom_i]
+                    best_perp_sep = max(
+                        abs(C[i][ax] - anchor_c[ax]) / (0.5 * (sizes[i][ax] + sizes[anchor_idx][ax]) + 1e-6)
+                        for ax in perp_axes_i
+                    )
+                    if ov_main > 0.50 and norm_ax < 0.35 and best_perp_sep > 0.30:
                         perp_indices.append(i)
                     else:
                         axial_indices.append(i)
@@ -2964,8 +3008,9 @@ def compute_explosion_offsets(
                     mag = max(dn * 0.85 + 0.20 * diag, 0.55 * part_span) * float(explode_factor)
                     offsets[i] = u * mag
 
-    # Ensure minimum 3D/isometric clearance from anchor box so wide covers fully clear the base
+    # Ensure uniform minimum 3D/isometric clearance from anchor and between ALL pairs of parts
     if float(explode_factor) > 0.05:
+        ef = float(explode_factor)
         for i in range(n):
             if i == anchor_idx:
                 continue
@@ -2976,11 +3021,58 @@ def compute_explosion_offsets(
             h_i = 0.5 * float(np.dot(sizes[i], np.abs(u_i)))
             h_a = 0.5 * float(np.dot(sizes[anchor_idx], np.abs(u_i)))
             cur_proj = float(np.dot(C[i] - anchor_c, u_i))
-            lat_span = float(np.max(sizes[i]))
-            min_clear_gap = max(0.30 * (h_i + h_a) + 0.16 * diag, 0.22 * lat_span) * float(explode_factor)
+            lat_ia = min(float(np.max(sizes[i])), float(np.max(sizes[anchor_idx])))
+            min_clear_gap = max(3.5, 0.14 * diag, 0.22 * lat_ia) * ef
             need_push = max(0.0, (h_i + h_a + min_clear_gap) - cur_proj)
             if off_n < need_push:
                 offsets[i] = u_i * need_push
+
+        # Pairwise 3D AABB anti-collision pass with the SAME uniform clearance rhythm
+        # (fixes coaxial/concentric rings and nested blade-in-sheath assemblies).
+        for _pass in range(10):
+            moved = False
+            order_dist = sorted(
+                range(n),
+                key=lambda k: (
+                    0 if k == anchor_idx else 1,
+                    float(np.linalg.norm((C[k] + offsets[k]) - anchor_c)),
+                    k,
+                ),
+            )
+            for pos_a in range(n):
+                a = order_dist[pos_a]
+                la = los[a] + offsets[a]
+                ha = his[a] + offsets[a]
+                ca = C[a] + offsets[a]
+                for pos_b in range(pos_a + 1, n):
+                    b = order_dist[pos_b]
+                    lb = los[b] + offsets[b]
+                    hb = his[b] + offsets[b]
+                    lat_ab = min(float(np.max(sizes[a])), float(np.max(sizes[b])))
+                    pair_pad = max(3.5, 0.14 * diag, 0.22 * lat_ab) * ef
+                    ov = np.minimum(ha, hb) - np.maximum(la, lb) + pair_pad
+                    if np.all(ov > 0.0):
+                        # Push part b outward along its own explosion direction to preserve straight trails
+                        off_b_n = float(np.linalg.norm(offsets[b]))
+                        if off_b_n > 1e-4:
+                            u_push = offsets[b] / off_b_n
+                        else:
+                            d_ab = (C[b] + offsets[b]) - ca
+                            dn_ab = float(np.linalg.norm(d_ab))
+                            if dn_ab > 1e-4:
+                                u_push = d_ab / dn_ab
+                            else:
+                                u_push = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+                        cb = C[b] + offsets[b]
+                        h_a_u = 0.5 * float(np.dot(sizes[a], np.abs(u_push)))
+                        h_b_u = 0.5 * float(np.dot(sizes[b], np.abs(u_push)))
+                        cur_sep = float(np.dot(cb - ca, u_push))
+                        need_extra = (h_a_u + h_b_u + pair_pad) - cur_sep
+                        if need_extra > 1e-3:
+                            offsets[b] = offsets[b] + u_push * need_extra
+                            moved = True
+            if not moved:
+                break
 
     trails: List[Tuple[np.ndarray, np.ndarray]] = []
     for i in range(n):

@@ -1,12 +1,13 @@
 /* Cota3D Lite — Responsive Touch/Desktop Controller & PWA Wiring */
-import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=8";
+import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=9";
+import { detectInitialLang, translateUiElement, trLiteStatus } from "./i18n.js?v=9";
 
-const LITE_VERSION = "v1.1.0";
+const LITE_VERSION = "v1.2.0";
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
-  lang: (navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en",
+  lang: detectInitialLang(),
   rot: { x: 0, y: 0, z: 0 },
   modelLoaded: false,
   meta: { name: "", triCount: 0, partCount: 0, dims: [0, 0, 0] },
@@ -24,7 +25,7 @@ const state = {
   panY: 0,
 };
 
-const worker = new Worker("worker.js?v=8");
+const worker = new Worker("worker.js?v=9");
 
 function showLoading(msg) {
   const ov = $("loadingOverlay");
@@ -43,11 +44,13 @@ function setStatus(txt) {
 
 function applyLang(l) {
   state.lang = l;
+  try { localStorage.setItem("cota3d_lite_lang", l); } catch (_) {}
   document.documentElement.lang = l;
   document.querySelectorAll("[data-en]").forEach((el) => {
-    el.textContent = el.getAttribute(l === "es" ? "data-es" : "data-en");
+    translateUiElement(el, l);
   });
-  $("btnLang").textContent = l === "es" ? "EN" : "ES";
+  const sel = $("selLang");
+  if (sel && sel.value !== l) sel.value = l;
   if (state.views) rebuildSheet(false);
 }
 
@@ -99,7 +102,7 @@ function requestProjection() {
     $("sheetContainer").innerHTML = "";
     return;
   }
-  setStatus(state.lang === "es" ? "Proyectando vistas..." : "Projecting views...");
+  setStatus(trLiteStatus(state.lang, "_proj", "Projecting views...", "Proyectando vistas..."));
   worker.postMessage({ type: "project", opts: cfg });
 }
 
@@ -438,7 +441,7 @@ $("btnMenu").addEventListener("click", () => {
 $("drawerBackdrop").addEventListener("click", closeDrawer);
 
 // Language toggle
-$("btnLang").addEventListener("click", () => applyLang(state.lang === "es" ? "en" : "es"));
+$("selLang").addEventListener("change", (e) => applyLang(e.target.value));
 applyLang(state.lang);
 
 // Export menu

@@ -1,11 +1,12 @@
-const CACHE_NAME = "cota3d-lite-v8";
+const CACHE_NAME = "cota3d-lite-v9";
 const ASSETS = [
   "./",
   "./index.html",
-  "./style.css?v=8",
-  "./app.js?v=8",
-  "./blueprint.js?v=8",
-  "./worker.js?v=8",
+  "./style.css?v=9",
+  "./app.js?v=9",
+  "./i18n.js?v=9",
+  "./blueprint.js?v=9",
+  "./worker.js?v=9",
   "./manifest.json",
   "./logo.png",
   "./fonts/tecnico_regular.ttf",

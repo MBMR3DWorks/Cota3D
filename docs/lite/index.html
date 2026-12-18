@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#0b1220" />
   <link rel="icon" type="image/png" href="logo.png" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=8" />
+  <link rel="stylesheet" href="style.css?v=9" />
 </head>
 <body>
   <div class="app-shell">
@@ -36,7 +36,16 @@
             <button id="actPng" type="button" data-en="🖼 PNG 300 DPI" data-es="🖼 PNG 300 DPI">🖼 PNG 300 DPI</button>
           </div>
         </div>
-        <button id="btnLang" class="btn btn-sm" type="button">ES</button>
+        <select id="selLang" class="btn btn-sm" aria-label="Language" style="padding:4px 6px; cursor:pointer; background:var(--panel); color:var(--text);">
+          <option value="en">EN</option>
+          <option value="es">ES</option>
+          <option value="pt">PT</option>
+          <option value="de">DE</option>
+          <option value="fr">FR</option>
+          <option value="it">IT</option>
+          <option value="zh">中文</option>
+          <option value="ja">日本語</option>
+        </select>
       </div>
     </header>
 
@@ -254,7 +263,7 @@
       <div style="display:flex; align-items:center; gap:12px; margin-bottom:10px;">
         <img src="logo.png" alt="Cota3D" style="width:44px; height:44px; border-radius:10px;" />
         <div>
-          <div style="font-size:1.08rem; font-weight:800;">Cota3D Lite <span id="aboutVerPill" class="lite-badge" style="vertical-align:middle;">v1.1.0</span></div>
+          <div style="font-size:1.08rem; font-weight:800;">Cota3D Lite <span id="aboutVerPill" class="lite-badge" style="vertical-align:middle;">v1.2.0</span></div>
           <div id="aboutRuntime" style="font-size:0.78rem; color:var(--muted);">Web PWA • 100% Client-Side</div>
         </div>
       </div>
@@ -274,6 +283,6 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=8"></script>
+  <script type="module" src="app.js?v=9"></script>
 </body>
 </html>

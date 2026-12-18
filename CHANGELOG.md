@@ -4,6 +4,18 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [1.6.0] - 2026-12-18
+
+### Added
+- **Universal 8-Language Localization (Desktop + Cota3D Lite v1.2.0):** Full support for **English (`en`)**, **Español (`es`)**, **Português (`pt`)**, **Deutsch (`de`)**, **Français (`fr`)**, **Italiano (`it`)**, **中文 (`zh`)**, and **日本語 (`ja`)** across 100% of menus, dropdowns, dialogs (all 6 Settings pages with live preview, Title Block, Printer Calibration), blueprints, BOM tables, title blocks, and UTF-8 DXF exports.
+- **OS Locale Auto-Detection:** Fresh installations automatically detect the operating system's language among the 8 supported languages (falling back to English for other locales).
+- **Automatic CJK Font Fallback:** Chinese and Japanese blueprint labels automatically render with crisp CJK system fonts in Canvas, PDF, PNG, and SVG exports (zero tofu boxes) while numeric dimensions keep Tecnico IRAM 4503 typography.
+
+### Fixed
+- **Zero-Collision Smart Exploded View (`engine.py`):** Fixed coaxial/concentric parts being misclassified as perpendicular covers, and added a uniform pairwise 3D AABB anti-collision pass so stacked hubs/rings and nested blade-in-sheath assemblies separate with even spacing and zero overlap.
+- **Exact Analytical B-Rep View Dimensions (`engine.py`):** Principal orthographic views now use exact B-Rep bounds (`use_triangulation=False`, cached once per projection) eliminating 0.08–0.50 mm chord-discretization discrepancies across views.
+- **Cota3D Lite UTF-8 DXF Export (`docs/lite/blueprint.js`):** Removed legacy ASCII-only regex filter so accented European and CJK view titles export cleanly in DXF.
+
 ## [v1.5.2] — 2026-12-18
 
 ### Mejoras y correcciones (Community Feedback — Issues #1, #2, #3)

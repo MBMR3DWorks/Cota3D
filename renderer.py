@@ -38,6 +38,14 @@ from PySide6.QtGui import (
 )
 
 from engine import ProjectedView
+from i18n import (
+    BP_I18N as _BP_I18N,
+    VIEW_TITLES as _VIEW_TITLES,
+    localize_header as _i18n_localize_header,
+    localize_sheet_no as _i18n_localize_sheet_no,
+    localize_view_title as _i18n_localize_view_title,
+    tr_bp,
+)
 from layout import (
     BlueprintConfig,
     BlueprintLayout,
@@ -231,9 +239,19 @@ def _draw_text_mm(
     p.setPen(color)
     base_px = 100
     pref = _ACTIVE_BLUEPRINT_FONT_PREF
-    fam, is_bold, is_italic = resolve_blueprint_font_style(pref, base_bold=bold)
+    has_cjk = any(ord(ch) > 0x2E7F for ch in text)
+    if has_cjk:
+        if sys.platform.startswith("win"):
+            fam = "Microsoft YaHei UI"
+        elif sys.platform == "darwin":
+            fam = "PingFang SC"
+        else:
+            fam = "Noto Sans CJK SC"
+        is_bold, is_italic = bool(bold), False
+    else:
+        fam, is_bold, is_italic = resolve_blueprint_font_style(pref, base_bold=bold)
     f = QFont(fam)
-    f.setStyleHint(QFont.TypeWriter if pref == "mono" or fam in ("Consolas", "DejaVu Sans Mono") else QFont.SansSerif)
+    f.setStyleHint(QFont.SansSerif if has_cjk else (QFont.TypeWriter if pref == "mono" or fam in ("Consolas", "DejaVu Sans Mono") else QFont.SansSerif))
     f.setPixelSize(base_px)
     f.setBold(is_bold)
     f.setItalic(is_italic)
@@ -327,139 +345,23 @@ def _draw_arrow_dim(
 
 
 # ---------------------------------------------------------------------------
-# Blueprint Localization (Pure EN / Pure ES) & Standard Qt Page Layout Helper
+# Blueprint Localization (8 Languages via i18n.py) & Standard Qt Page Layout Helper
 # ---------------------------------------------------------------------------
 
-_BP_I18N: Dict[str, Dict[str, str]] = {
-    "es": {
-        "cal_bar": "50.0 mm REALES — VERIFICAR CON REGLA (Escala {scale})",
-        "bom_no": "Nº",
-        "bom_desc": "PIEZA / DESCRIPCIÓN",
-        "bom_mat": "MATERIAL",
-        "bom_qty": "CANT.",
-        "bom_part_fallback": "Pieza",
-        "default_header": "COTA3D — PLANO TÉCNICO",
-        "author": "AUTOR",
-        "project": "PROY./DIV.",
-        "date": "FECHA",
-        "date_short": "Fecha",
-        "scale": "ESCALA",
-        "scale_short": "ESC.",
-        "scale_real": "1:1 (REAL)",
-        "std_prefix": "Norma",
-        "std_iso": "ISO (1er Diedro)",
-        "std_ansi": "ANSI (3er Diedro)",
-        "paper": "PAPEL",
-        "sheet_default": "LÁMINA Nº 1",
-        "sheet_compact": "HOJA 1/1",
-        "print_100": "Imprimir 100%",
-        "mosaic": "MOSAICO",
-        "sheets_100": "{n} hojas 100%",
-        "reviewer": "REVISÓ",
-        "material": "MAT./OBS.",
-        "mosaic_tag": "MOSAICO {code} (Hoja {idx}/{tot} • Fila {row}, Col {col}) — {name} • Cortar por línea punteada y alinear cruces (+)",
-        "dxf_scale_mm": "Escala 1:1 mm",
-        "dxf_cal": "50.0 mm (Escala {scale})",
-    },
-    "en": {
-        "cal_bar": "50.0 mm TRUE SCALE — VERIFY WITH RULER (Scale {scale})",
-        "bom_no": "ITEM",
-        "bom_desc": "PART / DESCRIPTION",
-        "bom_mat": "MATERIAL",
-        "bom_qty": "QTY.",
-        "bom_part_fallback": "Part",
-        "default_header": "COTA3D — TECHNICAL DRAWING",
-        "author": "AUTHOR",
-        "project": "PROJ./DIV.",
-        "date": "DATE",
-        "date_short": "Date",
-        "scale": "SCALE",
-        "scale_short": "SCALE",
-        "scale_real": "1:1 (TRUE)",
-        "std_prefix": "Std.",
-        "std_iso": "ISO (1st Angle)",
-        "std_ansi": "ANSI (3rd Angle)",
-        "paper": "PAPER",
-        "sheet_default": "SHEET Nº 1",
-        "sheet_compact": "SHEET 1/1",
-        "print_100": "Print 100%",
-        "mosaic": "TILED",
-        "sheets_100": "{n} sheets 100%",
-        "reviewer": "REV.",
-        "material": "MAT./NOTES",
-        "mosaic_tag": "TILE {code} (Sheet {idx}/{tot} • Row {row}, Col {col}) — {name} • Cut along dashed line & align crosshairs (+)",
-        "dxf_scale_mm": "Scale 1:1 mm",
-        "dxf_cal": "50.0 mm (Scale {scale})",
-    },
-}
-
-_VIEW_TITLES: Dict[str, Dict[str, str]] = {
-    "es": {
-        "top": "PLANTA",
-        "front": "FRENTE",
-        "right": "PERFIL DER.",
-        "left": "PERFIL IZQ.",
-        "bottom": "INFERIOR",
-        "back": "POSTERIOR",
-        "iso": "ISOMÉTRICA",
-        "cavalier": "CABALLERA (45°)",
-        "section": "CORTE A-A",
-        "exploded": "VISTA EXPLOTADA",
-    },
-    "en": {
-        "top": "TOP",
-        "front": "FRONT",
-        "right": "RIGHT",
-        "left": "LEFT",
-        "bottom": "BOTTOM",
-        "back": "BACK",
-        "iso": "ISOMETRIC",
-        "cavalier": "CAVALIER (45°)",
-        "section": "SECTION A-A",
-        "exploded": "EXPLODED VIEW",
-    },
-}
-
-
 def bp_i18n(cfg: Optional[BlueprintConfig]) -> Dict[str, str]:
-    lang = str(getattr(cfg, "lang", "es") or "es").lower()
-    return _BP_I18N["en"] if lang.startswith("en") else _BP_I18N["es"]
+    return tr_bp(getattr(cfg, "lang", "es") if cfg is not None else "es")
 
 
 def localize_view_label(view_name: str, raw_label: str, lang: str = "es") -> str:
-    lk = "en" if str(lang or "es").lower().startswith("en") else "es"
-    vn = str(view_name or "").lower()
-    if vn == "exploded":
-        import re
-        m = re.search(r"\((\d+%)\)", str(raw_label or ""))
-        pct = f" ({m.group(1)})" if m else ""
-        return f"{_VIEW_TITLES[lk]['exploded']}{pct}"
-    if vn == "section":
-        if lk == "en" and str(raw_label or "").upper().startswith("CORTE"):
-            return str(raw_label).replace("CORTE", "SECTION", 1).replace("Corte", "Section", 1)
-        return _VIEW_TITLES[lk]["section"] if not raw_label else str(raw_label)
-    if vn in _VIEW_TITLES[lk]:
-        return _VIEW_TITLES[lk][vn]
-    return str(raw_label or vn.upper())
+    return _i18n_localize_view_title(view_name, raw_label, lang)
 
 
 def localize_default_header(header: str, lang: str = "es") -> str:
-    lk = "en" if str(lang or "es").lower().startswith("en") else "es"
-    h = (header or "").strip()
-    if not h or h.upper() in ("COTA3D — PLANO TÉCNICO", "BLUEPRINT 3D — PLANO TÉCNICO"):
-        return _BP_I18N[lk]["default_header"]
-    return h.upper()
+    return _i18n_localize_header(header, lang)
 
 
 def localize_default_sheet_no(sheet_no: str, lang: str = "es") -> str:
-    lk = "en" if str(lang or "es").lower().startswith("en") else "es"
-    s = (sheet_no or "").strip()
-    if lk == "en":
-        if s.upper() == "LÁMINA Nº 1":
-            return "SHEET Nº 1"
-        if s.upper().startswith("LÁMINA Nº 2"):
-            return s.replace("LÁMINA Nº 2", "SHEET Nº 2").replace("ENSAMBLE", "ASSEMBLY")
-    return s
+    return _i18n_localize_sheet_no(sheet_no, lang)
 
 
 _QT_PAGE_SIZE_IDS = {
@@ -529,7 +431,7 @@ def _draw_calibration_bar(
     bar_mm = 50.0
     h = 2.8
     col = theme["cal"]
-    tr = _BP_I18N["en"] if str(lang or "es").lower().startswith("en") else _BP_I18N["es"]
+    tr = tr_bp(lang)
 
     p.setPen(QPen(col, 0.25))
     for i in range(5):
@@ -922,7 +824,7 @@ def _draw_bom_table(
     """Draw Solid Edge-style Bill of Materials (BOM) table in top-left of Sheet A1 (1 or 2 columns)."""
     if not entries or w <= 5.0:
         return
-    tr = _BP_I18N["en"] if str(lang or "es").lower().startswith("en") else _BP_I18N["es"]
+    tr = tr_bp(lang)
     n_cols = max(1, int(n_cols))
     rows_per_col = max(1, int(rows_per_col))
     cap = n_cols * rows_per_col

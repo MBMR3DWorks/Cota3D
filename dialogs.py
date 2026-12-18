@@ -338,6 +338,9 @@ class TitleBlockDialog(QDialog):
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
+        from i18n_ui_full import translate_widget_tree
+        _p_lang = getattr(parent, "app_settings", {}).get("language", "en") if parent is not None else "en"
+        translate_widget_tree(self, _p_lang)
 
     def get_data(self) -> TitleBlockData:
         return TitleBlockData(
@@ -406,6 +409,9 @@ class PrinterCalDialog(QDialog):
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
+        from i18n_ui_full import translate_widget_tree
+        _p_lang = getattr(parent, "app_settings", {}).get("language", "en") if parent is not None else "en"
+        translate_widget_tree(self, _p_lang)
 
     def _update_preview(self):
         fx, fy = self.get_factors()
@@ -469,6 +475,9 @@ class EditDimensionDialog(QDialog):
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
+        from i18n_ui_full import translate_widget_tree
+        _p_lang = getattr(parent, "app_settings", {}).get("language", "en") if parent is not None else "en"
+        translate_widget_tree(self, _p_lang)
 
     def _update_preview(self):
         k = getattr(self.cd, "kind", "linear")
@@ -527,6 +536,9 @@ class ParamSearchDialog(QDialog):
         btns.accepted.connect(self._accept_current)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
+        from i18n_ui_full import translate_widget_tree
+        _p_lang = getattr(parent, "app_settings", {}).get("language", "en") if parent is not None else "en"
+        translate_widget_tree(self, _p_lang)
 
         self._apply_filter("")
         self.ed_query.setFocus()
@@ -603,6 +615,9 @@ class _EditHotkeyDialog(QDialog):
         btns.accepted.connect(self._on_ok)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
+        from i18n_ui_full import translate_widget_tree
+        _p_lang = getattr(parent, "app_settings", {}).get("language", "en") if parent is not None else "en"
+        translate_widget_tree(self, _p_lang)
         self.seq_edit.setFocus()
 
     def _on_ok(self):
@@ -681,9 +696,10 @@ class SettingsDialog(QDialog):
         fl0 = QFormLayout(gb_lang)
         fl0.setSpacing(8)
         self.cmb_lang = QComboBox()
-        self.cmb_lang.addItem("Español (Argentina / Latinoamérica)", "es")
-        self.cmb_lang.addItem("English", "en")
-        fl0.addRow("Idioma de la interfaz:", self.cmb_lang)
+        from i18n import LANGUAGE_CHOICES
+        for _lcode, _llabel in LANGUAGE_CHOICES:
+            self.cmb_lang.addItem(_llabel, _lcode)
+        fl0.addRow("Idioma / Language:", self.cmb_lang)
 
         self.cmb_theme_mode = QComboBox()
         self.cmb_theme_mode.addItem("Oscuro", "dark")
@@ -1004,6 +1020,12 @@ class SettingsDialog(QDialog):
         root_lay.addLayout(row_foot)
 
         self.load_from_main()
+        from i18n_ui_full import translate_widget_tree
+        _cur_lang = self.cmb_lang.currentData() or "en"
+        translate_widget_tree(self, _cur_lang)
+        self.cmb_lang.currentIndexChanged.connect(
+            lambda _=0: translate_widget_tree(self, self.cmb_lang.currentData() or "en")
+        )
         idx_p = max(0, min(self.pages.count() - 1, int(initial_page)))
         self.nav_list.setCurrentRow(idx_p)
         self.pages.setCurrentIndex(idx_p)

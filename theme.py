@@ -12,8 +12,10 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 from layout import PAPER_SIZES_MM
+from i18n import I18N_UI, LANGUAGE_CHOICES, SUPPORTED_LANGUAGES, normalize_lang, tr_ui
+from i18n_ui_full import detect_os_lang
 
-APP_VERSION = "1.5.2"
+APP_VERSION = "1.6.0"
 PROJECT_EXT = ".cota3d"
 PROJECT_SCHEMA_VERSION = 1
 HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
@@ -100,7 +102,7 @@ FACTORY_PREFS: Dict[str, Any] = {
 
 APP_SETTINGS_DEFAULTS: Dict[str, Any] = {
     # General / UI
-    "language": "es",
+    "language": "auto",
     "ui_theme_mode": "dark",          # "dark", "light", "system"
     "ui_compact": False,
     "remember_window": True,
@@ -151,7 +153,11 @@ def normalize_app_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         for k in s:
             if k in raw:
                 s[k] = raw[k]
-    s["language"] = "en" if str(s["language"]).lower() == "en" else "es"
+    raw_lang = str(s.get("language", "") or "").strip().lower()
+    if not raw_lang or raw_lang == "auto":
+        s["language"] = detect_os_lang()
+    else:
+        s["language"] = normalize_lang(raw_lang, default=detect_os_lang())
     if s["ui_theme_mode"] not in ("dark", "light", "system"):
         s["ui_theme_mode"] = "dark"
     s["ui_compact"] = bool(s["ui_compact"])
@@ -231,99 +237,8 @@ def normalize_app_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return s
 
 
-I18N_UI: Dict[str, Dict[str, str]] = {
-    "es": {
-        "open": "Abrir",
-        "save_btn": "Guardar  ▾",
-        "save_act": "Guardar proyecto (.cota3d)",
-        "save_as_act": "Guardar proyecto como...",
-        "no_model": "Ningún modelo cargado",
-        "print": "Imprimir",
-        "export": "Exportar  ▾",
-        "settings": "Ajustes y Configuración",
-        "help": "Guía de ayuda y Acerca de Cota3D",
-        "theme_to_light": "Cambiar a modo claro",
-        "theme_to_dark": "Cambiar a modo oscuro",
-        "sidebar_hdr": "PROPIEDADES",
-        "sec_parts": "Piezas / Cuerpos del Modelo",
-        "sec_views": "Vistas Ortográficas",
-        "sec_rotation": "Rotación del Modelo (±90°)",
-        "sec_section": "Corte / Sección (A-A)",
-        "sec_assembly": "Ensamble y Vista Explotada",
-        "sec_page": "Escala, Hoja y Auto-Tiling",
-        "sec_title_block": "Rótulo Técnico (IRAM 4508)",
-        "sec_lines": "Grosores de Línea (IRAM 4502)",
-        "sec_style": "Estilo, Unidades y Malla 3D",
-        "fit_view": "Ajustar vista",
-        "mosaic": "Vista: Mosaico",
-        "single_page": "Vista: Hoja individual",
-        "hud": "Info / Coords",
-        "measure": "Acotar (3 clics)",
-        "radial": "Ø / R",
-        "angle_dim": "∠ Ángulo",
-        "leader_note": "Nota",
-        "move_views": "Mover vistas",
-        "cotas": "Cotas",
-        "compare": "Comparar",
-        "prev": "‹ Anterior",
-        "next": "Siguiente ›",
-        "sheet_main": "Hoja 1: Plano",
-        "sheet_asm": "Hoja 2: Ensamble",
-        "duplicate": "⧉ Duplicar",
-        "cotas_hdr": "COTAS MANUALES",
-        "compare_hdr": "COMPARATIVA DE DIMENSIONES Y COTAS",
-        "fit_both": "Alinear ambos",
-        "sync_view": "Sincronizar zoom/paneo",
-    },
-    "en": {
-        "open": "Open",
-        "save_btn": "Save  ▾",
-        "save_act": "Save Project (.cota3d)",
-        "save_as_act": "Save Project As...",
-        "no_model": "No model loaded",
-        "print": "Print",
-        "export": "Export  ▾",
-        "settings": "Settings & Preferences",
-        "help": "Help Guide & About Cota3D",
-        "theme_to_light": "Switch to light mode",
-        "theme_to_dark": "Switch to dark mode",
-        "sidebar_hdr": "PROPERTIES",
-        "sec_parts": "Model Parts / Bodies",
-        "sec_views": "Orthographic Views",
-        "sec_rotation": "Model Rotation (±90°)",
-        "sec_section": "Section Cut (A-A)",
-        "sec_assembly": "Assembly & Exploded View",
-        "sec_page": "Scale, Sheet & Auto-Tiling",
-        "sec_title_block": "Title Block (IRAM 4508)",
-        "sec_lines": "Line Weights (IRAM 4502)",
-        "sec_style": "Style, Units & 3D Mesh",
-        "fit_view": "Fit View",
-        "mosaic": "View: Mosaic",
-        "single_page": "View: Single Sheet",
-        "hud": "Info / Coords",
-        "measure": "Dimension (3-click)",
-        "radial": "Ø / R",
-        "angle_dim": "∠ Angle",
-        "leader_note": "Note",
-        "move_views": "Move views",
-        "cotas": "Dimensions",
-        "compare": "Compare",
-        "prev": "‹ Prev",
-        "next": "Next ›",
-        "sheet_main": "Sheet 1: Plan",
-        "sheet_asm": "Sheet 2: Assembly",
-        "duplicate": "⧉ Duplicate",
-        "cotas_hdr": "MANUAL DIMENSIONS",
-        "compare_hdr": "DIMENSIONS & MEASUREMENTS COMPARISON",
-        "fit_both": "Align both",
-        "sync_view": "Sync zoom/pan",
-    },
-}
-
-
 def _tr(lang: str, key: str) -> str:
-    l = "en" if lang == "en" else "es"
-    return I18N_UI.get(l, I18N_UI["es"]).get(key, I18N_UI["es"].get(key, key))
+    return tr_ui(lang, key)
 
 MODEL_EXTS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".stl", ".obj", ".3mf", ".glb", ".gltf", ".kn5", ".ply")
 SUPPORTED_EXTS = MODEL_EXTS + (PROJECT_EXT,)
