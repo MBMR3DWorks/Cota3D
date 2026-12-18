@@ -57,6 +57,77 @@ function escXml(s) {
     .replace(/"/g, "&quot;");
 }
 
+const BP_I18N = {
+  en: {
+    views: {
+      top: "TOP",
+      front: "FRONT",
+      right: "RIGHT",
+      left: "LEFT",
+      iso: "ISOMETRIC",
+      exploded: "EXPLODED VIEW",
+    },
+    calBar: (s) => `50.0 mm TRUE SCALE — VERIFY WITH RULER (Scale ${s})`,
+    bomNo: "ITEM",
+    bomDesc: "PART / DESCRIPTION",
+    bomQty: "QTY.",
+    defaultHeader: "COTA3D LITE — TECHNICAL DRAWING",
+    author: "AUTHOR",
+    proj: "PROJ.",
+    date: "DATE",
+    scaleShort: "SCALE",
+    scaleReal: "1:1 (TRUE)",
+    sheetNo: "SHEET Nº 1",
+    sheetCompact: "SHEET 1/1",
+    paper: "PAPER",
+    mat: "MAT.",
+    isoStd: "ISO (1st Angle)",
+    ansiStd: "ANSI (3rd Angle)",
+    dateLocale: "en-US",
+    dxfLayers: { visible: "OUTLINES", hidden: "HIDDEN", dims: "DIMENSIONS", title: "TITLEBLOCK" },
+  },
+  es: {
+    views: {
+      top: "PLANTA",
+      front: "FRENTE",
+      right: "PERFIL DER.",
+      left: "PERFIL IZQ.",
+      iso: "ISOMÉTRICA",
+      exploded: "VISTA EXPLOTADA",
+    },
+    calBar: (s) => `50.0 mm REALES — VERIFICAR CON REGLA (Escala ${s})`,
+    bomNo: "Nº",
+    bomDesc: "PIEZA / DESCRIPCIÓN",
+    bomQty: "CANT.",
+    defaultHeader: "COTA3D LITE — PLANO TÉCNICO",
+    author: "AUTOR",
+    proj: "PROY.",
+    date: "FECHA",
+    scaleShort: "ESCALA",
+    scaleReal: "1:1 (REAL)",
+    sheetNo: "LÁMINA Nº 1",
+    sheetCompact: "HOJA 1/1",
+    paper: "PAPEL",
+    mat: "MAT.",
+    isoStd: "ISO (1er Diedro)",
+    ansiStd: "ANSI (3er Diedro)",
+    dateLocale: "es-AR",
+    dxfLayers: { visible: "CONTORNOS", hidden: "OCULTAS", dims: "COTAS", title: "ROTULO" },
+  },
+};
+
+function getBpLang(cfg) {
+  return cfg && cfg.lang === "es" ? BP_I18N.es : BP_I18N.en;
+}
+
+function localizedViewTitle(pv, tr) {
+  if (pv.name === "exploded") {
+    const pct = pv.view && pv.view.explodedPct != null ? pv.view.explodedPct : 100;
+    return `${tr.views.exploded} (${pct}%)`;
+  }
+  return tr.views[pv.name] || (pv.view && pv.view.label) || pv.name.toUpperCase();
+}
+
 export function formatDim(mmVal, unit) {
   if (unit === "cm") return `${(mmVal / 10).toFixed(2)} cm`;
   if (unit === "in") return `${(mmVal / 25.4).toFixed(3)} in`;
@@ -70,10 +141,11 @@ export function computeSheetLayout(views, cfg) {
   const gap = 18;
 
   // Grid slots per standard (ISO 1st-angle vs ANSI 3rd-angle)
+  // ANSI 3rd-angle: TOP above FRONT; LEFT to the left of FRONT; RIGHT to the right of FRONT
   const isISO = cfg.standard !== "ANSI";
   const gridPos = isISO
     ? { right: [0, 0], front: [1, 0], left: [2, 0], top: [1, 1], iso: [0, 1], exploded: [2, 1] }
-    : { left: [0, 0], top: [1, 0], right: [2, 1], front: [1, 1], iso: [2, 0], exploded: [0, 1] };
+    : { exploded: [0, 0], top: [1, 0], iso: [2, 0], left: [0, 1], front: [1, 1], right: [2, 1] };
 
   const activeNames = Object.keys(views).filter((k) => views[k] && views[k].width > 1e-4 && views[k].height > 1e-4);
   if (!activeNames.length) return null;
@@ -215,6 +287,7 @@ function svgProjectionSymbol(cx, cy, h, standard, color) {
 
 export function renderBlueprintSvg(layout, cfg, meta) {
   const th = THEMES[cfg.theme] || THEMES.white;
+  const tr = getBpLang(cfg);
   const { paperW: pw, paperH: ph, drawX: dx, drawY: dy, drawW: dw, drawH: dh, titleH } = layout;
   const out = [];
   out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${pw}mm" height="${ph}mm" viewBox="0 0 ${pw} ${ph}" style="font-family: 'TecnicoLite', 'Consolas', sans-serif;">`);
@@ -249,7 +322,7 @@ export function renderBlueprintSvg(layout, cfg, meta) {
       out.push(`<rect x="${bx + i * 10}" y="${by}" width="10" height="2.8" fill="${i % 2 === 0 ? th.cal : "none"}" stroke="${th.cal}" stroke-width="0.22" />`);
     }
     const sStr = Math.abs(layout.scale - 1.0) < 1e-3 ? "1:1" : `${layout.scale.toFixed(2)}:1`;
-    out.push(`<text x="${bx + 53}" y="${by + 2.3}" fill="${th.cal}" font-size="2.3" font-weight="700">50.0 mm REALES — VERIFICAR CON REGLA (Escala ${sStr})</text>`);
+    out.push(`<text x="${bx + 53}" y="${by + 2.3}" fill="${th.cal}" font-size="2.3" font-weight="700">${escXml(tr.calBar(sStr))}</text>`);
   }
 
   // Views
@@ -290,7 +363,23 @@ export function renderBlueprintSvg(layout, cfg, meta) {
       }
     }
 
-    // Crisp feature & silhouette edges
+    // Optional hidden (back-facing) dashed edges
+    if (cfg.showHidden && v.hiddenSegs && v.hiddenSegs.length) {
+      const hSegs = v.hiddenSegs;
+      const hdParts = [];
+      for (let i = 0; i < hSegs.length; i += 4) {
+        const x1 = (pv.x + (hSegs[i] - v.xmin) * s).toFixed(2);
+        const y1 = (pv.y + (v.ymax - hSegs[i + 1]) * s).toFixed(2);
+        const x2 = (pv.x + (hSegs[i + 2] - v.xmin) * s).toFixed(2);
+        const y2 = (pv.y + (v.ymax - hSegs[i + 3]) * s).toFixed(2);
+        hdParts.push(`M${x1},${y1}L${x2},${y2}`);
+      }
+      if (hdParts.length) {
+        out.push(`<path d="${hdParts.join(" ")}" stroke="${th.subtext}" stroke-width="0.18" stroke-dasharray="1.8,1.1" stroke-opacity="0.58" stroke-linecap="round" fill="none" />`);
+      }
+    }
+
+    // Crisp visible feature & silhouette edges
     const segs = v.segs;
     const dParts = [];
     for (let i = 0; i < segs.length; i += 4) {
@@ -320,7 +409,7 @@ export function renderBlueprintSvg(layout, cfg, meta) {
     }
 
     // View title
-    out.push(`<text x="${(pv.x + pv.w * 0.5).toFixed(2)}" y="${(pv.y - 3.0).toFixed(2)}" fill="${th.text}" font-size="2.7" font-weight="700" text-anchor="middle">${escXml(v.label)}</text>`);
+    out.push(`<text x="${(pv.x + pv.w * 0.5).toFixed(2)}" y="${(pv.y - 3.0).toFixed(2)}" fill="${th.text}" font-size="2.7" font-weight="700" text-anchor="middle">${escXml(localizedViewTitle(pv, tr))}</text>`);
 
     // Automatic overall dimensions on orthographic views
     if (cfg.showDims && pv.name !== "iso" && pv.name !== "exploded") {
@@ -348,9 +437,9 @@ export function renderBlueprintSvg(layout, cfg, meta) {
     out.push(`<rect x="${bomX}" y="${bomY}" width="${bomW}" height="${hdrH}" fill="${th.titleBg}" stroke="${th.border}" stroke-width="0.30" />`);
     out.push(`<line x1="${c1}" y1="${bomY}" x2="${c1}" y2="${bomY + bomH}" stroke="${th.border}" stroke-width="0.22" />`);
     out.push(`<line x1="${c2}" y1="${bomY}" x2="${c2}" y2="${bomY + bomH}" stroke="${th.border}" stroke-width="0.22" />`);
-    out.push(`<text x="${(bomX + c1) * 0.5}" y="${bomY + 3.4}" fill="${th.text}" font-size="1.95" font-weight="700" text-anchor="middle">Nº</text>`);
-    out.push(`<text x="${c1 + 1.4}" y="${bomY + 3.4}" fill="${th.text}" font-size="1.95" font-weight="700">PIEZA / DESCRIPCIÓN</text>`);
-    out.push(`<text x="${(c2 + bomX + bomW) * 0.5}" y="${bomY + 3.4}" fill="${th.text}" font-size="1.95" font-weight="700" text-anchor="middle">CANT.</text>`);
+    out.push(`<text x="${(bomX + c1) * 0.5}" y="${bomY + 3.4}" fill="${th.text}" font-size="1.95" font-weight="700" text-anchor="middle">${escXml(tr.bomNo)}</text>`);
+    out.push(`<text x="${c1 + 1.4}" y="${bomY + 3.4}" fill="${th.text}" font-size="1.95" font-weight="700">${escXml(tr.bomDesc)}</text>`);
+    out.push(`<text x="${(c2 + bomX + bomW) * 0.5}" y="${bomY + 3.4}" fill="${th.text}" font-size="1.95" font-weight="700" text-anchor="middle">${escXml(tr.bomQty)}</text>`);
     shown.forEach((e, idx) => {
       const ry = bomY + hdrH + idx * rowH;
       if (idx > 0) out.push(`<line x1="${bomX}" y1="${ry}" x2="${bomX + bomW}" y2="${ry}" stroke="${th.border}" stroke-width="0.18" />`);
@@ -396,9 +485,9 @@ export function renderBlueprintSvg(layout, cfg, meta) {
 
   // Title Block
   const ty = dy + dh;
-  const sTxt = Math.abs(layout.scale - 1.0) < 1e-3 ? "1:1 (REAL)" : `${layout.scale.toFixed(2)}:1`;
-  const stdTxt = cfg.standard === "ANSI" ? "ANSI (3er Diedro)" : "ISO (1er Diedro)";
-  const dateStr = new Date().toLocaleDateString("es-AR");
+  const sTxt = Math.abs(layout.scale - 1.0) < 1e-3 ? tr.scaleReal : `${layout.scale.toFixed(2)}:1`;
+  const stdTxt = cfg.standard === "ANSI" ? tr.ansiStd : tr.isoStd;
+  const dateStr = new Date().toLocaleDateString(tr.dateLocale);
   const titleStr = (cfg.tbTitle || meta.name.replace(/\.[^.]+$/, "")).toUpperCase();
   const [mx, my, mz] = meta.dims || [0, 0, 0];
 
@@ -419,16 +508,16 @@ export function renderBlueprintSvg(layout, cfg, meta) {
     }
     const cySplit = yMid + (titleH - banH) * 0.56;
     out.push(`<line x1="${c1}" y1="${cySplit}" x2="${c2}" y2="${cySplit}" stroke="${th.border}" stroke-width="0.2" />`);
-    out.push(`<text x="${dx + dw * 0.5}" y="${ty + 4.8}" fill="${th.text}" font-size="3.6" font-weight="700" text-anchor="middle">${escXml((cfg.tbHeader || "COTA3D LITE — PLANO TÉCNICO").toUpperCase())}</text>`);
-    out.push(`<text x="${dx + 2.2}" y="${yMid + rowH * 0.68}" fill="${th.text}" font-size="2.1" font-weight="700">AUTOR: ${escXml(cfg.tbAuthor || "")}</text>`);
-    out.push(`<text x="${dx + 2.2}" y="${yMid + rowH * 1.68}" fill="${th.text}" font-size="2.0">PROY.: ${escXml(cfg.tbProject || "")}</text>`);
-    out.push(`<text x="${dx + 2.2}" y="${yMid + rowH * 2.68}" fill="${th.text}" font-size="2.0">FECHA: ${dateStr}</text>`);
+    out.push(`<text x="${dx + dw * 0.5}" y="${ty + 4.8}" fill="${th.text}" font-size="3.6" font-weight="700" text-anchor="middle">${escXml((cfg.tbHeader || tr.defaultHeader).toUpperCase())}</text>`);
+    out.push(`<text x="${dx + 2.2}" y="${yMid + rowH * 0.68}" fill="${th.text}" font-size="2.1" font-weight="700">${escXml(tr.author)}: ${escXml(cfg.tbAuthor || "")}</text>`);
+    out.push(`<text x="${dx + 2.2}" y="${yMid + rowH * 1.68}" fill="${th.text}" font-size="2.0">${escXml(tr.proj)}: ${escXml(cfg.tbProject || "")}</text>`);
+    out.push(`<text x="${dx + 2.2}" y="${yMid + rowH * 2.68}" fill="${th.text}" font-size="2.0">${escXml(tr.date)}: ${dateStr}</text>`);
     out.push(`<text x="${(c1 + c2) * 0.5}" y="${yMid + (cySplit - yMid) * 0.65}" fill="${th.text}" font-size="3.0" font-weight="700" text-anchor="middle">${escXml(titleStr.slice(0, 26))}</text>`);
-    out.push(`<text x="${(c1 + c2) * 0.5 - 5}" y="${cySplit + (ty + titleH - cySplit) * 0.66}" fill="${th.subtext}" font-size="1.9" font-weight="700" text-anchor="middle">ESC. ${sTxt} (${cfg.standard}) • ${mx.toFixed(1)}×${my.toFixed(1)}×${mz.toFixed(1)} mm</text>`);
+    out.push(`<text x="${(c1 + c2) * 0.5 - 5}" y="${cySplit + (ty + titleH - cySplit) * 0.66}" fill="${th.subtext}" font-size="1.9" font-weight="700" text-anchor="middle">${escXml(tr.scaleShort)} ${sTxt} (${cfg.standard}) • ${mx.toFixed(1)}×${my.toFixed(1)}×${mz.toFixed(1)} mm</text>`);
     out.push(svgProjectionSymbol(c2 - 7.5, cySplit + (ty + titleH - cySplit) * 0.5, 4.4, cfg.standard, th.text));
-    out.push(`<text x="${c2 + 2.2}" y="${yMid + rowH * 0.68}" fill="${th.text}" font-size="2.1" font-weight="700">LÁMINA Nº 1</text>`);
-    out.push(`<text x="${c2 + 2.2}" y="${yMid + rowH * 1.68}" fill="${th.text}" font-size="2.0">PAPEL: ${cfg.paper}</text>`);
-    out.push(`<text x="${c2 + 2.2}" y="${yMid + rowH * 2.68}" fill="${th.text}" font-size="2.0">MAT.: ${escXml(cfg.tbMaterial || "—")}</text>`);
+    out.push(`<text x="${c2 + 2.2}" y="${yMid + rowH * 0.68}" fill="${th.text}" font-size="2.1" font-weight="700">${escXml(tr.sheetNo)}</text>`);
+    out.push(`<text x="${c2 + 2.2}" y="${yMid + rowH * 1.68}" fill="${th.text}" font-size="2.0">${escXml(tr.paper)}: ${cfg.paper}</text>`);
+    out.push(`<text x="${c2 + 2.2}" y="${yMid + rowH * 2.68}" fill="${th.text}" font-size="2.0">${escXml(tr.mat)}: ${escXml(cfg.tbMaterial || "—")}</text>`);
   } else {
     const c1 = dx + dw * 0.44, c2 = dx + dw * 0.70, c3 = dx + dw * 0.86;
     for (const cx of [c1, c2, c3]) {
@@ -436,12 +525,12 @@ export function renderBlueprintSvg(layout, cfg, meta) {
     }
     out.push(`<text x="${dx + 2.4}" y="${ty + 5.6}" fill="${th.text}" font-size="2.8" font-weight="700">${escXml(titleStr.slice(0, 32))}</text>`);
     out.push(`<text x="${dx + 2.4}" y="${ty + 10.8}" fill="${th.subtext}" font-size="2.0">Dims: ${mx.toFixed(2)} × ${my.toFixed(2)} × ${mz.toFixed(2)} mm</text>`);
-    out.push(`<text x="${c1 + 2.0}" y="${ty + 5.6}" fill="${th.text}" font-size="2.3" font-weight="700">ESCALA: ${sTxt}</text>`);
-    out.push(`<text x="${c1 + 2.0}" y="${ty + 10.8}" fill="${th.subtext}" font-size="1.95">${stdTxt}</text>`);
+    out.push(`<text x="${c1 + 2.0}" y="${ty + 5.6}" fill="${th.text}" font-size="2.3" font-weight="700">${escXml(tr.scaleShort)}: ${sTxt}</text>`);
+    out.push(`<text x="${c1 + 2.0}" y="${ty + 10.8}" fill="${th.subtext}" font-size="1.95">${escXml(stdTxt)}</text>`);
     out.push(svgProjectionSymbol(c2 - 8.5, ty + titleH * 0.5, 5.6, cfg.standard, th.text));
-    out.push(`<text x="${c2 + 2.0}" y="${ty + 5.6}" fill="${th.text}" font-size="2.2" font-weight="700">PAPEL: ${cfg.paper}</text>`);
-    out.push(`<text x="${c2 + 2.0}" y="${ty + 10.8}" fill="${th.subtext}" font-size="1.95">Fecha: ${dateStr}</text>`);
-    out.push(`<text x="${c3 + 2.0}" y="${ty + 5.6}" fill="${th.text}" font-size="2.2" font-weight="700">HOJA 1/1</text>`);
+    out.push(`<text x="${c2 + 2.0}" y="${ty + 5.6}" fill="${th.text}" font-size="2.2" font-weight="700">${escXml(tr.paper)}: ${cfg.paper}</text>`);
+    out.push(`<text x="${c2 + 2.0}" y="${ty + 10.8}" fill="${th.subtext}" font-size="1.95">${escXml(tr.date)}: ${dateStr}</text>`);
+    out.push(`<text x="${c3 + 2.0}" y="${ty + 5.6}" fill="${th.text}" font-size="2.2" font-weight="700">${escXml(tr.sheetCompact)}</text>`);
     out.push(`<text x="${c3 + 2.0}" y="${ty + 10.8}" fill="${th.subtext}" font-size="1.9">Cota3D Lite</text>`);
   }
 
@@ -463,35 +552,45 @@ export function computeLiteBalloons(pv, layout) {
     if (!prev || d2 > prev.d2) byItem.set(a.itemNo, { itemNo: a.itemNo, ax, ay, d2 });
   }
   const list = [...byItem.values()].sort((a, b) => a.itemNo - b.itemNo);
-  const r = list.length <= 10 ? 2.9 : 2.4;
-  const halo = 11.0;
+  const r = list.length <= 10 ? 2.8 : 2.3;
+  const halo = Math.max(10.0, Math.min(15.0, Math.min(pv.w, pv.h) * 0.24));
   const minX = layout.drawX + r + 1.5, maxX = layout.drawX + layout.drawW - r - 1.5;
-  const minY = layout.drawY + r + 1.5, maxY = layout.drawY + layout.drawH - r - 1.5;
+  // Keep balloons strictly below the view title headline (pv.y - 3.0)
+  const minY = Math.max(layout.drawY + r + 1.5, pv.y + r + 0.6);
+  const maxY = layout.drawY + layout.drawH - r - 1.5;
 
+  // Fan balloons cleanly around the perimeter so collinear stacked parts never collide
   const nodes = list.map((it, idx) => {
     let dx = it.ax - cx, dy = it.ay - cy;
     let n = Math.hypot(dx, dy);
-    if (n < 1e-3) {
-      const ang = (2 * Math.PI * idx) / Math.max(1, list.length);
-      dx = Math.cos(ang); dy = Math.sin(ang); n = 1;
+    let ang;
+    if (n < Math.max(2.0, pv.w * 0.06)) {
+      // Middle / centered part -> place cleanly to the right-side or left-side
+      ang = idx % 2 === 0 ? 0.12 : Math.PI - 0.12;
+    } else {
+      ang = Math.atan2(dy, dx);
+      // Avoid pointing straight up into the headline
+      if (ang > -Math.PI * 0.82 && ang < -Math.PI * 0.18) {
+        ang = dx >= 0 ? -Math.PI * 0.15 : -Math.PI * 0.85;
+      }
     }
-    const ux = dx / n, uy = dy / n;
+    const ux = Math.cos(ang), uy = Math.sin(ang);
     const bx = Math.max(minX, Math.min(maxX, it.ax + ux * (halo + r)));
     const by = Math.max(minY, Math.min(maxY, it.ay + uy * (halo + r)));
     return { itemNo: it.itemNo, ax: it.ax, ay: it.ay, bx, by, r };
   });
 
-  const dMin = 2 * r + 1.2;
-  for (let iter = 0; iter < 30; iter++) {
+  const dMin = 2 * r + 2.4;
+  for (let iter = 0; iter < 40; iter++) {
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
         const dx = nodes[j].bx - nodes[i].bx;
         const dy = nodes[j].by - nodes[i].by;
         const dist = Math.hypot(dx, dy);
         if (dist < dMin) {
-          const ux = dist > 1e-3 ? dx / dist : 1;
-          const uy = dist > 1e-3 ? dy / dist : 0;
-          const push = 0.52 * (dMin - dist);
+          const ux = dist > 1e-3 ? dx / dist : (i % 2 === 0 ? 0.8 : -0.8);
+          const uy = dist > 1e-3 ? dy / dist : 0.6;
+          const push = 0.55 * (dMin - dist);
           nodes[i].bx = Math.max(minX, Math.min(maxX, nodes[i].bx - ux * push));
           nodes[i].by = Math.max(minY, Math.min(maxY, nodes[i].by - uy * push));
           nodes[j].bx = Math.max(minX, Math.min(maxX, nodes[j].bx + ux * push));
@@ -504,15 +603,22 @@ export function computeLiteBalloons(pv, layout) {
 }
 
 export function exportLayeredDxf(layout, cfg, meta) {
+  const tr = getBpLang(cfg);
+  const ly = tr.dxfLayers;
   const { paperW: pw, paperH: ph, drawX: dx, drawY: dy, drawW: dw, drawH: dh, titleH } = layout;
   const lines = [];
   const push = (...a) => { for (const v of a) lines.push(String(v)); };
 
-  // Minimal clean R12 ASCII DXF with $INSUNITS mm + 3 CAD layers (CONTORNOS, COTAS, ROTULO)
+  // Minimal clean R12 ASCII DXF with $INSUNITS mm + 4 CAD layers
   push("0", "SECTION", "2", "HEADER", "9", "$MEASUREMENT", "70", "1", "9", "$INSUNITS", "70", "4", "0", "ENDSEC");
-  push("0", "SECTION", "2", "TABLES", "0", "TABLE", "2", "LAYER", "70", "3");
-  for (const [name, aci] of [["CONTORNOS", 7], ["COTAS", 1], ["ROTULO", 5]]) {
-    push("0", "LAYER", "2", name, "70", "0", "62", aci, "6", "CONTINUOUS");
+  push("0", "SECTION", "2", "TABLES", "0", "TABLE", "2", "LAYER", "70", "4");
+  for (const [name, aci, lt] of [
+    [ly.visible, 7, "CONTINUOUS"],
+    [ly.hidden, 8, "DASHED"],
+    [ly.dims, 1, "CONTINUOUS"],
+    [ly.title, 5, "CONTINUOUS"],
+  ]) {
+    push("0", "LAYER", "2", name, "70", "0", "62", aci, "6", lt);
   }
   push("0", "ENDTAB", "0", "ENDSEC");
   push("0", "SECTION", "2", "ENTITIES");
@@ -540,17 +646,29 @@ export function exportLayeredDxf(layout, cfg, meta) {
   };
 
   // Margins & title block
-  addRect(0, 0, pw, ph, "ROTULO");
-  addRect(dx, dy, dw, dh, "ROTULO");
-  addRect(dx, dy + dh, dw, titleH, "ROTULO");
+  addRect(0, 0, pw, ph, ly.title);
+  addRect(dx, dy, dw, dh, ly.title);
+  addRect(dx, dy + dh, dw, titleH, ly.title);
   const titleStr = (cfg.tbTitle || meta.name.replace(/\.[^.]+$/, "")).toUpperCase();
   const sTxt = Math.abs(layout.scale - 1.0) < 1e-3 ? "1:1" : `${layout.scale.toFixed(2)}:1`;
-  addText(dx + 3, dy + dh + titleH * 0.65, `${titleStr}  |  ESCALA ${sTxt} (${cfg.standard})`, 2.6, "ROTULO");
+  addText(dx + 3, dy + dh + titleH * 0.65, `${titleStr}  |  ${tr.scaleShort} ${sTxt} (${cfg.standard})`, 2.6, ly.title);
 
   // Views & auto dims
   for (const pv of layout.placed) {
     const v = pv.view;
     const s = pv.scale;
+    if (cfg.showHidden && v.hiddenSegs && v.hiddenSegs.length) {
+      const hs = v.hiddenSegs;
+      for (let i = 0; i < hs.length; i += 4) {
+        addLine(
+          pv.x + (hs[i] - v.xmin) * s,
+          pv.y + (v.ymax - hs[i + 1]) * s,
+          pv.x + (hs[i + 2] - v.xmin) * s,
+          pv.y + (v.ymax - hs[i + 3]) * s,
+          ly.hidden
+        );
+      }
+    }
     const segs = v.segs;
     for (let i = 0; i < segs.length; i += 4) {
       addLine(
@@ -558,27 +676,27 @@ export function exportLayeredDxf(layout, cfg, meta) {
         pv.y + (v.ymax - segs[i + 1]) * s,
         pv.x + (segs[i + 2] - v.xmin) * s,
         pv.y + (v.ymax - segs[i + 3]) * s,
-        "CONTORNOS"
+        ly.visible
       );
     }
-    addText(pv.x + pv.w * 0.25, pv.y - 2.5, v.label, 2.4, "ROTULO");
+    addText(pv.x + pv.w * 0.25, pv.y - 2.5, localizedViewTitle(pv, tr), 2.4, ly.title);
     if (cfg.showDims && pv.name !== "iso" && pv.name !== "exploded") {
       if (v.width > 0.05) {
         const yd = pv.y + pv.h + 5.2;
-        addLine(pv.x, yd, pv.x + pv.w, yd, "COTAS");
-        addText(pv.x + pv.w * 0.35, yd - 1.5, formatDim(v.width, cfg.dimUnit), 2.4, "COTAS");
+        addLine(pv.x, yd, pv.x + pv.w, yd, ly.dims);
+        addText(pv.x + pv.w * 0.35, yd - 1.5, formatDim(v.width, cfg.dimUnit), 2.4, ly.dims);
       }
       if (v.height > 0.05) {
         const xd = pv.x - 5.2;
-        addLine(xd, pv.y, xd, pv.y + pv.h, "COTAS");
-        addText(xd - 1.5, pv.y + pv.h * 0.65, formatDim(v.height, cfg.dimUnit), 2.4, "COTAS", 90);
+        addLine(xd, pv.y, xd, pv.y + pv.h, ly.dims);
+        addText(xd - 1.5, pv.y + pv.h * 0.65, formatDim(v.height, cfg.dimUnit), 2.4, ly.dims, 90);
       }
     }
   }
 
   for (const m of cfg.customDims || []) {
-    addLine(m.x1, m.y1, m.x2, m.y2, "COTAS");
-    addText(0.5 * (m.x1 + m.x2), 0.5 * (m.y1 + m.y2) - 1.5, formatDim(m.distMm, cfg.dimUnit), 2.5, "COTAS");
+    addLine(m.x1, m.y1, m.x2, m.y2, ly.dims);
+    addText(0.5 * (m.x1 + m.x2), 0.5 * (m.y1 + m.y2) - 1.5, formatDim(m.distMm, cfg.dimUnit), 2.5, ly.dims);
   }
 
   push("0", "ENDSEC", "0", "EOF");

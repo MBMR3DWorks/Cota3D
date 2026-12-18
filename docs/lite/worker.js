@@ -255,25 +255,39 @@ async function parse3MF(buffer, fallbackName) {
 }
 
 function generateDemoAssembly() {
-  function boxTris(x0, y0, z0, x1, y1, z1) {
+  function boxTris(x0, y0, z0, x1, y1, z1, sub = 4) {
+    const out = [];
+    const addQuad = (p00, p10, p11, p01) => {
+      out.push(...p00, ...p10, ...p11, ...p00, ...p11, ...p01);
+    };
+    const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    const addFace = (a, b, c, d) => {
+      for (let i = 0; i < sub; i++) {
+        const u0 = i / sub, u1 = (i + 1) / sub;
+        for (let j = 0; j < sub; j++) {
+          const v0 = j / sub, v1 = (j + 1) / sub;
+          const bilerp = (u, v) => lerp3(lerp3(a, b, u), lerp3(d, c, u), v);
+          addQuad(bilerp(u0, v0), bilerp(u1, v0), bilerp(u1, v1), bilerp(u0, v1));
+        }
+      }
+    };
     const p = [
       [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
       [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
     ];
-    const f = [
-      [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
-      [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6],
-      [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5],
-    ];
-    const out = [];
-    for (const [a, b, c] of f) out.push(...p[a], ...p[b], ...p[c]);
+    addFace(p[0], p[3], p[2], p[1]); // bottom (-Z)
+    addFace(p[4], p[5], p[6], p[7]); // top (+Z)
+    addFace(p[0], p[1], p[5], p[4]); // front (-Y)
+    addFace(p[2], p[3], p[7], p[6]); // back (+Y)
+    addFace(p[0], p[4], p[7], p[3]); // left (-X)
+    addFace(p[1], p[2], p[6], p[5]); // right (+X)
     return new Float32Array(out);
   }
-  // 3-part demo assembly (Base + Tapa Superior + Buje Central) so Exploded + BOM work in 1 tap!
+  // 3-part demo assembly (Base + Top Cover + Center Bushing) so Exploded + BOM work in 1 tap!
   return [
-    { name: "Base_Soporte", rawPos: boxTris(0, 0, 0, 72, 46, 12), colorRgb: [120, 155, 196] },
-    { name: "Tapa_Superior", rawPos: boxTris(6, 5, 12, 66, 41, 18), colorRgb: [146, 178, 146] },
-    { name: "Buje_Central", rawPos: boxTris(26, 15, 18, 46, 31, 30), colorRgb: [196, 168, 120] },
+    { name: "Base_Mount", rawPos: boxTris(0, 0, 0, 72, 46, 12, 4), colorRgb: [120, 155, 196] },
+    { name: "Top_Cover", rawPos: boxTris(6, 5, 12, 66, 41, 18, 4), colorRgb: [146, 178, 146] },
+    { name: "Center_Bushing", rawPos: boxTris(26, 15, 18, 46, 31, 30, 3), colorRgb: [196, 168, 120] },
   ];
 }
 
@@ -400,6 +414,7 @@ function projectPartsList(partsWithOffsets, viewName, label, creaseDeg, withShad
   const cosThresh = Math.cos((creaseDeg * Math.PI) / 180);
 
   const segs = [];
+  const hiddenSegs = [];
   const shadedItems = [];
   const partAnchors = [];
   const trailSegs = [];
@@ -442,17 +457,21 @@ function projectPartsList(partsWithOffsets, viewName, label, creaseDeg, withShad
     for (let i = 0; i < edges.length; i++) {
       const [ax, ay, az, bx, by, bz, t1, t2] = edges[i];
       let keep = false;
+      let isHidden = false;
+      const n1x = normals[t1 * 3], n1y = normals[t1 * 3 + 1], n1z = normals[t1 * 3 + 2];
+      const d1 = n1x * dx + n1y * dy + n1z * dz;
       if (t2 === -1) {
         keep = true;
+        isHidden = d1 < -1e-4;
       } else {
-        const n1x = normals[t1 * 3], n1y = normals[t1 * 3 + 1], n1z = normals[t1 * 3 + 2];
         const n2x = normals[t2 * 3], n2y = normals[t2 * 3 + 1], n2z = normals[t2 * 3 + 2];
+        const d2 = n2x * dx + n2y * dy + n2z * dz;
         if (n1x * n2x + n1y * n2y + n1z * n2z < cosThresh) {
           keep = true;
-        } else {
-          const d1 = n1x * dx + n1y * dy + n1z * dz;
-          const d2 = n2x * dx + n2y * dy + n2z * dz;
-          if ((d1 >= 0 && d2 < 0) || (d1 < 0 && d2 >= 0)) keep = true;
+          isHidden = d1 < -1e-4 && d2 < -1e-4;
+        } else if ((d1 >= 0 && d2 < 0) || (d1 < 0 && d2 >= 0)) {
+          keep = true;
+          isHidden = false;
         }
       }
       if (!keep) continue;
@@ -461,7 +480,8 @@ function projectPartsList(partsWithOffsets, viewName, label, creaseDeg, withShad
       const u2 = (bx + sx) * ux + (by + sy) * uy + (bz + sz) * uz;
       const v2 = (bx + sx) * vx + (by + sy) * vy + (bz + sz) * vz;
       if (Math.hypot(u2 - u1, v2 - v1) < 0.02) continue;
-      segs.push(u1, v1, u2, v2);
+      if (isHidden) hiddenSegs.push(u1, v1, u2, v2);
+      else segs.push(u1, v1, u2, v2);
     }
 
     if (doShade) {
@@ -506,6 +526,7 @@ function projectPartsList(partsWithOffsets, viewName, label, creaseDeg, withShad
     width: Math.max(0, xmax - xmin),
     height: Math.max(0, ymax - ymin),
     segs: new Float32Array(segs),
+    hiddenSegs: new Float32Array(hiddenSegs),
     trailSegs: new Float32Array(trailSegs),
     shadedTris,
     partAnchors,
@@ -614,7 +635,7 @@ self.onmessage = async (ev) => {
         if (!VIEW_BASIS[vName]) continue;
         const pv = projectPartsList(withTopo, vName, VIEW_BASIS[vName].label, opts.creaseDeg || 25, !!opts.shaded);
         views[vName] = pv;
-        transfers.push(pv.segs.buffer);
+        transfers.push(pv.segs.buffer, pv.hiddenSegs.buffer);
         if (pv.shadedTris) transfers.push(pv.shadedTris.buffer);
       }
       if (opts.explodedEnabled) {
@@ -622,8 +643,9 @@ self.onmessage = async (ev) => {
         const shifts = computeExplodedShifts(parts, dims, pct / 100.0);
         const expList = withTopo.map((p, i) => ({ ...p, shift: shifts[i] }));
         const evView = projectPartsList(expList, "iso", `VISTA EXPLOTADA (${pct}%)`, opts.creaseDeg || 25, !!opts.shaded);
+        evView.explodedPct = pct;
         views.exploded = evView;
-        transfers.push(evView.segs.buffer);
+        transfers.push(evView.segs.buffer, evView.hiddenSegs.buffer);
         if (evView.trailSegs) transfers.push(evView.trailSegs.buffer);
         if (evView.shadedTris) transfers.push(evView.shadedTris.buffer);
       }

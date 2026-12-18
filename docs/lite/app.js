@@ -1,5 +1,5 @@
 /* Cota3D Lite — Responsive Touch/Desktop Controller & PWA Wiring */
-import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=6";
+import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=7";
 
 const $ = (id) => document.getElementById(id);
 
@@ -22,7 +22,7 @@ const state = {
   panY: 0,
 };
 
-const worker = new Worker("worker.js?v=6");
+const worker = new Worker("worker.js?v=7");
 
 function showLoading(msg) {
   const ov = $("loadingOverlay");
@@ -46,6 +46,7 @@ function applyLang(l) {
     el.textContent = el.getAttribute(l === "es" ? "data-es" : "data-en");
   });
   $("btnLang").textContent = l === "es" ? "EN" : "ES";
+  if (state.views) rebuildSheet(false);
 }
 
 function readConfig() {
@@ -56,6 +57,7 @@ function readConfig() {
   if ($("vLeft").checked) views.push("left");
   if ($("vIso").checked) views.push("iso");
   return {
+    lang: state.lang,
     views,
     standard: $("selStandard").value,
     upAxis: $("selUp").value,
@@ -73,6 +75,7 @@ function readConfig() {
     showDims: $("chkDims").checked,
     showCal: $("chkCal").checked,
     shaded: $("chkShaded").checked,
+    showHidden: $("chkHidden").checked,
     explodedEnabled: $("chkExploded").checked,
     explodedPct: parseInt($("rngExpPct").value, 10) || 100,
     showBalloons: $("chkBalloons").checked,
@@ -408,7 +411,7 @@ $("rngCrease").addEventListener("change", requestProjection);
 $("rngExpPct").addEventListener("input", () => { $("lblExpPct").textContent = `${$("rngExpPct").value}%`; });
 $("rngExpPct").addEventListener("change", requestProjection);
 
-const layoutIds = ["selStandard", "selScale", "selPaper", "selOrient", "selTheme", "selDimUnit", "chkGrid", "chkDims", "chkCal", "chkBalloons", "chkBom", "selTbStyle"];
+const layoutIds = ["selStandard", "selScale", "selPaper", "selOrient", "selTheme", "selDimUnit", "chkGrid", "chkDims", "chkCal", "chkHidden", "chkBalloons", "chkBom", "selTbStyle"];
 layoutIds.forEach((id) => $(id).addEventListener("change", () => rebuildSheet(id === "selPaper" || id === "selOrient")));
 ["txtTitle", "txtAuthor"].forEach((id) => $(id).addEventListener("input", () => rebuildSheet(false)));
 
