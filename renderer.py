@@ -893,7 +893,17 @@ def _draw_bom_table(
         p.setPen(QPen(theme["border"], 0.30))
         p.setBrush(Qt.NoBrush)
         p.drawRect(QRectF(x, fy, w, 4.2))
-        extra_txt = f"... +{extra} item(ns) adicional(is)" if lang == "pt" else f"... +{extra} ítem(s) adicionales"
+        _extra_fmt = {
+            "es": f"... +{extra} ítem(s) adicionales",
+            "en": f"... +{extra} more item(s)",
+            "pt": f"... +{extra} item(ns) adicional(is)",
+            "de": f"... +{extra} weitere Pos.",
+            "fr": f"... +{extra} élément(s) suppl.",
+            "it": f"... +{extra} altri elementi",
+            "zh": f"... 另有 +{extra} 项",
+            "ja": f"... 他 +{extra} 件",
+        }
+        extra_txt = _extra_fmt.get(str(lang or "en").lower().split("-")[0], _extra_fmt["en"])
         _draw_text_mm(p, x + 2.0, fy + 2.1, extra_txt, 1.7, theme["subtext"], bold=False, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=w - 4.0, box_h=4.0)
 
     p.restore()
@@ -1516,6 +1526,73 @@ def _draw_custom_dim(
         _ACTIVE_BLUEPRINT_FONT_PREF = prev_fp
 
 
+def _draw_pcd_dim(
+    p: QPainter,
+    cd: CustomDimension,
+    cfg: BlueprintConfig,
+    color: QColor,
+) -> None:
+    """Draw IRAM/ISO Bolt Circle Diameter (PCD) with dash-dot pitch circle + leader callout."""
+    cx, cy = float(cd.x1), float(cd.y1)
+    lx, ly = float(cd.x2), float(cd.y2)
+    r = max(float(getattr(cd, "radius_mm", 0.0)), 0.5)
+    n_holes = int(round(float(getattr(cd, "x3", 0.0))))
+
+    p.save()
+    cl_col = QColor(color)
+    cl_col.setAlpha(210)
+    cl_pen = QPen(cl_col, max(0.16, cfg.dim_width_mm * 0.85), Qt.DashDotLine)
+    cl_pen.setCapStyle(Qt.FlatCap)
+    p.setPen(cl_pen)
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(QPointF(cx, cy), r, r)
+
+    arm = min(max(1.8, r * 0.14), 4.0)
+    p.setPen(QPen(cl_col, max(0.14, cfg.dim_width_mm * 0.72), Qt.SolidLine))
+    p.drawLine(QPointF(cx - arm, cy), QPointF(cx + arm, cy))
+    p.drawLine(QPointF(cx, cy - arm), QPointF(cx, cy + arm))
+
+    dx, dy = lx - cx, ly - cy
+    dist_c = math.hypot(dx, dy)
+    ux, uy = (dx / dist_c, dy / dist_c) if dist_c >= 1e-4 else (0.7071, -0.7071)
+    aw = max(1.8, min(3.4, cfg.dim_text_mm * 1.15))
+    ah = aw * 0.34
+    ext_dist = max(dist_c if dist_c >= 1e-4 else r + 8.0, r + aw * 2.2)
+    ex, ey = cx + ux * ext_dist, cy + uy * ext_dist
+    rx1, ry1 = cx + ux * r, cy + uy * r
+
+    pen = QPen(color, cfg.dim_width_mm)
+    pen.setCapStyle(Qt.RoundCap)
+    p.setPen(pen)
+    p.drawLine(QPointF(rx1, ry1), QPointF(ex, ey))
+    _draw_filled_arrow(p, rx1, ry1, ux, uy, aw, ah, color)
+
+    dec = getattr(cfg, "dim_decimals", 2)
+    u = getattr(cd, "unit", "") or cfg.dim_unit
+    if cd.label.strip():
+        txt = cd.label.strip()
+    else:
+        base_txt = format_dim_value(cd.dist_mm, u, "PCD Ø ", decimals=dec)
+        txt = f"{base_txt} ({n_holes}×)" if n_holes >= 2 else base_txt
+
+    h_dir = 1.0 if ux >= -0.05 else -1.0
+    shelf_len = max(12.0, len(txt) * cfg.dim_text_mm * 0.64 + 3.0)
+    sx, sy = ex + h_dir * shelf_len, ey
+    p.drawLine(QPointF(ex, ey), QPointF(sx, sy))
+    _draw_text_mm(
+        p,
+        (ex + sx) * 0.5,
+        ey - cfg.dim_text_mm * 0.78,
+        txt,
+        mm_height=cfg.dim_text_mm,
+        color=color,
+        bold=True,
+        align=Qt.AlignHCenter | Qt.AlignVCenter,
+        box_w=shelf_len + 4.0,
+    )
+    p.restore()
+
+
 def _draw_custom_dim_inner(
     p: QPainter,
     cd: CustomDimension,
@@ -1525,6 +1602,9 @@ def _draw_custom_dim_inner(
     k = getattr(cd, "kind", "linear")
     if k in ("diameter", "radius"):
         _draw_radial_dim(p, cd, cfg, color)
+        return
+    if k == "pcd":
+        _draw_pcd_dim(p, cd, cfg, color)
         return
     if k == "angle":
         _draw_angle_dim(p, cd, cfg, color)

@@ -95,7 +95,12 @@ class BlueprintCanvas(QWidget):
         self.radial_mode: bool = False
         self.angle_mode: bool = False
         self.note_mode: bool = False
+        self.pcd_mode: bool = False
         self.move_views_mode: bool = False
+        self._pcd_c_canvas: Optional[Tuple[float, float]] = None
+        self._pcd_r_canvas: float = 0.0
+        self._pcd_n_holes: int = 0
+        self._pcd_cur_canvas: Optional[Tuple[float, float]] = None
 
         # Sims-style interactive view repositioning + multi-select + auto-reflow state
         self._hover_move_key: str = ""
@@ -188,9 +193,13 @@ class BlueprintCanvas(QWidget):
         self._ang_cur_canvas = None
         self._note_p1_canvas = None
         self._note_cur_canvas = None
+        self._pcd_c_canvas = None
+        self._pcd_r_canvas = 0.0
+        self._pcd_n_holes = 0
+        self._pcd_cur_canvas = None
 
     def _any_draw_mode(self) -> bool:
-        return self.measure_mode or self.radial_mode or self.angle_mode or self.note_mode
+        return self.measure_mode or self.radial_mode or self.angle_mode or self.note_mode or self.pcd_mode
 
     def _clear_balloon_hover_drag(self):
         self._hover_balloon_item = None
@@ -214,6 +223,7 @@ class BlueprintCanvas(QWidget):
             or (self._radial_active is not None)
             or (self._ang_v_canvas is not None)
             or (self._note_p1_canvas is not None)
+            or (self._pcd_c_canvas is not None)
         )
         if not had_active:
             return False
@@ -231,6 +241,7 @@ class BlueprintCanvas(QWidget):
             self.radial_mode = False
             self.angle_mode = False
             self.note_mode = False
+            self.pcd_mode = False
             self._clear_move_selection()
             self._radial_active = None
             self._hover_circle = None
@@ -249,6 +260,7 @@ class BlueprintCanvas(QWidget):
             self.measure_mode = False
             self.angle_mode = False
             self.note_mode = False
+            self.pcd_mode = False
             self._clear_move_selection()
             self._reset_measure_clicks()
             self._clear_balloon_hover_drag()
@@ -268,6 +280,7 @@ class BlueprintCanvas(QWidget):
             self.measure_mode = False
             self.radial_mode = False
             self.note_mode = False
+            self.pcd_mode = False
             self._clear_move_selection()
             self._radial_active = None
             self._hover_circle = None
@@ -286,6 +299,7 @@ class BlueprintCanvas(QWidget):
             self.measure_mode = False
             self.radial_mode = False
             self.angle_mode = False
+            self.pcd_mode = False
             self._clear_move_selection()
             self._radial_active = None
             self._hover_circle = None
@@ -298,6 +312,45 @@ class BlueprintCanvas(QWidget):
         self.setCursor(Qt.CrossCursor if self._any_draw_mode() else Qt.ArrowCursor)
         self.update()
 
+    def set_pcd_mode(self, enabled: bool):
+        self.pcd_mode = enabled
+        if enabled:
+            self.measure_mode = False
+            self.radial_mode = False
+            self.angle_mode = False
+            self.note_mode = False
+            self._clear_move_selection()
+            self._radial_active = None
+            self._hover_circle = None
+            self._hover_arc = None
+            self._clear_balloon_hover_drag()
+            self._ensure_snap_cache()
+        self._reset_measure_clicks()
+        self._active_snap_screen = None
+        self._active_snap_kind = ""
+        self.setCursor(Qt.CrossCursor if self._any_draw_mode() else Qt.ArrowCursor)
+        self.update()
+
+    def _count_pcd_holes(self, cx: float, cy: float, r_canvas: float) -> int:
+        """Count distinct detected circle centers in the same view lying on radius r_canvas around (cx, cy)."""
+        if self.layout_data is None or r_canvas < 0.5:
+            return 0
+        sc = max(self.layout_data.effective_scale, 1e-6)
+        tol = max(0.55 * sc, 0.35)
+        found: List[Tuple[float, float]] = []
+        for pv in self.layout_data.placed_views:
+            if not (pv.x - 10.0 <= cx <= pv.x + pv.w + 10.0 and pv.y - 10.0 <= cy <= pv.y + pv.h + 10.0):
+                continue
+            v = pv.view
+            for item in getattr(v, "detected_circles", []) or []:
+                mcx, mcy, _mr = float(item[0]), float(item[1]), float(item[2])
+                hx = pv.x + (mcx - v.xmin) * sc
+                hy = pv.y + (v.ymax - mcy) * sc
+                if abs(math.hypot(hx - cx, hy - cy) - r_canvas) <= tol:
+                    if not any(math.hypot(hx - ox, hy - oy) <= tol for ox, oy in found):
+                        found.append((hx, hy))
+        return len(found)
+
     def set_move_views_mode(self, enabled: bool):
         self.move_views_mode = enabled
         if enabled:
@@ -305,6 +358,7 @@ class BlueprintCanvas(QWidget):
             self.radial_mode = False
             self.angle_mode = False
             self.note_mode = False
+            self.pcd_mode = False
             self._reset_measure_clicks()
             self._radial_active = None
             self._hover_circle = None
@@ -1162,6 +1216,55 @@ class BlueprintCanvas(QWidget):
                     self.update()
                 return
 
+        if self.pcd_mode and self.layout_data is not None:
+            if event.button() == Qt.RightButton:
+                self._reset_measure_clicks()
+                self.update()
+                return
+            if event.button() == Qt.LeftButton:
+                pt = self._screen_to_canvas_mm(event.position())
+                if pt is None:
+                    return
+                ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
+                if self._pcd_c_canvas is None:
+                    sx, sy, _ = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                    self._pcd_c_canvas = (sx, sy)
+                    self._pcd_r_canvas = 0.0
+                    self._pcd_cur_canvas = (sx, sy)
+                    self.update()
+                elif self._pcd_r_canvas <= 0.0:
+                    cx, cy = self._pcd_c_canvas
+                    sx, sy, _ = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                    r = math.hypot(sx - cx, sy - cy)
+                    if r < 0.3:
+                        return
+                    self._pcd_r_canvas = r
+                    self._pcd_n_holes = self._count_pcd_holes(cx, cy, r)
+                    self._pcd_cur_canvas = pt
+                    self.update()
+                else:
+                    cx, cy = self._pcd_c_canvas
+                    r = self._pcd_r_canvas
+                    sc = max(self.layout_data.effective_scale, 1e-6)
+                    pcd_real_mm = (2.0 * r) / sc
+                    vname = self._find_view_at_canvas(cx, cy)
+                    cd = CustomDimension(
+                        x1=cx,
+                        y1=cy,
+                        x2=pt[0],
+                        y2=pt[1],
+                        dist_mm=pcd_real_mm,
+                        kind="pcd",
+                        radius_mm=r,
+                        view_name=vname,
+                        x3=float(self._pcd_n_holes),
+                    )
+                    if self.on_dimension_added is not None:
+                        self.on_dimension_added(cd)
+                    self._reset_measure_clicks()
+                    self.update()
+                return
+
         if self.angle_mode and self.layout_data is not None:
             if event.button() == Qt.RightButton:
                 self._reset_measure_clicks()
@@ -1493,6 +1596,27 @@ class BlueprintCanvas(QWidget):
                     if self._meas_p1_canvas is not None:
                         self._meas_cur_canvas = (sx, sy)
                         self._meas_cur_screen = s_scr
+                    need_upd = True
+            elif self._active_snap_screen is not None:
+                self._active_snap_screen = None
+                self._active_snap_kind = ""
+                need_upd = True
+        if self.pcd_mode and self.layout_data is not None:
+            pt = self._screen_to_canvas_mm(pos)
+            if pt is not None:
+                if self._pcd_r_canvas > 0.0:
+                    self._pcd_cur_canvas = pt
+                    self._active_snap_screen = None
+                    self._active_snap_kind = ""
+                    need_upd = True
+                else:
+                    ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
+                    sx, sy, kind = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                    s_scr = self._canvas_mm_to_screen(sx, sy) or pos
+                    self._active_snap_kind = kind
+                    self._active_snap_screen = s_scr if kind else None
+                    if self._pcd_c_canvas is not None:
+                        self._pcd_cur_canvas = (sx, sy)
                     need_upd = True
             elif self._active_snap_screen is not None:
                 self._active_snap_screen = None
@@ -1931,8 +2055,36 @@ class BlueprintCanvas(QWidget):
                 p.drawLine(se, QPointF(se.x() + h_dir * 38.0, se.y()))
                 p.restore()
 
+        # Live interactive 3-click PCD / Bolt Circle preview
+        if self.pcd_mode and self._pcd_c_canvas is not None and self._pcd_cur_canvas is not None and self.layout_data is not None:
+            cx, cy = self._pcd_c_canvas
+            sc_c = self._canvas_mm_to_screen(cx, cy)
+            sc_cur = self._canvas_mm_to_screen(*self._pcd_cur_canvas)
+            if sc_c and sc_cur:
+                r_mm = self._pcd_r_canvas if self._pcd_r_canvas > 0.0 else math.hypot(self._pcd_cur_canvas[0] - cx, self._pcd_cur_canvas[1] - cy)
+                sc_edge = self._canvas_mm_to_screen(cx + r_mm, cy)
+                r_px = abs(sc_edge.x() - sc_c.x()) if sc_edge else 0.0
+                p.save()
+                p.setRenderHint(QPainter.Antialiasing, True)
+                if r_px > 2.0:
+                    p.setPen(QPen(QColor(239, 68, 68), 1.6, Qt.DashDotLine))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawEllipse(sc_c, r_px, r_px)
+                    p.setPen(QPen(QColor(239, 68, 68), 1.4, Qt.DashLine))
+                    p.drawLine(sc_c, sc_cur)
+                    pcd_real = (2.0 * r_mm) / max(self.layout_data.effective_scale, 1e-6)
+                    lbl = f"PCD Ø {pcd_real:.2f} mm" + (f" ({self._pcd_n_holes}×)" if self._pcd_n_holes >= 2 else "")
+                    badge = QRectF(sc_cur.x() + 10.0, sc_cur.y() - 22.0, max(120.0, len(lbl) * 7.5), 20.0)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(15, 23, 42, 225))
+                    p.drawRoundedRect(badge, 4, 4)
+                    p.setPen(QColor(255, 255, 255))
+                    p.setFont(QFont("Consolas", 9, QFont.Bold))
+                    p.drawText(badge, Qt.AlignCenter, lbl)
+                p.restore()
+
         # CAD OSNAP reticle (green circle = hole center, amber square = vertex/edge)
-        if (self.measure_mode or self.angle_mode or self.note_mode) and self._active_snap_screen is not None:
+        if (self.measure_mode or self.angle_mode or self.note_mode or self.pcd_mode) and self._active_snap_screen is not None:
             p.save()
             p.setRenderHint(QPainter.Antialiasing, True)
             sp = self._active_snap_screen

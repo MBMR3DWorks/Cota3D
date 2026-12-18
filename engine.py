@@ -2766,12 +2766,16 @@ def compute_explosion_offsets(
     up_axis: str = "Z",
     unit_scale: float = 1.0,
     rot_deg: Tuple[int, int, int] = (0, 0, 0),
+    part_order: Optional[List[int]] = None,
 ) -> Tuple[List[np.ndarray], List[Tuple[np.ndarray, np.ndarray]]]:
     """
     Compute 3D displacement vectors per enabled part and origin-to-exploded trail segments.
-    Returns (offsets_for_enabled_parts, trail_segments_3d).
+    When `part_order` (list of original `model.parts` indices) is provided, parts stack
+    strictly in that user-defined order from `part_order[0]` (anchor) outward along the
+    chosen axis with uniform non-overlapping 3D AABB clearance.
     """
-    enabled_parts = [p for p in model.parts if p.enabled]
+    enabled_pairs = [(idx, p) for idx, p in enumerate(model.parts) if p.enabled]
+    enabled_parts = [p for _, p in enabled_pairs]
     n = len(enabled_parts)
     zero_offsets = [np.zeros(3, dtype=np.float64) for _ in range(n)]
     if n < 2 or explode_factor <= 1e-6:
@@ -2812,6 +2816,50 @@ def compute_explosion_offsets(
 
     mode = (explode_mode or "auto").strip().lower()
     offsets = [np.zeros(3, dtype=np.float64) for _ in range(n)]
+
+    # Custom user-specified explosion order (SolidWorks/Fusion-style explicit sequence)
+    if part_order:
+        orig_to_en = {orig_i: en_i for en_i, (orig_i, _) in enumerate(enabled_pairs)}
+        seq: List[int] = []
+        for oi in part_order:
+            if oi in orig_to_en and orig_to_en[oi] not in seq:
+                seq.append(orig_to_en[oi])
+        for en_i in range(n):
+            if en_i not in seq:
+                seq.append(en_i)
+        if mode in ("axis_x", "axis_y", "axis_z"):
+            u = {"axis_x": np.array([1.0, 0.0, 0.0]), "axis_y": np.array([0.0, 1.0, 0.0]), "axis_z": np.array([0.0, 0.0, 1.0])}[mode]
+        else:
+            try:
+                _u, _sv, vh = np.linalg.svd(C - np.mean(C, axis=0), full_matrices=False)
+                u = np.array(vh[0], dtype=np.float64)
+            except Exception:
+                u = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+            d_end = C[seq[-1]] - C[seq[0]]
+            if float(np.dot(d_end, u)) < -1e-4:
+                u = -u
+            elif abs(float(np.dot(d_end, u))) <= 1e-4:
+                dom = int(np.argmax(np.abs(u)))
+                if u[dom] < 0:
+                    u = -u
+        ef = float(explode_factor)
+        for k_pos in range(1, len(seq)):
+            a = seq[k_pos - 1]
+            b = seq[k_pos]
+            ca = C[a] + offsets[a]
+            cb = C[b]
+            h_a = 0.5 * float(np.dot(sizes[a], np.abs(u)))
+            h_b = 0.5 * float(np.dot(sizes[b], np.abs(u)))
+            lat_ab = min(float(np.max(sizes[a])), float(np.max(sizes[b])))
+            pair_pad = max(3.5, 0.14 * diag, 0.22 * lat_ab) * ef
+            target_b_proj = float(np.dot(ca, u)) + h_a + h_b + pair_pad
+            cur_b_proj = float(np.dot(cb, u))
+            offsets[b] = u * (target_b_proj - cur_b_proj)
+        trails_ord: List[Tuple[np.ndarray, np.ndarray]] = []
+        for i in range(n):
+            if float(np.linalg.norm(offsets[i])) > 1e-3:
+                trails_ord.append((C[i].copy(), C[i] + offsets[i]))
+        return offsets, trails_ord
 
     if mode in ("axis_x", "axis_y", "axis_z"):
         ax_map = {
@@ -3094,6 +3142,7 @@ def project_exploded_view(
     cancel_check: Optional[Callable[[], bool]] = None,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     compute_shading: bool = False,
+    part_order: Optional[List[int]] = None,
 ) -> Optional[ProjectedView]:
     """Project an exploded assembly view with dashed explosion trails and per-part 2D anchors."""
     enabled_pairs = [(idx, p) for idx, p in enumerate(model.parts) if p.enabled]
@@ -3113,6 +3162,7 @@ def project_exploded_view(
         up_axis=up_axis,
         unit_scale=unit_scale,
         rot_deg=rot_deg,
+        part_order=part_order,
     )
 
     if progress_cb:

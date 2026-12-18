@@ -450,6 +450,39 @@ def _emit_custom_dim(
     dec = getattr(cfg, "dim_decimals", 2)
     u = getattr(cd, "unit", "") or cfg.dim_unit
 
+    if k == "pcd":
+        cx, cy = float(cd.x1), float(cd.y1)
+        lx, ly = float(cd.x2), float(cd.y2)
+        r = max(float(getattr(cd, "radius_mm", 0.0)), 0.5)
+        n_holes = int(round(float(getattr(cd, "x3", 0.0))))
+        c_dxf = _canvas_to_dxf(cx, cy, layout, tile)
+        msp.add_circle(c_dxf, r, dxfattribs={"layer": LAYER_EJES})
+
+        dx, dy = lx - cx, ly - cy
+        dist_c = math.hypot(dx, dy)
+        ux, uy = (dx / dist_c, dy / dist_c) if dist_c >= 1e-4 else (0.7071, -0.7071)
+        ext_dist = max(dist_c if dist_c >= 1e-4 else r + 8.0, r + aw * 2.2)
+        ex, ey = cx + ux * ext_dist, cy + uy * ext_dist
+        rx1, ry1 = cx + ux * r, cy + uy * r
+
+        p_r1 = _canvas_to_dxf(rx1, ry1, layout, tile)
+        p_e = _canvas_to_dxf(ex, ey, layout, tile)
+        msp.add_line(p_r1, p_e, dxfattribs={"layer": LAYER_COTAS})
+        _add_arrow(msp, p_r1[0], p_r1[1], ux, -uy, aw, ah, LAYER_COTAS)
+
+        if cd.label.strip():
+            txt = cd.label.strip()
+        else:
+            base_txt = format_dim_value(cd.dist_mm, u, "PCD Ø ", decimals=dec)
+            txt = f"{base_txt} ({n_holes}x)" if n_holes >= 2 else base_txt
+        h_dir = 1.0 if ux >= -0.05 else -1.0
+        shelf_len = max(12.0, len(txt) * cfg.dim_text_mm * 0.66 + 3.0)
+        p_s = _canvas_to_dxf(ex + h_dir * shelf_len, ey, layout, tile)
+        msp.add_line(p_e, p_s, dxfattribs={"layer": LAYER_COTAS})
+        tpt = _canvas_to_dxf((ex + ex + h_dir * shelf_len) * 0.5, ey - cfg.dim_text_mm * 0.78, layout, tile)
+        _add_text(msp, tpt[0], tpt[1], txt, cfg.dim_text_mm, LAYER_COTAS)
+        return
+
     if k in ("diameter", "radius"):
         cx, cy = cd.x1, cd.y1
         lx, ly = cd.x2, cd.y2

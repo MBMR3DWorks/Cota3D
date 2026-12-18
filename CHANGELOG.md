@@ -4,6 +4,14 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [1.7.0] - 2026-12-18
+
+### Added
+- **Bolt Circle / PCD Dimension Tool (`◎ PCD`):** Interactive 3-click Pitch Circle Diameter tool (Click 1 = pattern center, Click 2 = bolt hole center, Click 3 = callout placement) with automatic hole-pattern counting (`PCD Ø 70.00 mm (6×)`), dash-dot centerline pitch circle rendering in Canvas/PDF/SVG/PNG, and native `CIRCLE` on `EJES` + callout on `COTAS` in 1:1 DXF export.
+- **Exploded View Part Order & Anchor Control (`Explosion order...`):** SolidWorks/Fusion-style dialog with drag-and-drop / Up / Down / Reverse / Automatic reset so concentric or ambiguous parts (e.g., threaded collars, rings, hubs) stack in the exact user-defined assembly sequence with uniform non-overlapping spacing.
+- **Complete Brazilian Portuguese (`pt-BR`) Localization (Community PR #4 by @lucasaz):** Full translation of Help/About, keyboard shortcuts, tooltips, status bar, Canvas HUD, Compare panel, BOM editor, and dialogs.
+- **Extended Deep Localization Across All 8 Languages:** Extended dynamic status bar, sheet badge, mesh badge, BOM "+N items" footer, and dialog translations to all 8 supported languages (`en`, `es`, `pt`, `de`, `fr`, `it`, `zh`, `ja`).
+
 ## [1.6.0] - 2026-12-18
 
 ### Added

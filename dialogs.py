@@ -2260,3 +2260,106 @@ class BomEditorDialog(QDialog):
         return overrides
 
 
+
+
+# ---------------------------------------------------------------------------
+# Exploded View Part Order Dialog (SolidWorks/Fusion-style explicit sequence)
+# ---------------------------------------------------------------------------
+
+class ExplosionOrderDialog(QDialog):
+    def __init__(
+        self,
+        parts: List[Tuple[int, str]],
+        current_order: Optional[List[int]] = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Orden de Explosión (Piezas)")
+        self.resize(440, 380)
+        self._orig_parts = list(parts)
+        self._reset_auto = False
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+        lbl = QLabel(
+            "Definí el orden en que se separan las piezas (la 1ª queda como ancla fija y las siguientes se apilan hacia afuera):"
+        )
+        lbl.setWordWrap(True)
+        lbl.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        lay.addWidget(lbl)
+
+        self.lst = QListWidget()
+        self.lst.setDragDropMode(QListWidget.InternalMove)
+        self.lst.setDefaultDropAction(Qt.MoveAction)
+        by_idx = {idx: nm for idx, nm in parts}
+        ordered_indices: List[int] = []
+        if current_order:
+            for oi in current_order:
+                if oi in by_idx and oi not in ordered_indices:
+                    ordered_indices.append(oi)
+        for oi, _ in parts:
+            if oi not in ordered_indices:
+                ordered_indices.append(oi)
+        for oi in ordered_indices:
+            it = QListWidgetItem(f"#{oi + 1}  {by_idx[oi]}")
+            it.setData(Qt.UserRole, oi)
+            self.lst.addItem(it)
+        if self.lst.count() > 0:
+            self.lst.setCurrentRow(0)
+        lay.addWidget(self.lst, 1)
+
+        row_move = QHBoxLayout()
+        btn_up = QPushButton("▲ Subir")
+        btn_up.clicked.connect(lambda: self._move_row(-1))
+        btn_dn = QPushButton("▼ Bajar")
+        btn_dn.clicked.connect(lambda: self._move_row(1))
+        btn_rev = QPushButton("↕ Invertir orden")
+        btn_rev.clicked.connect(self._reverse_order)
+        row_move.addWidget(btn_up)
+        row_move.addWidget(btn_dn)
+        row_move.addWidget(btn_rev)
+        lay.addLayout(row_move)
+
+        row_btns = QHBoxLayout()
+        btn_auto = QPushButton("↺ Automático (Smart)")
+        btn_auto.clicked.connect(self._on_auto)
+        row_btns.addWidget(btn_auto)
+        row_btns.addStretch(1)
+        btn_cancel = QPushButton("Cancelar")
+        btn_cancel.clicked.connect(self.reject)
+        btn_ok = QPushButton("Aceptar")
+        btn_ok.setObjectName("primaryBtn")
+        btn_ok.clicked.connect(self.accept)
+        row_btns.addWidget(btn_cancel)
+        row_btns.addWidget(btn_ok)
+        lay.addLayout(row_btns)
+
+        from i18n_ui_full import translate_widget_tree
+        _p_lang = getattr(parent, "app_settings", {}).get("language", "en") if parent is not None else "en"
+        translate_widget_tree(self, _p_lang)
+
+    def _move_row(self, delta: int):
+        r = self.lst.currentRow()
+        if r < 0:
+            return
+        nr = r + delta
+        if 0 <= nr < self.lst.count():
+            it = self.lst.takeItem(r)
+            self.lst.insertItem(nr, it)
+            self.lst.setCurrentRow(nr)
+
+    def _reverse_order(self):
+        items = [self.lst.takeItem(0) for _ in range(self.lst.count())]
+        for it in reversed(items):
+            self.lst.addItem(it)
+        if self.lst.count() > 0:
+            self.lst.setCurrentRow(0)
+
+    def _on_auto(self):
+        self._reset_auto = True
+        self.accept()
+
+    def get_order(self) -> List[int]:
+        if self._reset_auto:
+            return []
+        return [int(self.lst.item(i).data(Qt.UserRole)) for i in range(self.lst.count())]

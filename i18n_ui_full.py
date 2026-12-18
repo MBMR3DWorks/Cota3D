@@ -210,7 +210,71 @@ _RAW_TABLE: Dict[str, tuple] = {
     "Calibración de Impresora (Barra 50.0 mm)": ("Printer Calibration (50.0 mm Bar)", "Calibração de Impressora (Barra 50.0 mm)", "Druckerkalibrierung (50,0-mm-Balken)", "Étalonnage Imprimante (Barre 50,0 mm)", "Calibrazione Stampante (Barra 50.0 mm)", "打印机校准 (50.0 mm 校准尺)", "プリンター校正 (50.0 mm バー)"),
     "Medida real en X (horizontal):": ("Measured X length (horizontal):", "Medida real em X (horizontal):", "Gemessene X-Länge (horizontal):", "Mesure réelle X (horizontale) :", "Misura reale X (orizzontale):", "实测 X 长度 (水平):", "実測 X 長さ (水平):"),
     "Medida real en Y (vertical):": ("Measured Y length (vertical):", "Medida real em Y (vertical):", "Gemessene Y-Länge (vertikal):", "Mesure réelle Y (verticale) :", "Misura reale Y (verticale):", "实测 Y 长度 (垂直):", "実測 Y 長さ (垂直):"),
+
+    # ---- v1.7.0 Explosion Order, BOM Editor & Search/Shortcut extras ----
+    "Orden de explosión...": ("Explosion order...", "Ordem de explosão...", "Explosionsreihenfolge...", "Ordre d'éclatement...", "Ordine di esplosione...", "爆炸顺序...", "分解順序..."),
+    "Orden de Explosión (Piezas)": ("Explosion Order (Parts)", "Ordem de Explosão (Peças)", "Explosionsreihenfolge (Teile)", "Ordre d'Éclatement (Pièces)", "Ordine di Esplosione (Parti)", "爆炸顺序 (零件)", "分解順序 (部品)"),
+    "Definí el orden en que se separan las piezas (la 1ª queda como ancla fija y las siguientes se apilan hacia afuera):": ("Set the order in which parts separate (the 1st stays fixed as anchor and the rest stack outward):", "Defina a ordem em que as peças se separam (a 1ª fica fixa como âncora):", "Legen Sie die Reihenfolge fest (das 1. Teil bleibt fixiert):", "Définissez l'ordre de séparation (la 1re pièce reste fixe) :", "Imposta l'ordine di separazione (la 1ª resta fissa):", "设置零件分离顺序（第 1 个零件固定为基准，其余依次向外排列）：", "部品の分解順序を設定（1番目が固定基準となり順に外側へ配置）："),
+    "▲ Subir": ("▲ Move Up", "▲ Subir", "▲ Nach oben", "▲ Monter", "▲ Su", "▲ 上移", "▲ 上へ"),
+    "▼ Bajar": ("▼ Move Down", "▼ Descer", "▼ Nach unten", "▼ Descendre", "▼ Giù", "▼ 下移", "▼ 下へ"),
+    "↕ Invertir orden": ("↕ Reverse Order", "↕ Inverter ordem", "↕ Umkehren", "↕ Inverser", "↕ Inverti", "↕ 反转顺序", "↕ 順序を反転"),
+    "↺ Automático (Smart)": ("↺ Automatic (Smart)", "↺ Automático (Smart)", "↺ Automatisch (Smart)", "↺ Automatique (Smart)", "↺ Automatico (Smart)", "↺ 自动 (智能)", "↺ 自動 (スマート)"),
+    "Editar Tabla BOM (Lista de Materiales)": ("Edit BOM Table (Bill of Materials)", "Editar Tabela BOM (Lista de Materiais)", "Stückliste (BOM) bearbeiten", "Éditer la Nomenclature (BOM)", "Modifica Distinta Base (BOM)", "编辑 BOM 物料清单", "BOM 部品表を編集"),
+    "Restaurar originales": ("Restore originals", "Restaurar originais", "Originale wiederherstellen", "Restaurer originaux", "Ripristina originali", "恢复原始名称", "元に戻す"),
+    "Ayuda y Acerca de Cota3D": ("Help & About Cota3D", "Ajuda e Sobre o Cota3D", "Hilfe & Über Cota3D", "Aide et À propos de Cota3D", "Guida e Info su Cota3D", "帮助与关于 Cota3D", "ヘルプと Cota3D について"),
+    "Plano actualizado en escala exacta.": ("Blueprint updated at exact scale.", "Desenho atualizado em escala exata.", "Zeichnung im exakten Maßstab aktualisiert.", "Plan mis à jour à l'échelle exacte.", "Tavola aggiornata in scala esatta.", "图纸已按精确比例更新。", "図面を正確な尺度で更新しました。"),
+    "Plano actualizado al instante (desde caché).": ("Blueprint updated instantly (cached).", "Desenho atualizado instantaneamente (cache).", "Zeichnung sofort aktualisiert (Cache).", "Plan mis à jour instantanément (cache).", "Tavola aggiornata istantaneamente (cache).", "图纸已即时更新（来自缓存）。", "図面を即座に更新しました（キャッシュ）。"),
+    "Ajustes aplicados y guardados.": ("Settings applied and saved.", "Configurações aplicadas e salvas.", "Einstellungen übernommen und gespeichert.", "Paramètres appliqués et enregistrés.", "Impostazioni applicate e salvate.", "设置已应用并保存。", "設定を適用して保存しました。"),
+    "Sin cambios pendientes en Ajustes.": ("No pending changes in Settings.", "Sem alterações pendentes nas Configurações.", "Keine ausstehenden Änderungen.", "Aucune modification en attente.", "Nessuna modifica in sospeso.", "设置无待保存更改。", "未保存の変更はありません。"),
+    "Orden de explosión actualizado.": ("Explosion order updated.", "Ordem de explosão atualizada.", "Explosionsreihenfolge aktualisiert.", "Ordre d'éclatement mis à jour.", "Ordine di esplosione aggiornato.", "爆炸顺序已更新。", "分解順序を更新しました。"),
+    "Orden de explosión restaurado a Automático (Smart).": ("Explosion order reset to Automatic (Smart).", "Ordem de explosão restaurada para Automático (Smart).", "Explosionsreihenfolge auf Automatisch zurückgesetzt.", "Ordre d'éclatement réinitialisé en Automatique.", "Ordine di esplosione ripristinato ad Automatico.", "爆炸顺序已重置为自动（智能）。", "分解順序を自動（スマート）にリセットしました。"),
+    "Herramienta PCD desactivada.": ("PCD tool deactivated.", "Ferramenta PCD desativada.", "PCD-Werkzeug deaktiviert.", "Outil PCD désactivé.", "Strumento PCD disattivato.", "PCD 工具已关闭。", "PCD ツールを終了しました。"),
+    "PCD / Círculo de centros: Clic 1 (Centro) → Clic 2 (Centro de un agujero) → Clic 3 (ubicar cota). Ctrl=imán, Esc=cancelar.": ("PCD / Bolt Circle: Click 1 (Center) → Click 2 (Hole center) → Click 3 (place callout). Ctrl=snap, Esc=cancel.", "PCD / Círculo de furos: Clique 1 (Centro) → Clique 2 (Centro de um furo) → Clique 3 (posicionar cota).", "PCD / Lochkreis: Klick 1 (Zentrum) → Klick 2 (Bohrungsmitte) → Klick 3 (Maß platzieren).", "PCD / Cercle de perçage : Clic 1 (Centre) → Clic 2 (Centre d'un trou) → Clic 3 (placer la cote).", "PCD / Cerchio fori: Clic 1 (Centro) → Clic 2 (Centro foro) → Clic 3 (posiziona quota).", "PCD / 节圆直径：第1次点击（中心）→ 第2次点击（孔中心）→ 第3次点击（放置标注）。", "PCD / ピッチ円：1クリック目（中心）→ 2クリック目（穴中心）→ 3クリック目（寸法配置）。"),
 }
+
+
+def fix_dynamic_text(text: str, lang: object) -> str:
+    """Translate dynamic status/badge/label strings for all 8 languages (delegates PT to i18n_pt_extra)."""
+    if not text:
+        return text
+    lk = normalize_lang(lang, default="en")
+    if lk == "es":
+        return text
+    if lk == "pt":
+        try:
+            from i18n_pt_extra import fix_pt
+            return fix_pt(text)
+        except Exception:
+            pass
+    if text in _RAW_TABLE:
+        return translate_text(text, lk)
+    import re
+    # Dynamic "Dimensiones: X × Y × Z mm"
+    if text.startswith("Dimensiones:"):
+        lbl = {"en": "Dimensions:", "pt": "Dimensões:", "de": "Abmessungen:", "fr": "Dimensions :", "it": "Dimensioni:", "zh": "尺寸：", "ja": "寸法："}.get(lk, "Dimensions:")
+        return lbl + text[len("Dimensiones:"):]
+    # Dynamic "Malla • 26k tri"
+    if text.startswith("Malla • "):
+        lbl = {"en": "Mesh • ", "pt": "Malha • ", "de": "Netz • ", "fr": "Maillage • ", "it": "Mesh • ", "zh": "网格 • ", "ja": "メッシュ • "}.get(lk, "Mesh • ")
+        return lbl + text[len("Malla • "):]
+    # Dynamic "1 hoja A4 (Horizontal)" / "N hojas A4 (...)"
+    m = re.match(r"^(\d+)\s+hoja(s?)\s+(.+)$", text)
+    if m:
+        cnt, rest = m.group(1), m.group(3)
+        ori_map = {
+            "Horizontal": translate_text("Horizontal", lk),
+            "Vertical": translate_text("Vertical", lk),
+        }
+        for k_o, v_o in ori_map.items():
+            rest = rest.replace(k_o, v_o)
+        sw = {"en": "sheet" if cnt == "1" else "sheets", "pt": "folha" if cnt == "1" else "folhas", "de": "Blatt" if cnt == "1" else "Blätter", "fr": "feuille" if cnt == "1" else "feuilles", "it": "foglio" if cnt == "1" else "fogli", "zh": "页", "ja": "枚"}.get(lk, "sheet")
+        return f"{cnt} {sw} {rest}"
+    # Dynamic "Autoguardado completado (N plano/s)."
+    m2 = re.match(r"^Autoguardado completado \((\d+) plano/s\)\.$", text)
+    if m2:
+        n = m2.group(1)
+        return {"en": f"Autosave complete ({n} blueprint(s)).", "de": f"Automatisches Speichern abgeschlossen ({n}).", "fr": f"Sauvegarde auto terminée ({n}).", "it": f"Salvataggio automatico completato ({n}).", "zh": f"自动保存完成（{n} 张图纸）。", "ja": f"自動保存完了（{n} 件）。"}.get(lk, f"Autosave complete ({n}).")
+    return text
 
 
 def translate_text(es_text: str, lang: object) -> str:

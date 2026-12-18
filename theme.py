@@ -15,7 +15,7 @@ from layout import PAPER_SIZES_MM
 from i18n import I18N_UI, LANGUAGE_CHOICES, SUPPORTED_LANGUAGES, normalize_lang, tr_ui
 from i18n_ui_full import detect_os_lang
 
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 PROJECT_EXT = ".cota3d"
 PROJECT_SCHEMA_VERSION = 1
 HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [

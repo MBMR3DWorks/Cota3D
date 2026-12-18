@@ -564,7 +564,11 @@ class ProjectWorker(QThread):
                     return
 
             if self.exploded_cfg is not None:
-                ef, em, ev = self.exploded_cfg
+                if len(self.exploded_cfg) >= 4:
+                    ef, em, ev, exp_ord = self.exploded_cfg[0], self.exploded_cfg[1], self.exploded_cfg[2], list(self.exploded_cfg[3])
+                else:
+                    ef, em, ev = self.exploded_cfg[0], self.exploded_cfg[1], self.exploded_cfg[2]
+                    exp_ord = []
                 self.progress.emit(self.req_id, 72, 100, "Proyectando vista explotada...")
                 pv_exp = project_exploded_view(
                     self.model,
@@ -578,6 +582,7 @@ class ProjectWorker(QThread):
                     include_hidden=False,
                     cancel_check=self.is_cancelled,
                     compute_shading=self.compute_shading,
+                    part_order=exp_ord or None,
                 )
                 if self._cancelled:
                     return
@@ -668,6 +673,7 @@ class TabState:
     view_offsets: Dict[str, Tuple[float, float]] = dataclasses.field(default_factory=dict)
     bom_overrides: Dict[str, Tuple[str, str]] = dataclasses.field(default_factory=dict)
     balloon_offsets: Dict[int, Tuple[float, float]] = dataclasses.field(default_factory=dict)
+    explode_order: List[int] = dataclasses.field(default_factory=list)
     history_undo: List[_UndoEntry] = dataclasses.field(default_factory=list)
     history_redo: List[_UndoEntry] = dataclasses.field(default_factory=list)
     view_cache: Dict[tuple, ProjectedView] = dataclasses.field(default_factory=dict)
@@ -768,6 +774,7 @@ class MainWindow(QMainWindow):
         self.view_offsets: Dict[str, Tuple[float, float]] = {}
         self.bom_overrides: Dict[str, Tuple[str, str]] = {}
         self.balloon_offsets: Dict[int, Tuple[float, float]] = {}
+        self.explode_order: List[int] = []
         self._history_undo: List[_UndoEntry] = []
         self._history_redo: List[_UndoEntry] = []
         self._last_undo_state: Optional[_UndoEntry] = None
@@ -1595,6 +1602,11 @@ class MainWindow(QMainWindow):
         self.btn_edit_bom = QPushButton("Editar Tabla BOM...")
         self.btn_edit_bom.clicked.connect(self._on_edit_bom)
         lay_asm.addWidget(self.btn_edit_bom, 9, 0, 1, 2)
+
+        self.btn_exp_order = QPushButton("Orden de explosión...")
+        self.btn_exp_order.setToolTip("Reordenar la secuencia de explosión de piezas (ancla fija y orden de separación).")
+        self.btn_exp_order.clicked.connect(self._on_edit_explosion_order)
+        lay_asm.addWidget(self.btn_exp_order, 10, 0, 1, 2)
         sec_asm.content_layout.addLayout(lay_asm)
 
         # 5) Scale, Paper & Auto-Tiling (Collapsible)
@@ -2080,6 +2092,14 @@ class MainWindow(QMainWindow):
         self.btn_angle.setToolTip("Acotar ángulo (∠): Clic 1 = Vértice, Clic 2 = Brazo 1, Clic 3 = Brazo 2 (Ctrl=imán, Shift=0°/90°)")
         self.btn_angle.toggled.connect(self._on_angle_toggled)
         nav_bar.addWidget(self.btn_angle)
+
+        self.btn_pcd = QPushButton("◎ PCD")
+        self.btn_pcd.setObjectName("flatBtn")
+        self.btn_pcd.setCheckable(True)
+        self.btn_pcd.setChecked(False)
+        self.btn_pcd.setToolTip("Círculo de centros / PCD (Bolt Circle): Clic 1 = Centro de pieza, Clic 2 = Centro de un agujero, Clic 3 = Ubicar cota")
+        self.btn_pcd.toggled.connect(self._on_pcd_toggled)
+        nav_bar.addWidget(self.btn_pcd)
 
         self.btn_note = QPushButton("Nota")
         self.btn_note.setObjectName("flatBtn")
@@ -2780,6 +2800,7 @@ class MainWindow(QMainWindow):
             self.custom_dims = [dataclasses.replace(cd) for cd in t.custom_dims]
             self.view_offsets = dict(t.view_offsets)
             self.bom_overrides = dict(t.bom_overrides)
+            self.explode_order = list(getattr(t, "explode_order", []) or [])
             self.balloon_offsets = dict(t.balloon_offsets)
             self._history_undo = [self._clone_undo_entry(e) for e in t.history_undo]
             self._history_redo = [self._clone_undo_entry(e) for e in t.history_redo]
@@ -3387,11 +3408,12 @@ class MainWindow(QMainWindow):
                 self.tbl_compare.setItem(r_i, c_i, it)
 
     def _lx(self, text: str) -> str:
-        """Texto dinâmico em espanhol -> pt-BR quando o idioma é português."""
-        if self.app_settings.get("language") == "pt":
-            from i18n_pt_extra import fix_pt
-            return fix_pt(text)
-        return text
+        """Translate dynamic Spanish strings to the active UI language (all 8 languages)."""
+        lang = self.app_settings.get("language", "en")
+        if lang == "es":
+            return text
+        from i18n_ui_full import fix_dynamic_text
+        return fix_dynamic_text(text, lang)
 
     def _set_status(self, msg: str):
         self.lbl_status.setText(self._lx(msg))
@@ -3991,6 +4013,12 @@ class MainWindow(QMainWindow):
             return f"∠ {cd.dist_mm:.1f}°"
         if k == "note":
             return cd.label.strip() or "Nota"
+        if k == "pcd":
+            u = getattr(cd, "unit", "") or self._current_dim_unit()
+            prec = int(self.app_settings.get("dim_decimals", 2))
+            base = format_dim_value(cd.dist_mm, u, "PCD Ø ", decimals=prec)
+            nh = int(round(float(getattr(cd, "x3", 0.0))))
+            return f"{base} ({nh}×)" if nh >= 2 else base
         u = getattr(cd, "unit", "") or self._current_dim_unit()
         pref = "Ø " if k == "diameter" else ("R " if k == "radius" else "")
         prec = int(self.app_settings.get("dim_decimals", 2))
@@ -4232,7 +4260,7 @@ class MainWindow(QMainWindow):
         self._set_status("Cota eliminada (Ctrl+Z para deshacer).")
 
     def _uncheck_other_canvas_tools(self, keep: QPushButton):
-        for btn in (self.btn_measure, self.btn_radial, self.btn_angle, self.btn_note, self.btn_move_views):
+        for btn in (self.btn_measure, self.btn_radial, self.btn_angle, self.btn_pcd, self.btn_note, self.btn_move_views):
             if btn is not keep and btn.isChecked():
                 btn.blockSignals(True)
                 btn.setChecked(False)
@@ -4264,6 +4292,15 @@ class MainWindow(QMainWindow):
             self._set_status("Acotar Ángulo (∠): Clic 1 (Vértice) → Clic 2 (Lado 1) → Clic 3 (Lado 2) → Clic 4 afuera para ubicar el arco. Ctrl=imán, Shift=0°/90°, Esc=cancelar.")
         else:
             self._set_status("Herramienta de ángulo desactivada.")
+
+    def _on_pcd_toggled(self, checked: bool):
+        if checked:
+            self._uncheck_other_canvas_tools(self.btn_pcd)
+        self.canvas.set_pcd_mode(checked)
+        if checked:
+            self._set_status("PCD / Círculo de centros: Clic 1 (Centro) → Clic 2 (Centro de un agujero) → Clic 3 (ubicar cota). Ctrl=imán, Esc=cancelar.")
+        else:
+            self._set_status("Herramienta PCD desactivada.")
 
     def _on_note_toggled(self, checked: bool):
         if checked:
@@ -4649,6 +4686,8 @@ class MainWindow(QMainWindow):
             self._set_status("Herramienta Ø / R desactivada (Esc).")
         elif self.btn_angle.isChecked():
             self.btn_angle.setChecked(False)
+        elif hasattr(self, "btn_pcd") and self.btn_pcd.isChecked():
+            self.btn_pcd.setChecked(False)
             self._set_status("Herramienta de ángulo desactivada (Esc).")
         elif self.btn_note.isChecked():
             self.btn_note.setChecked(False)
@@ -5052,6 +5091,29 @@ class MainWindow(QMainWindow):
             self.bom_overrides = dlg.get_overrides()
             self._save_active_tab_state()
             self._rebuild_layout_only(reset_view=False, undo_label="Editar Tabla BOM")
+
+    def _on_edit_explosion_order(self):
+        if self.model is None or len(self.model.parts) < 2:
+            QMessageBox.information(
+                self,
+                "Orden de Explosión",
+                "Cargá un ensamble 3D con 2 o más piezas para definir el orden de explosión.",
+            )
+            return
+        from dialogs import ExplosionOrderDialog
+        enabled_parts = [(i, (p.definition_name or p.name or f"Pieza {i + 1}").strip()) for i, p in enumerate(self.model.parts) if p.enabled]
+        if len(enabled_parts) < 2:
+            QMessageBox.information(self, "Orden de Explosión", "Activá al menos 2 piezas en el modelo.")
+            return
+        dlg = ExplosionOrderDialog(enabled_parts, current_order=self.explode_order, parent=self)
+        if dlg.exec() == QDialog.Accepted:
+            self.explode_order = dlg.get_order()
+            if self._active_tab_idx >= 0 and self._active_tab_idx < len(self._tabs):
+                self._tabs[self._active_tab_idx].explode_order = list(self.explode_order)
+            if not self.chk_exploded.isChecked():
+                self.chk_exploded.setChecked(True)
+            self._schedule_projection()
+            self._set_status("Orden de explosión actualizado." if self.explode_order else "Orden de explosión restaurado a Automático (Smart).")
             self._set_status("Tabla BOM actualizada.")
 
     def _on_exp_pct_changed(self, val: int):
@@ -5131,8 +5193,9 @@ class MainWindow(QMainWindow):
             exp_pct = int(self.sld_exp_pct.value())
             exp_mode = exp_mode_map[self.cmb_exp_mode.currentIndex()]
             exp_view = exp_view_map[self.cmb_exp_view.currentIndex()]
-            req_keys["exploded"] = (parts_mask, up_axis, unit_scale, rot_tuple, crease, show_shaded, exp_pct, exp_mode, exp_view, "exploded")
-            exploded_cfg = (exp_pct / 100.0, exp_mode, exp_view)
+            exp_ord = tuple(getattr(self, "explode_order", []) or [])
+            req_keys["exploded"] = (parts_mask, up_axis, unit_scale, rot_tuple, crease, show_shaded, exp_pct, exp_mode, exp_view, exp_ord, "exploded")
+            exploded_cfg = (exp_pct / 100.0, exp_mode, exp_view, exp_ord)
             need_exploded = req_keys["exploded"] not in self._view_cache
 
         missing_norm = [vn for vn in views if req_keys[vn] not in self._view_cache]
