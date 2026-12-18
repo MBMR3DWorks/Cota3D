@@ -124,6 +124,7 @@ class BlueprintConfig:
     show_bom: bool = True
     bom_entries: List[Any] = field(default_factory=list)
     show_shaded: bool = False
+    lang: str = "es"               # "es" or "en" — controls blueprint labels, title block, BOM & DXF text
 
 
 def bom_table_metrics(

@@ -4,6 +4,19 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [v1.5.2] — 2026-12-18
+
+### Mejoras y correcciones (Community Feedback — Issues #1, #2, #3)
+- **Impresión y PDF 1:1 sin recortes (Issue #3):**
+  - `make_qt_page_layout()` ahora mapea todos los tamaños estándar (`A5`–`A0`, `Carta/Letter`, `Oficio/Legal`, `Tabloide/Tabloid`) a `QPageSize.PageSizeId` nativo con orientación real `Landscape`/`Portrait` y `FullPageMode`, evitando que los drivers de Windows/macOS/Linux (como *Microsoft Print to PDF*) rechacen el tamaño personalizado y recorten láminas horizontales.
+  - Refuerzo de `@media print` en Cota3D Lite para evitar cortes en impresión PDF desde navegadores.
+- **Láminas, rótulo, BOM, DXF y menú lateral 100% en Inglés o 100% en Español (Issue #1):**
+  - Al seleccionar **English** en Ajustes, todos los títulos de vistas (`TOP`, `FRONT`, `RIGHT`, `LEFT`, `ISOMETRIC`, `EXPLODED VIEW`), barra de calibración `50.0 mm`, tabla BOM, rótulo (Compacto e IRAM 4508), mosaicos, DXF y checkboxes del panel lateral pasan íntegramente a inglés sin textos mezclados (y a español puro en `ES`), con actualización en vivo.
+- **Cota3D Lite (Web PWA & Android APK):**
+  - Alineación corregida de la vista `LEFT` en norma ANSI 3er Diedro (Issue #2), sombreado subdividido en el ensamble demo, globos sin solapamiento con el título y switch de **Líneas ocultas punteadas** (`Hidden Lines`).
+
+---
+
 ## [v1.5.1] — 2026-12-17
 
 ### Mejoras y correcciones

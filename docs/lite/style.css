@@ -247,4 +247,5 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(-
   .app-shell, .workspace, .viewport-wrap { display: block !important; height: auto !important; overflow: visible !important; background: #fff !important; }
   .stage { position: static !important; transform: none !important; }
   .sheet-shadow { box-shadow: none !important; border-radius: 0 !important; }
+  .sheet-shadow svg { display: block !important; max-width: 100vw !important; max-height: 100vh !important; width: 100% !important; height: auto !important; }
 }

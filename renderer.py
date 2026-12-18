@@ -326,16 +326,210 @@ def _draw_arrow_dim(
         p.restore()
 
 
+# ---------------------------------------------------------------------------
+# Blueprint Localization (Pure EN / Pure ES) & Standard Qt Page Layout Helper
+# ---------------------------------------------------------------------------
+
+_BP_I18N: Dict[str, Dict[str, str]] = {
+    "es": {
+        "cal_bar": "50.0 mm REALES — VERIFICAR CON REGLA (Escala {scale})",
+        "bom_no": "Nº",
+        "bom_desc": "PIEZA / DESCRIPCIÓN",
+        "bom_mat": "MATERIAL",
+        "bom_qty": "CANT.",
+        "bom_part_fallback": "Pieza",
+        "default_header": "COTA3D — PLANO TÉCNICO",
+        "author": "AUTOR",
+        "project": "PROY./DIV.",
+        "date": "FECHA",
+        "date_short": "Fecha",
+        "scale": "ESCALA",
+        "scale_short": "ESC.",
+        "scale_real": "1:1 (REAL)",
+        "std_prefix": "Norma",
+        "std_iso": "ISO (1er Diedro)",
+        "std_ansi": "ANSI (3er Diedro)",
+        "paper": "PAPEL",
+        "sheet_default": "LÁMINA Nº 1",
+        "sheet_compact": "HOJA 1/1",
+        "print_100": "Imprimir 100%",
+        "mosaic": "MOSAICO",
+        "sheets_100": "{n} hojas 100%",
+        "reviewer": "REVISÓ",
+        "material": "MAT./OBS.",
+        "mosaic_tag": "MOSAICO {code} (Hoja {idx}/{tot} • Fila {row}, Col {col}) — {name} • Cortar por línea punteada y alinear cruces (+)",
+        "dxf_scale_mm": "Escala 1:1 mm",
+        "dxf_cal": "50.0 mm (Escala {scale})",
+    },
+    "en": {
+        "cal_bar": "50.0 mm TRUE SCALE — VERIFY WITH RULER (Scale {scale})",
+        "bom_no": "ITEM",
+        "bom_desc": "PART / DESCRIPTION",
+        "bom_mat": "MATERIAL",
+        "bom_qty": "QTY.",
+        "bom_part_fallback": "Part",
+        "default_header": "COTA3D — TECHNICAL DRAWING",
+        "author": "AUTHOR",
+        "project": "PROJ./DIV.",
+        "date": "DATE",
+        "date_short": "Date",
+        "scale": "SCALE",
+        "scale_short": "SCALE",
+        "scale_real": "1:1 (TRUE)",
+        "std_prefix": "Std.",
+        "std_iso": "ISO (1st Angle)",
+        "std_ansi": "ANSI (3rd Angle)",
+        "paper": "PAPER",
+        "sheet_default": "SHEET Nº 1",
+        "sheet_compact": "SHEET 1/1",
+        "print_100": "Print 100%",
+        "mosaic": "TILED",
+        "sheets_100": "{n} sheets 100%",
+        "reviewer": "REV.",
+        "material": "MAT./NOTES",
+        "mosaic_tag": "TILE {code} (Sheet {idx}/{tot} • Row {row}, Col {col}) — {name} • Cut along dashed line & align crosshairs (+)",
+        "dxf_scale_mm": "Scale 1:1 mm",
+        "dxf_cal": "50.0 mm (Scale {scale})",
+    },
+}
+
+_VIEW_TITLES: Dict[str, Dict[str, str]] = {
+    "es": {
+        "top": "PLANTA",
+        "front": "FRENTE",
+        "right": "PERFIL DER.",
+        "left": "PERFIL IZQ.",
+        "bottom": "INFERIOR",
+        "back": "POSTERIOR",
+        "iso": "ISOMÉTRICA",
+        "cavalier": "CABALLERA (45°)",
+        "section": "CORTE A-A",
+        "exploded": "VISTA EXPLOTADA",
+    },
+    "en": {
+        "top": "TOP",
+        "front": "FRONT",
+        "right": "RIGHT",
+        "left": "LEFT",
+        "bottom": "BOTTOM",
+        "back": "BACK",
+        "iso": "ISOMETRIC",
+        "cavalier": "CAVALIER (45°)",
+        "section": "SECTION A-A",
+        "exploded": "EXPLODED VIEW",
+    },
+}
+
+
+def bp_i18n(cfg: Optional[BlueprintConfig]) -> Dict[str, str]:
+    lang = str(getattr(cfg, "lang", "es") or "es").lower()
+    return _BP_I18N["en"] if lang.startswith("en") else _BP_I18N["es"]
+
+
+def localize_view_label(view_name: str, raw_label: str, lang: str = "es") -> str:
+    lk = "en" if str(lang or "es").lower().startswith("en") else "es"
+    vn = str(view_name or "").lower()
+    if vn == "exploded":
+        import re
+        m = re.search(r"\((\d+%)\)", str(raw_label or ""))
+        pct = f" ({m.group(1)})" if m else ""
+        return f"{_VIEW_TITLES[lk]['exploded']}{pct}"
+    if vn == "section":
+        if lk == "en" and str(raw_label or "").upper().startswith("CORTE"):
+            return str(raw_label).replace("CORTE", "SECTION", 1).replace("Corte", "Section", 1)
+        return _VIEW_TITLES[lk]["section"] if not raw_label else str(raw_label)
+    if vn in _VIEW_TITLES[lk]:
+        return _VIEW_TITLES[lk][vn]
+    return str(raw_label or vn.upper())
+
+
+def localize_default_header(header: str, lang: str = "es") -> str:
+    lk = "en" if str(lang or "es").lower().startswith("en") else "es"
+    h = (header or "").strip()
+    if not h or h.upper() in ("COTA3D — PLANO TÉCNICO", "BLUEPRINT 3D — PLANO TÉCNICO"):
+        return _BP_I18N[lk]["default_header"]
+    return h.upper()
+
+
+def localize_default_sheet_no(sheet_no: str, lang: str = "es") -> str:
+    lk = "en" if str(lang or "es").lower().startswith("en") else "es"
+    s = (sheet_no or "").strip()
+    if lk == "en":
+        if s.upper() == "LÁMINA Nº 1":
+            return "SHEET Nº 1"
+        if s.upper().startswith("LÁMINA Nº 2"):
+            return s.replace("LÁMINA Nº 2", "SHEET Nº 2").replace("ENSAMBLE", "ASSEMBLY")
+    return s
+
+
+_QT_PAGE_SIZE_IDS = {
+    "A5": QPageSize.A5,
+    "A4": QPageSize.A4,
+    "A3": QPageSize.A3,
+    "A2": QPageSize.A2,
+    "A1": QPageSize.A1,
+    "A0": QPageSize.A0,
+    "CARTA": QPageSize.Letter,
+    "LETTER": QPageSize.Letter,
+    "OFICIO": QPageSize.Legal,
+    "LEGAL": QPageSize.Legal,
+    "TABLOIDE": QPageSize.Tabloid,
+    "TABLOID": QPageSize.Tabloid,
+}
+
+
+def make_qt_page_layout(
+    paper_w_mm: float,
+    paper_h_mm: float,
+    paper_size_name: str = "",
+) -> QPageLayout:
+    """
+    Build a standards-compliant QPageLayout for QPdfWriter and QPrinter.
+    Maps standard paper names (A4, A3, Letter/Carta, Legal, Tabloid, etc.) to
+    native QPageSize.PageSizeId + proper Landscape/Portrait orientation so OS
+    PDF/print drivers (e.g. Microsoft Print to PDF) never reject custom page
+    sizes or fall back to mismatched Portrait Letter/A4 and clip the drawing.
+    """
+    is_landscape = float(paper_w_mm) > float(paper_h_mm) + 0.1
+    orient = QPageLayout.Landscape if is_landscape else QPageLayout.Portrait
+    key = str(paper_size_name or "").strip().upper()
+    ps_id = _QT_PAGE_SIZE_IDS.get(key)
+    if ps_id is not None:
+        ps = QPageSize(ps_id)
+    else:
+        # Match by physical portrait dimensions (within 1.5 mm tolerance)
+        short_mm = min(float(paper_w_mm), float(paper_h_mm))
+        long_mm = max(float(paper_w_mm), float(paper_h_mm))
+        matched_id = None
+        for cand_id in (
+            QPageSize.A4, QPageSize.Letter, QPageSize.A3, QPageSize.Legal,
+            QPageSize.Tabloid, QPageSize.A5, QPageSize.A2, QPageSize.A1, QPageSize.A0,
+        ):
+            sz = QPageSize.size(cand_id, QPageSize.Millimeter)
+            if abs(sz.width() - short_mm) < 1.5 and abs(sz.height() - long_mm) < 1.5:
+                matched_id = cand_id
+                break
+        if matched_id is not None:
+            ps = QPageSize(matched_id)
+        else:
+            ps = QPageSize(QSizeF(short_mm, long_mm), QPageSize.Millimeter, "CustomBlueprint")
+    pl = QPageLayout(ps, orient, QMarginsF(0.0, 0.0, 0.0, 0.0), QPageLayout.Millimeter)
+    pl.setMode(QPageLayout.FullPageMode)
+    return pl
+
+
 def _draw_calibration_bar(
     p: QPainter,
     x: float,
     y: float,
     scale: float,
     theme: Dict[str, QColor],
+    lang: str = "es",
 ) -> None:
     bar_mm = 50.0
     h = 2.8
     col = theme["cal"]
+    tr = _BP_I18N["en"] if str(lang or "es").lower().startswith("en") else _BP_I18N["es"]
 
     p.setPen(QPen(col, 0.25))
     for i in range(5):
@@ -351,7 +545,7 @@ def _draw_calibration_bar(
         p,
         x + bar_mm + 2.5,
         y + h * 0.5,
-        f"50.0 mm REALES — VERIFICAR CON REGLA (Escala {scale_str})",
+        tr["cal_bar"].format(scale=scale_str),
         mm_height=2.4,
         color=col,
         bold=True,
@@ -723,10 +917,12 @@ def _draw_bom_table(
     hdr_h: float = 5.8,
     row_h: float = 4.6,
     col_gap: float = 2.5,
+    lang: str = "es",
 ) -> None:
     """Draw Solid Edge-style Bill of Materials (BOM) table in top-left of Sheet A1 (1 or 2 columns)."""
     if not entries or w <= 5.0:
         return
+    tr = _BP_I18N["en"] if str(lang or "es").lower().startswith("en") else _BP_I18N["es"]
     n_cols = max(1, int(n_cols))
     rows_per_col = max(1, int(rows_per_col))
     cap = n_cols * rows_per_col
@@ -768,10 +964,10 @@ def _draw_bom_table(
         p.drawLine(QPointF(c2, y), QPointF(c2, y + col_h))
         p.drawLine(QPointF(c3, y), QPointF(c3, y + col_h))
 
-        _draw_text_mm(p, (cx0 + c1) * 0.5, y + hdr_h * 0.5, "Nº", f_hdr, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(c1 - cx0) - 1.0, box_h=hdr_h)
-        _draw_text_mm(p, c1 + 1.2, y + hdr_h * 0.5, "PIEZA / DESCRIPCIÓN", f_hdr, theme["text"], bold=True, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c2 - c1) - 2.0, box_h=hdr_h)
-        _draw_text_mm(p, c2 + 1.2, y + hdr_h * 0.5, "MATERIAL", f_hdr, theme["text"], bold=True, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c3 - c2) - 2.0, box_h=hdr_h)
-        _draw_text_mm(p, (c3 + cx0 + col_w) * 0.5, y + hdr_h * 0.5, "CANT.", f_hdr, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(cx0 + col_w - c3) - 1.0, box_h=hdr_h)
+        _draw_text_mm(p, (cx0 + c1) * 0.5, y + hdr_h * 0.5, tr["bom_no"], f_hdr, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(c1 - cx0) - 1.0, box_h=hdr_h)
+        _draw_text_mm(p, c1 + 1.2, y + hdr_h * 0.5, tr["bom_desc"], f_hdr, theme["text"], bold=True, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c2 - c1) - 2.0, box_h=hdr_h)
+        _draw_text_mm(p, c2 + 1.2, y + hdr_h * 0.5, tr["bom_mat"], f_hdr, theme["text"], bold=True, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=(c3 - c2) - 2.0, box_h=hdr_h)
+        _draw_text_mm(p, (c3 + cx0 + col_w) * 0.5, y + hdr_h * 0.5, tr["bom_qty"], f_hdr, theme["text"], bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=(cx0 + col_w - c3) - 1.0, box_h=hdr_h)
 
         for ri, e in enumerate(col_entries):
             ry = y + hdr_h + ri * row_h
@@ -780,7 +976,7 @@ def _draw_bom_table(
                 p.drawLine(QPointF(cx0, ry), QPointF(cx0 + col_w, ry))
             cy_row = ry + row_h * 0.5
             item_no = str(getattr(e, "item_no", start_i + ri + 1))
-            name_txt = str(getattr(e, "name", "") or "Pieza")
+            name_txt = str(getattr(e, "name", "") or tr["bom_part_fallback"])
             mat_txt = str(getattr(e, "material", "") or "—")
             qty_txt = str(getattr(e, "quantity", 1))
 
@@ -974,7 +1170,7 @@ def _draw_placed_view_inner(
             p,
             pv.x + pv.w * 0.5,
             label_y,
-            v.label,
+            localize_view_label(v.name, v.label, getattr(cfg, "lang", "es")),
             mm_height=2.7,
             color=theme["text"],
             bold=True,
@@ -1547,22 +1743,26 @@ def _draw_title_block_compact(
         sub_left += f"  |  {tb.author.strip()[:16]}"
     _draw_text_mm(p, x + 2.5, y + 10.2, sub_left, 2.0, theme["subtext"], box_w=w * 0.41)
 
-    s_txt = "1:1 (REAL)" if abs(layout.effective_scale - 1.0) < 1e-3 else f"{layout.effective_scale:.2f}:1"
-    std_txt = "ISO (1er Diedro)" if cfg.standard.upper() == "ISO" else "ANSI (3er Diedro)"
-    _draw_text_mm(p, c1 + 2.0, y + 4.5, f"ESCALA: {s_txt}", 2.4, theme["text"], bold=True, box_w=w * 0.16)
-    _draw_text_mm(p, c1 + 2.0, y + 10.2, f"Norma: {std_txt}", 2.0, theme["subtext"], box_w=w * 0.16)
+    tr = bp_i18n(cfg)
+    lang = getattr(cfg, "lang", "es")
+    s_txt = tr["scale_real"] if abs(layout.effective_scale - 1.0) < 1e-3 else f"{layout.effective_scale:.2f}:1"
+    std_txt = tr["std_iso"] if cfg.standard.upper() == "ISO" else tr["std_ansi"]
+    _draw_text_mm(p, c1 + 2.0, y + 4.5, f"{tr['scale']}: {s_txt}", 2.4, theme["text"], bold=True, box_w=w * 0.16)
+    _draw_text_mm(p, c1 + 2.0, y + 10.2, f"{tr['std_prefix']}: {std_txt}", 2.0, theme["subtext"], box_w=w * 0.16)
     _draw_projection_symbol(p, c2 - 9.0, y + h * 0.5, 6.2, cfg.standard, theme["text"])
 
-    _draw_text_mm(p, c2 + 2.0, y + 4.5, f"PAPEL: {cfg.paper_size}", 2.3, theme["text"], bold=True, box_w=w * 0.16)
-    _draw_text_mm(p, c2 + 2.0, y + 10.2, f"Fecha: {date_str}", 2.0, theme["subtext"], box_w=w * 0.16)
+    paper_lbl = "Letter" if (lang == "en" and cfg.paper_size == "Carta") else ("Legal" if (lang == "en" and cfg.paper_size == "Oficio") else ("Tabloid" if (lang == "en" and cfg.paper_size == "Tabloide") else cfg.paper_size))
+    _draw_text_mm(p, c2 + 2.0, y + 4.5, f"{tr['paper']}: {paper_lbl}", 2.3, theme["text"], bold=True, box_w=w * 0.16)
+    _draw_text_mm(p, c2 + 2.0, y + 10.2, f"{tr['date_short']}: {date_str}", 2.0, theme["subtext"], box_w=w * 0.16)
 
     total_sheets = len(layout.tiles)
     if total_sheets == 1:
-        _draw_text_mm(p, c3 + 2.0, y + 4.5, tb.sheet_no.strip()[:12] or "HOJA 1/1", 2.3, theme["text"], bold=True, box_w=w * 0.14)
-        _draw_text_mm(p, c3 + 2.0, y + 10.2, "Imprimir 100%", 1.9, theme["subtext"], box_w=w * 0.14)
+        sh_lbl = localize_default_sheet_no(tb.sheet_no, lang)[:14] or tr["sheet_compact"]
+        _draw_text_mm(p, c3 + 2.0, y + 4.5, sh_lbl, 2.3, theme["text"], bold=True, box_w=w * 0.14)
+        _draw_text_mm(p, c3 + 2.0, y + 10.2, tr["print_100"], 1.9, theme["subtext"], box_w=w * 0.14)
     else:
-        _draw_text_mm(p, c3 + 2.0, y + 4.5, f"MOSAICO {layout.cols}×{layout.rows}", 2.3, theme["cal"], bold=True, box_w=w * 0.14)
-        _draw_text_mm(p, c3 + 2.0, y + 10.2, f"{total_sheets} hojas 100%", 1.9, theme["subtext"], box_w=w * 0.14)
+        _draw_text_mm(p, c3 + 2.0, y + 4.5, f"{tr['mosaic']} {layout.cols}×{layout.rows}", 2.3, theme["cal"], bold=True, box_w=w * 0.14)
+        _draw_text_mm(p, c3 + 2.0, y + 10.2, tr["sheets_100"].format(n=total_sheets), 1.9, theme["subtext"], box_w=w * 0.14)
 
 
 def _draw_title_block_iram(
@@ -1582,7 +1782,9 @@ def _draw_title_block_iram(
       - 3 columns below (Left: Autor / Proyecto / Fecha | Center: Title + Dims/Scale | Right: Lámina / Revisó / Mat.)
     """
     tb = cfg.title_block
-    header_str = (tb.header.strip() or "BLUEPRINT 3D — PLANO TÉCNICO").upper()
+    tr = bp_i18n(cfg)
+    lang = getattr(cfg, "lang", "es")
+    header_str = localize_default_header(tb.header, lang)
     title_str = (tb.title.strip() or os.path.splitext(model_name)[0]).upper()
     date_str = tb.date_str.strip() or datetime.date.today().strftime("%d/%m/%Y")
     s_txt = "1:1" if abs(layout.effective_scale - 1.0) < 1e-3 else f"{layout.effective_scale:.2f}:1"
@@ -1641,9 +1843,9 @@ def _draw_title_block_iram(
 
     # Left column rows (no arbitrary truncation — auto-fits inside full column width!)
     l_w = (c1 - x) - 3.6
-    _draw_text_mm(p, x + 2.0, y_mid + row_h * 0.5, f"AUTOR: {tb.author.strip()}", 2.1, theme["text"], bold=True, box_w=l_w)
-    _draw_text_mm(p, x + 2.0, y_mid + row_h * 1.5, f"PROY./DIV.: {tb.project.strip()}", 2.0, theme["text"], box_w=l_w)
-    _draw_text_mm(p, x + 2.0, y_mid + row_h * 2.5, f"FECHA: {date_str}", 2.0, theme["text"], box_w=l_w)
+    _draw_text_mm(p, x + 2.0, y_mid + row_h * 0.5, f"{tr['author']}: {tb.author.strip()}", 2.1, theme["text"], bold=True, box_w=l_w)
+    _draw_text_mm(p, x + 2.0, y_mid + row_h * 1.5, f"{tr['project']}: {tb.project.strip()}", 2.0, theme["text"], box_w=l_w)
+    _draw_text_mm(p, x + 2.0, y_mid + row_h * 2.5, f"{tr['date']}: {date_str}", 2.0, theme["text"], box_w=l_w)
 
     # Center column
     c_w = (c2 - c1) - 3.6
@@ -1663,7 +1865,7 @@ def _draw_title_block_iram(
         p,
         (c1 + c2) * 0.5 - 5.5,
         cy_split + (y + h - cy_split) * 0.5,
-        f"ESC. {s_txt} ({std_txt}) • {mx:.1f}×{my:.1f}×{mz:.1f} mm",
+        f"{tr['scale_short']} {s_txt} ({std_txt}) • {mx:.1f}×{my:.1f}×{mz:.1f} mm",
         mm_height=1.95,
         color=theme["subtext"],
         bold=True,
@@ -1676,12 +1878,12 @@ def _draw_title_block_iram(
     # Right column rows
     r_w = (x + w - c2) - 3.6
     total_sheets = len(layout.tiles)
-    lam_txt = tb.sheet_no.strip() or (f"MOSAICO {layout.cols}×{layout.rows}" if total_sheets > 1 else "LÁMINA Nº 1")
-    if total_sheets > 1 and "MOSAICO" not in lam_txt.upper():
+    lam_txt = localize_default_sheet_no(tb.sheet_no, lang) or (f"{tr['mosaic']} {layout.cols}×{layout.rows}" if total_sheets > 1 else tr["sheet_default"])
+    if total_sheets > 1 and tr["mosaic"] not in lam_txt.upper() and "MOSAICO" not in lam_txt.upper():
         lam_txt = f"{lam_txt} ({layout.cols}×{layout.rows})"
     _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 0.5, lam_txt, 2.1, theme["cal"] if total_sheets > 1 else theme["text"], bold=True, box_w=r_w)
-    _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 1.5, f"REVISÓ: {tb.reviewer.strip()}", 2.0, theme["text"], box_w=r_w)
-    _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 2.5, f"MAT./OBS.: {tb.material.strip()}", 2.0, theme["text"], box_w=r_w)
+    _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 1.5, f"{tr['reviewer']}: {tb.reviewer.strip()}", 2.0, theme["text"], box_w=r_w)
+    _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 2.5, f"{tr['material']}: {tb.material.strip()}", 2.0, theme["text"], box_w=r_w)
 
 
 def _draw_title_block_rect(
@@ -1771,8 +1973,9 @@ def _render_sheet_inner(
     p.restore()
 
     # 2c) Calibration bar & BOM table: ONLY ONCE, top-left of A1
+    lang = getattr(cfg, "lang", "es")
     if cfg.show_calibration and tile.col == 0 and tile.row == 0:
-        _draw_calibration_bar(p, dx + 3.0, dy + 3.0, layout.effective_scale, theme)
+        _draw_calibration_bar(p, dx + 3.0, dy + 3.0, layout.effective_scale, theme, lang=lang)
 
     if tile.col == 0 and tile.row == 0 and getattr(cfg, "show_bom", True) and getattr(cfg, "bom_entries", None):
         if getattr(cfg, "exploded_enabled", False) or any(pv.view.name == "exploded" for pv in layout.placed_views):
@@ -1781,7 +1984,7 @@ def _render_sheet_inner(
                 bom_y = dy + (10.0 if cfg.show_calibration else 3.0)
                 _draw_bom_table(
                     p, dx + 3.0, bom_y, bom_w, cfg.bom_entries, theme,
-                    n_cols=n_cols, rows_per_col=rows_pc, hdr_h=hdr_h, row_h=row_h,
+                    n_cols=n_cols, rows_per_col=rows_pc, hdr_h=hdr_h, row_h=row_h, lang=lang,
                 )
 
     # 2d) Interior seam cut lines & crosshairs
@@ -1813,9 +2016,14 @@ def _render_sheet_inner(
             p.drawLine(QPointF(dx + dw, dy), QPointF(dx + dw, dy + dh))
 
         total_sheets = len(layout.tiles)
-        tag = (
-            f"MOSAICO {tile.code} (Hoja {tile.index}/{total_sheets} • Fila {tile.row + 1}, Col {tile.col + 1})"
-            f" — {model_name[:32]} • Cortar por línea punteada y alinear cruces (+)"
+        tr = bp_i18n(cfg)
+        tag = tr["mosaic_tag"].format(
+            code=tile.code,
+            idx=tile.index,
+            tot=total_sheets,
+            row=tile.row + 1,
+            col=tile.col + 1,
+            name=model_name[:32],
         )
         _draw_text_mm(
             p,
@@ -1850,8 +2058,7 @@ def export_pdf(
     writer.setResolution(dpi)
 
     cur_size = (layout.paper_w, layout.paper_h)
-    page_size = QPageSize(QSizeF(layout.paper_w, layout.paper_h), QPageSize.Millimeter, "CustomBlueprint")
-    page_layout = QPageLayout(page_size, QPageLayout.Portrait, QMarginsF(0.0, 0.0, 0.0, 0.0), QPageLayout.Millimeter)
+    page_layout = make_qt_page_layout(layout.paper_w, layout.paper_h, getattr(cfg, "paper_size", ""))
     writer.setPageLayout(page_layout)
     writer.setPageMargins(QMarginsF(0.0, 0.0, 0.0, 0.0), QPageLayout.Millimeter)
 
@@ -1866,8 +2073,7 @@ def export_pdf(
             for tile in sh_lay.tiles:
                 if page_idx > 0:
                     if abs(sh_lay.paper_w - cur_size[0]) > 0.1 or abs(sh_lay.paper_h - cur_size[1]) > 0.1:
-                        ps = QPageSize(QSizeF(sh_lay.paper_w, sh_lay.paper_h), QPageSize.Millimeter, "CustomBlueprint")
-                        pl = QPageLayout(ps, QPageLayout.Portrait, QMarginsF(0.0, 0.0, 0.0, 0.0), QPageLayout.Millimeter)
+                        pl = make_qt_page_layout(sh_lay.paper_w, sh_lay.paper_h, getattr(sh_cfg, "paper_size", ""))
                         writer.setPageLayout(pl)
                         writer.setPageMargins(QMarginsF(0.0, 0.0, 0.0, 0.0), QPageLayout.Millimeter)
                         cur_size = (sh_lay.paper_w, sh_lay.paper_h)
@@ -1981,8 +2187,7 @@ def print_blueprint(
             for tile in sh_lay.tiles:
                 if page_idx > 0:
                     if abs(sh_lay.paper_w - cur_size[0]) > 0.1 or abs(sh_lay.paper_h - cur_size[1]) > 0.1:
-                        ps = QPageSize(QSizeF(sh_lay.paper_w, sh_lay.paper_h), QPageSize.Millimeter, "BlueprintSheet")
-                        pl = QPageLayout(ps, QPageLayout.Portrait, QMarginsF(0.0, 0.0, 0.0, 0.0), QPageLayout.Millimeter)
+                        pl = make_qt_page_layout(sh_lay.paper_w, sh_lay.paper_h, getattr(sh_cfg, "paper_size", ""))
                         printer.setPageLayout(pl)
                         cur_size = (sh_lay.paper_w, sh_lay.paper_h)
                     printer.newPage()

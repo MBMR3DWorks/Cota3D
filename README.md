@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.5.1-2f6feb?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-1.5.2-2f6feb?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20Web-2b7a5b?style=flat-square" alt="Platforms" />
   <img src="https://img.shields.io/badge/3D%20Input-STEP%20%7C%20STL%20%7C%203MF%20%7C%20OBJ%20%7C%20GLB%20%7C%20KN5-4b5563?style=flat-square" alt="3D Input" />
   <img src="https://img.shields.io/badge/2D%20Export-DXF%20%7C%20PDF%201%3A1%20%7C%20SVG%20%7C%20PNG%20300DPI-0ea5e9?style=flat-square" alt="2D Export" />
@@ -44,13 +44,13 @@
   <a href="docs/Xbox360_Slim_RF_Pico_Case_FullAssembly_Blueprint_1to1.pdf">📄 Xbox 360 RF Case (Full Assembly + BOM)</a>
 </p>
 
-> **📱 NEW — Cota3D Lite v1.0.0 (Browser PWA & Native Android `.apk`):** Want to test 1:1 blueprints right now with **zero installation**? Open **[Cota3D Lite in your browser](https://mbmr3dworks.github.io/Cota3D/lite/)** or install the signed **[Cota3D_Lite_v1.0.0.apk (2.5 MB)](https://github.com/MBMR3DWorks/Cota3D/releases/download/v1.5.1/Cota3D_Lite_v1.0.0.apk)** on Android. Runs 100% client-side/offline with `STEP`/`IGES`/`BREP`/`STL`/`OBJ`/`3MF`, per-part visibility toggles, exploded views + BOM, touch point-to-point measurements, native Android Print/Share, and 1:1 layered `.DXF` / `.SVG` / 300-DPI `.PNG` export.
+> **📱 NEW — Cota3D Lite v1.0.0 (Browser PWA & Native Android `.apk`):** Want to test 1:1 blueprints right now with **zero installation**? Open **[Cota3D Lite in your browser](https://mbmr3dworks.github.io/Cota3D/lite/)** or install the signed **[Cota3D_Lite_v1.0.0.apk (2.5 MB)](https://github.com/MBMR3DWorks/Cota3D/releases/download/v1.5.2/Cota3D_Lite_v1.0.0.apk)** on Android. Runs 100% client-side/offline with `STEP`/`IGES`/`BREP`/`STL`/`OBJ`/`3MF`, per-part visibility toggles, exploded views + BOM, touch point-to-point measurements, native Android Print/Share, and 1:1 layered `.DXF` / `.SVG` / 300-DPI `.PNG` export.
 
 ---
 
 ## Interface & Mode Gallery
 
-| v1.5.1: 3D Shaded STEP Assembly + Exploded + BOM + `Tecnico` Font | Multi-Part STEP Blueprint with 3D Shading & Balloons |
+| v1.5.2: 3D Shaded STEP Assembly + Exploded + BOM + `Tecnico` Font | Multi-Part STEP Blueprint with 3D Shading & Balloons |
 | :---: | :---: |
 | ![Xbox 360 Shaded Exploded BOM](docs/screenshot_09_xbox_shaded_exploded.jpg) | ![Abrecartas M9 Shaded Exploded](docs/screenshot_10_abrecartas_exploded_shaded.jpg) |
 
@@ -82,7 +82,7 @@
 
 ## Key Features
 
-- **1:1 Layered `.DXF` Export (`ezdxf`) for CAD, Laser & CNC (v1.5.0–v1.5.1):**
+- **1:1 Layered `.DXF` Export (`ezdxf`) for CAD, Laser & CNC (v1.5.0–v1.5.2):**
   - Exports **DXF R2010** in exact millimeters (`$MEASUREMENT=1`, `$INSUNITS=4`) organized into 5 CAD layers: **`CONTORNOS`** (visible outlines), **`OCULTAS`** (dashed hidden edges), **`EJES`** (centerlines & trails), **`COTAS`** (dimensions & notes), and **`ROTULO`** (border, title block, balloons & BOM).
   - Emits **true mathematical `CIRCLE` and `ARC` entities** on orthographic & section views with automatic deduplication of segmented polylines.
   - Supports multi-sheet export (`_Plano.dxf` + `_Ensamble.dxf`) when **Assembly View on Separate Sheet** is active.
@@ -113,15 +113,15 @@
 
 ## Quick Download (No Python Required)
 
-Go to **[Releases](../../releases)** and download the latest build (`v1.5.1`) for your OS:
+Go to **[Releases](../../releases)** and download the latest build (`v1.5.2`) for your OS:
 
 | Platform | Package | Notes |
 | :--- | :--- | :--- |
-| **Windows x64 (Installer)** | `Instalar_Cota3D_v1.5.1.exe` | Standard Windows installer (no admin required) |
-| **Windows x64 (Portable)** | `Cota3D_v1.5.1_Portable_Win64.zip` | Unzip and run `Cota3D.exe` |
-| **Linux x86_64 (Portable)** | `Cota3D_v1.5.1_Linux_x64.tar.gz` | Works on Debian, Ubuntu, **Bazzite**, Fedora, Arch; run `./instalar_icono.sh` for menu shortcut |
-| **macOS Apple Silicon** | `Cota3D_v1.5.1_macOS_AppleSilicon.dmg` | M1 / M2 / M3 / M4 — drag `Cota3D.app` to Applications |
-| **macOS Intel (x86_64)** | `Cota3D_v1.5.1_macOS_Intel.dmg` | Drag `Cota3D.app` to Applications |
+| **Windows x64 (Installer)** | `Instalar_Cota3D_v1.5.2.exe` | Standard Windows installer (no admin required) |
+| **Windows x64 (Portable)** | `Cota3D_v1.5.2_Portable_Win64.zip` | Unzip and run `Cota3D.exe` |
+| **Linux x86_64 (Portable)** | `Cota3D_v1.5.2_Linux_x64.tar.gz` | Works on Debian, Ubuntu, **Bazzite**, Fedora, Arch; run `./instalar_icono.sh` for menu shortcut |
+| **macOS Apple Silicon** | `Cota3D_v1.5.2_macOS_AppleSilicon.dmg` | M1 / M2 / M3 / M4 — drag `Cota3D.app` to Applications |
+| **macOS Intel (x86_64)** | `Cota3D_v1.5.2_macOS_Intel.dmg` | Drag `Cota3D.app` to Applications |
 
 > **macOS note:** Because the app is not notarized with a paid Apple Developer certificate, on first launch use **Right-click → Open → Open**, or run `xattr -cr /Applications/Cota3D.app` in Terminal.
 

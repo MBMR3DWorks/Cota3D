@@ -29,7 +29,13 @@ from layout import (
     bom_table_metrics,
     format_dim_value,
 )
-from renderer import compute_exploded_balloons
+from renderer import (
+    bp_i18n,
+    compute_exploded_balloons,
+    localize_default_header,
+    localize_default_sheet_no,
+    localize_view_label,
+)
 
 _VALID_DXF_LW = (
     0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211,
@@ -391,7 +397,7 @@ def _emit_placed_view(
             if top_hit_ys:
                 label_y = max(3.4, min(label_y, min(top_hit_ys) - 3.2))
         lpt = _canvas_to_dxf(pv.x + pv.w * 0.5, label_y, layout, tile)
-        _add_text(msp, lpt[0], lpt[1], v.label, 2.5, LAYER_ROTULO)
+        _add_text(msp, lpt[0], lpt[1], localize_view_label(v.name, v.label, getattr(cfg, "lang", "es")), 2.5, LAYER_ROTULO)
 
     # Automatic overall width/height dimensions on orthographic & section views
     if cfg.show_dimensions and v.name not in ("iso", "cavalier", "exploded"):
@@ -607,9 +613,12 @@ def _emit_bom_table(
     hdr_h: float,
     row_h: float,
     col_gap: float = 2.5,
+    tr: Optional[Dict[str, str]] = None,
 ) -> None:
     if not entries or w <= 5.0:
         return
+    if tr is None:
+        tr = bp_i18n(None)
     n_cols = max(1, int(n_cols))
     rows_per_col = max(1, int(rows_per_col))
     cap = n_cols * rows_per_col
@@ -636,10 +645,10 @@ def _emit_bom_table(
             msp.add_line(_sheet_to_dxf(cx_v, y, paper_h), _sheet_to_dxf(cx_v, y + col_h, paper_h), dxfattribs={"layer": LAYER_ROTULO})
 
         y_h = paper_h - (y + hdr_h * 0.5)
-        _add_text(msp, (cx0 + c1) * 0.5, y_h, "Nº", f_hdr, LAYER_ROTULO, max_width=(c1 - cx0) - 1.0)
-        _add_text(msp, c1 + 1.2, y_h, "PIEZA / DESCRIPCIÓN", f_hdr, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=(c2 - c1) - 2.0)
-        _add_text(msp, c2 + 1.2, y_h, "MATERIAL", f_hdr, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=(c3 - c2) - 2.0)
-        _add_text(msp, (c3 + cx0 + col_w) * 0.5, y_h, "CANT.", f_hdr, LAYER_ROTULO, max_width=(cx0 + col_w - c3) - 1.0)
+        _add_text(msp, (cx0 + c1) * 0.5, y_h, tr["bom_no"], f_hdr, LAYER_ROTULO, max_width=(c1 - cx0) - 1.0)
+        _add_text(msp, c1 + 1.2, y_h, tr["bom_desc"], f_hdr, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=(c2 - c1) - 2.0)
+        _add_text(msp, c2 + 1.2, y_h, tr["bom_mat"], f_hdr, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=(c3 - c2) - 2.0)
+        _add_text(msp, (c3 + cx0 + col_w) * 0.5, y_h, tr["bom_qty"], f_hdr, LAYER_ROTULO, max_width=(cx0 + col_w - c3) - 1.0)
 
         for ri, e in enumerate(col_entries):
             ry = y + hdr_h + ri * row_h
@@ -647,7 +656,7 @@ def _emit_bom_table(
                 msp.add_line(_sheet_to_dxf(cx0, ry, paper_h), _sheet_to_dxf(cx0 + col_w, ry, paper_h), dxfattribs={"layer": LAYER_ROTULO})
             y_r = paper_h - (ry + row_h * 0.5)
             _add_text(msp, (cx0 + c1) * 0.5, y_r, str(getattr(e, "item_no", start_i + ri + 1)), f_row, LAYER_ROTULO, max_width=(c1 - cx0) - 1.0)
-            _add_text(msp, c1 + 1.2, y_r, str(getattr(e, "name", "") or "Pieza"), f_row, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=(c2 - c1) - 2.0)
+            _add_text(msp, c1 + 1.2, y_r, str(getattr(e, "name", "") or tr["bom_part_fallback"]), f_row, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=(c2 - c1) - 2.0)
             _add_text(msp, c2 + 1.2, y_r, str(getattr(e, "material", "") or "-"), f_sub, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=(c3 - c2) - 2.0)
             _add_text(msp, (c3 + cx0 + col_w) * 0.5, y_r, str(getattr(e, "quantity", 1)), f_row, LAYER_ROTULO, max_width=(cx0 + col_w - c3) - 1.0)
 
@@ -669,6 +678,8 @@ def _emit_title_block(
 ) -> None:
     ph = layout.paper_h
     tb = cfg.title_block
+    tr = bp_i18n(cfg)
+    lang = getattr(cfg, "lang", "es")
     title_str = tb.title.strip() or os.path.splitext(model_name)[0]
     date_str = tb.date_str.strip() or datetime.date.today().strftime("%d/%m/%Y")
     s_txt = "1:1" if abs(layout.effective_scale - 1.0) < 1e-3 else f"{layout.effective_scale:.2f}:1"
@@ -682,7 +693,7 @@ def _emit_title_block(
         banner_h = min(7.2, h * 0.33)
         y_mid = y + banner_h
         msp.add_line(_sheet_to_dxf(x, y_mid, ph), _sheet_to_dxf(x + w, y_mid, ph), dxfattribs={"layer": LAYER_ROTULO})
-        header_str = (tb.header.strip() or "COTA3D - PLANO TÉCNICO").upper()
+        header_str = localize_default_header(tb.header, lang)
         _add_text(msp, x + w * 0.5, ph - (y + banner_h * 0.5), header_str, 3.6, LAYER_ROTULO, max_width=w - 6.0)
 
         rem_h = h - banner_h
@@ -699,36 +710,37 @@ def _emit_title_block(
         msp.add_line(_sheet_to_dxf(c1, cy_split, ph), _sheet_to_dxf(c2, cy_split, ph), dxfattribs={"layer": LAYER_ROTULO})
 
         l_w = (c1 - x) - 3.6
-        _add_text(msp, x + 2.0, ph - (y_mid + row_h * 0.5), f"AUTOR: {tb.author.strip()}", 2.0, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=l_w)
-        _add_text(msp, x + 2.0, ph - (y_mid + row_h * 1.5), f"PROY./DIV.: {tb.project.strip()}", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=l_w)
-        _add_text(msp, x + 2.0, ph - (y_mid + row_h * 2.5), f"FECHA: {date_str}", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=l_w)
+        _add_text(msp, x + 2.0, ph - (y_mid + row_h * 0.5), f"{tr['author']}: {tb.author.strip()}", 2.0, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=l_w)
+        _add_text(msp, x + 2.0, ph - (y_mid + row_h * 1.5), f"{tr['project']}: {tb.project.strip()}", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=l_w)
+        _add_text(msp, x + 2.0, ph - (y_mid + row_h * 2.5), f"{tr['date']}: {date_str}", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=l_w)
 
         c_w = (c2 - c1) - 3.6
         _add_text(msp, (c1 + c2) * 0.5, ph - (y_mid + (cy_split - y_mid) * 0.5), title_str.upper(), 3.0, LAYER_ROTULO, max_width=c_w)
         _add_text(
             msp, (c1 + c2) * 0.5, ph - (cy_split + (y + h - cy_split) * 0.5),
-            f"ESC. {s_txt} ({std_txt}) • {mx:.1f}x{my:.1f}x{mz:.1f} mm",
+            f"{tr['scale_short']} {s_txt} ({std_txt}) • {mx:.1f}x{my:.1f}x{mz:.1f} mm",
             1.85, LAYER_ROTULO, max_width=max(20.0, c_w - 4.0),
         )
 
         r_w = (x + w - c2) - 3.6
-        lam_txt = tb.sheet_no.strip() or (f"MOSAICO {layout.cols}x{layout.rows}" if total_sheets > 1 else "LÁMINA Nº 1")
+        lam_txt = localize_default_sheet_no(tb.sheet_no, lang) or (f"{tr['mosaic']} {layout.cols}x{layout.rows}" if total_sheets > 1 else tr["sheet_default"])
         _add_text(msp, c2 + 2.0, ph - (y_mid + row_h * 0.5), lam_txt, 2.0, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=r_w)
-        _add_text(msp, c2 + 2.0, ph - (y_mid + row_h * 1.5), f"REVISÓ: {tb.reviewer.strip()}", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=r_w)
-        _add_text(msp, c2 + 2.0, ph - (y_mid + row_h * 2.5), f"MAT./OBS.: {tb.material.strip()}", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=r_w)
+        _add_text(msp, c2 + 2.0, ph - (y_mid + row_h * 1.5), f"{tr['reviewer']}: {tb.reviewer.strip()}", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=r_w)
+        _add_text(msp, c2 + 2.0, ph - (y_mid + row_h * 2.5), f"{tr['material']}: {tb.material.strip()}", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=r_w)
     else:
         c1, c2, c3 = x + w * 0.44, x + w * 0.68, x + w * 0.85
         for cx_v in (c1, c2, c3):
             msp.add_line(_sheet_to_dxf(cx_v, y, ph), _sheet_to_dxf(cx_v, y + h, ph), dxfattribs={"layer": LAYER_ROTULO})
+        paper_lbl = "Letter" if (lang == "en" and cfg.paper_size == "Carta") else ("Legal" if (lang == "en" and cfg.paper_size == "Oficio") else ("Tabloid" if (lang == "en" and cfg.paper_size == "Tabloide") else cfg.paper_size))
         _add_text(msp, x + 2.5, ph - (y + 4.5), title_str, 2.7, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.41)
         _add_text(msp, x + 2.5, ph - (y + 10.2), f"Dims: {mx:.2f} x {my:.2f} x {mz:.2f} mm", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.41)
-        _add_text(msp, c1 + 2.0, ph - (y + 4.5), f"ESCALA: {s_txt}", 2.3, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.20)
-        _add_text(msp, c1 + 2.0, ph - (y + 10.2), f"Norma: {std_txt}", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.20)
-        _add_text(msp, c2 + 2.0, ph - (y + 4.5), f"PAPEL: {cfg.paper_size}", 2.2, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.15)
-        _add_text(msp, c2 + 2.0, ph - (y + 10.2), f"Fecha: {date_str}", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.15)
-        sheet_lbl = tb.sheet_no.strip()[:12] or (f"MOSAICO {layout.cols}x{layout.rows}" if total_sheets > 1 else "HOJA 1/1")
+        _add_text(msp, c1 + 2.0, ph - (y + 4.5), f"{tr['scale']}: {s_txt}", 2.3, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.20)
+        _add_text(msp, c1 + 2.0, ph - (y + 10.2), f"{tr['std_prefix']}: {std_txt}", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.20)
+        _add_text(msp, c2 + 2.0, ph - (y + 4.5), f"{tr['paper']}: {paper_lbl}", 2.2, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.15)
+        _add_text(msp, c2 + 2.0, ph - (y + 10.2), f"{tr['date_short']}: {date_str}", 1.9, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.15)
+        sheet_lbl = localize_default_sheet_no(tb.sheet_no, lang)[:14] or (f"{tr['mosaic']} {layout.cols}x{layout.rows}" if total_sheets > 1 else tr["sheet_compact"])
         _add_text(msp, c3 + 2.0, ph - (y + 4.5), sheet_lbl, 2.2, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.13)
-        _add_text(msp, c3 + 2.0, ph - (y + 10.2), "Escala 1:1 mm", 1.85, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.13)
+        _add_text(msp, c3 + 2.0, ph - (y + 10.2), tr["dxf_scale_mm"], 1.85, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT, max_width=w * 0.13)
 
 
 def _write_single_sheet_dxf(
@@ -757,20 +769,21 @@ def _write_single_sheet_dxf(
     for cd in cfg.custom_dims:
         _emit_custom_dim(msp, cd, cfg, layout, tile)
 
+    tr = bp_i18n(cfg)
     if cfg.show_calibration and tile.col == 0 and tile.row == 0:
         bx, by = dx + 3.0, dy + 3.0
         _add_rect(msp, bx, by, 50.0, 2.8, ph, LAYER_ROTULO)
         for i in range(1, 5):
             msp.add_line(_sheet_to_dxf(bx + i * 10.0, by, ph), _sheet_to_dxf(bx + i * 10.0, by + 2.8, ph), dxfattribs={"layer": LAYER_ROTULO})
         s_str = "1:1" if abs(layout.effective_scale - 1.0) < 1e-3 else f"{layout.effective_scale:.2f}:1"
-        _add_text(msp, bx + 53.0, ph - (by + 1.4), f"50.0 mm (Escala {s_str})", 2.1, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT)
+        _add_text(msp, bx + 53.0, ph - (by + 1.4), tr["dxf_cal"].format(scale=s_str), 2.1, LAYER_ROTULO, align=TextEntityAlignment.MIDDLE_LEFT)
 
     if tile.col == 0 and tile.row == 0 and getattr(cfg, "show_bom", True) and getattr(cfg, "bom_entries", None):
         if getattr(cfg, "exploded_enabled", False) or any(pv.view.name == "exploded" for pv in layout.placed_views):
             bom_w, _bom_h, n_cols, rows_pc, hdr_h, row_h = bom_table_metrics(cfg, dw, draw_h=dh)
             if bom_w > 0.0:
                 bom_y = dy + (10.0 if cfg.show_calibration else 3.0)
-                _emit_bom_table(msp, dx + 3.0, bom_y, bom_w, cfg.bom_entries, ph, n_cols, rows_pc, hdr_h, row_h)
+                _emit_bom_table(msp, dx + 3.0, bom_y, bom_w, cfg.bom_entries, ph, n_cols, rows_pc, hdr_h, row_h, tr=tr)
 
     if not layout.is_mosaic:
         _emit_title_block(msp, dx, dy + dh, dw, layout.title_h, layout, cfg, model_name)

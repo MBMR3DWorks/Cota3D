@@ -120,6 +120,7 @@ from renderer import (
     export_pdf,
     export_pngs,
     export_svg,
+    make_qt_page_layout,
     prebuild_view_paths,
     print_blueprint,
     render_sheet,
@@ -2670,6 +2671,7 @@ class MainWindow(QMainWindow):
             show_bom=bool(p.get("show_bom", True)),
             bom_entries=self._current_bom_entries(tab.model, tab.bom_overrides),
             show_shaded=bool(p.get("show_shaded", False)),
+            lang=str(self.app_settings.get("language", "es")),
         )
 
     def _find_tab_by_id(self, tab_id: int) -> Optional[TabState]:
@@ -3475,6 +3477,40 @@ class MainWindow(QMainWindow):
         self.lbl_compare_title.setText(_tr(lang, "compare_hdr"))
         self.btn_fit_both.setText(_tr(lang, "fit_both"))
         self.chk_sync_view.setText(_tr(lang, "sync_view"))
+
+        # Sidebar checkboxes & view toggles (pure EN / pure ES)
+        is_en = str(lang).lower().startswith("en")
+        view_lbls = {
+            "top": "Top" if is_en else "Planta (Top)",
+            "front": "Front" if is_en else "Frente (Front)",
+            "right": "Right" if is_en else "Perfil Der.",
+            "left": "Left" if is_en else "Perfil Izq.",
+            "bottom": "Bottom" if is_en else "Inferior",
+            "back": "Back" if is_en else "Posterior",
+            "iso": "Isometric" if is_en else "Isométrica",
+            "cavalier": "Cavalier (45°)" if is_en else "Caballera (45°)",
+        }
+        for vk, cb in getattr(self, "chk_views", {}).items():
+            if vk in view_lbls:
+                cb.setText(view_lbls[vk])
+        chk_i18n = {
+            "chk_section": ("Enable Section A-A", "Activar Corte A-A"),
+            "chk_autotile": ("Auto-tiling multi-sheet", "Auto-tiling multi-hoja"),
+            "chk_hidden": ("Dashed hidden lines", "Líneas ocultas punteadas"),
+            "chk_grid": ("Technical grid (mm):", "Grilla técnica (mm):"),
+            "chk_dims": ("Auto overall dimensions", "Cotas generales automáticas"),
+            "chk_centerlines": ("Hole centerlines (+)", "Líneas de centro (+) en agujeros"),
+            "chk_cal": ("50 mm calibration bar", "Barra de calibración 50 mm"),
+            "chk_shaded": ("3D technical shading", "Sombreado técnico 3D"),
+            "chk_exploded": ("Enable Exploded View", "Activar Vista Explotada"),
+            "chk_exp_separate": ("Assembly view on separate sheet", "Vista de ensamble en hoja aparte"),
+            "chk_balloons": ("Numbered balloons (1, 2, 3...)", "Globos numerados (1, 2, 3...)"),
+            "chk_bom": ("BOM Table (Bill of Materials)", "Tabla BOM (Lista de Materiales)"),
+        }
+        for attr, (en_t, es_t) in chk_i18n.items():
+            w = getattr(self, attr, None)
+            if w is not None:
+                w.setText(en_t if is_en else es_t)
         self._update_hotkey_tooltips()
 
     def apply_app_settings(
@@ -3528,9 +3564,11 @@ class MainWindow(QMainWindow):
         if log_lvl_changed and norm_lvl is not None:
             set_log_level(norm_lvl)
 
-        # 5) Live chrome language
+        # 5) Live chrome & blueprint language
         if force or "language" in changed:
             self._apply_language()
+            if "language" in changed and self.model is not None:
+                self._rebuild_layout_only(reset_view=False)
 
         # 6) Decimal precision rebuild
         if "dim_decimals" in changed:
@@ -5274,6 +5312,7 @@ class MainWindow(QMainWindow):
             show_bom=self.chk_bom.isChecked(),
             bom_entries=self._current_bom_entries(),
             show_shaded=self.chk_shaded.isChecked(),
+            lang=str(self.app_settings.get("language", "es")),
         )
 
     def _rebuild_layout_only(
@@ -5550,9 +5589,8 @@ class MainWindow(QMainWindow):
 
         lay, main_cfg, extra_sheets = self._export_sheets_args()
         printer = QPrinter(QPrinter.HighResolution)
-        printer.setDocName(f"Blueprint3D - {self.model.filename}")
-        page_size = QPageSize(QSizeF(lay.paper_w, lay.paper_h), QPageSize.Millimeter, "BlueprintSheet")
-        page_layout = QPageLayout(page_size, QPageLayout.Portrait, QMarginsF(0.0, 0.0, 0.0, 0.0), QPageLayout.Millimeter)
+        printer.setDocName(f"Cota3D - {self.model.filename}")
+        page_layout = make_qt_page_layout(lay.paper_w, lay.paper_h, main_cfg.paper_size)
         printer.setPageLayout(page_layout)
         printer.setFullPage(True)
 
