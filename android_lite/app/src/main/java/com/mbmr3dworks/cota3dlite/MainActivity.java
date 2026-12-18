@@ -16,6 +16,7 @@ import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -35,8 +36,12 @@ import java.io.OutputStream;
 
 public class MainActivity extends AppCompatActivity {
 
+    private static final String LIVE_URL = "https://mbmr3dworks.github.io/Cota3D/lite/";
+    private static final String OFFLINE_URL = "https://appassets.androidplatform.net/assets/lite/index.html";
+
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
+    private boolean fellBackToOffline = false;
 
     private final ActivityResultLauncher<Intent> filePickerLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -80,13 +85,20 @@ public class MainActivity extends AppCompatActivity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return assetLoader.shouldInterceptRequest(request.getUrl());
+                Uri uri = request.getUrl();
+                if ("appassets.androidplatform.net".equals(uri.getHost())) {
+                    return assetLoader.shouldInterceptRequest(uri);
+                }
+                return super.shouldInterceptRequest(view, request);
             }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if ("appassets.androidplatform.net".equals(uri.getHost())) {
+                String host = uri.getHost();
+                String path = uri.getPath() != null ? uri.getPath() : "";
+                if ("appassets.androidplatform.net".equals(host)
+                        || ("mbmr3dworks.github.io".equals(host) && path.startsWith("/Cota3D/lite"))) {
                     return false;
                 }
                 try {
@@ -94,6 +106,14 @@ public class MainActivity extends AppCompatActivity {
                 } catch (Exception ignored) {
                 }
                 return true;
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame() && !fellBackToOffline) {
+                    fellBackToOffline = true;
+                    view.loadUrl(OFFLINE_URL);
+                }
             }
         });
 
@@ -123,7 +143,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         webView.addJavascriptInterface(new AndroidBridge(), "Cota3DAndroid");
-        webView.loadUrl("https://appassets.androidplatform.net/assets/lite/index.html");
+        webView.loadUrl(LIVE_URL);
     }
 
     private class AndroidBridge {

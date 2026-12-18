@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Cota3D
+Comment=3D Models to 1:1 Technical Blueprints, Exploded BOMs & Layered DXF
+Exec=cota3d %f
+Icon=com.mbmr3dworks.Cota3D
+Terminal=false
+Type=Application
+Categories=Graphics;Engineering;3DGraphics;
+MimeType=model/stl;model/step;application/sla;
+StartupWMClass=Cota3D

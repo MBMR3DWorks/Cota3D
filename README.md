@@ -3,6 +3,10 @@
 </p>
 
 <p align="center">
+  <em>🙏 Huge thank you to everyone on Reddit (<code>r/3DPrintingTools</code>, <code>r/hobbycnc</code>, <code>r/lasercutting</code>, <code>r/Bazzite</code>) and GitHub who tested Cota3D, opened issues, and shared feedback — your ideas directly shaped v1.5.2!</em>
+</p>
+
+<p align="center">
   <strong>🇬🇧 English</strong>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="README.es.md"><strong>🇪🇸 Español</strong></a>
