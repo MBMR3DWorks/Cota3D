@@ -8,18 +8,18 @@
   <meta name="theme-color" content="#0b1220" />
   <link rel="icon" type="image/png" href="logo.png" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=7" />
+  <link rel="stylesheet" href="style.css?v=8" />
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
       <div class="topbar-left">
         <button id="btnMenu" class="btn btn-sm mobile-only" type="button" aria-label="Panel">☰</button>
-        <a class="brand" href="../index.html" title="Cota3D Home">
+        <button id="btnAbout" class="brand brand-btn" type="button" title="About Cota3D Lite">
           <img src="logo.png" alt="Cota3D" />
           <span>Cota3D</span>
           <span class="lite-badge">LITE</span>
-        </a>
+        </button>
         <button id="btnOpen" class="btn btn-primary btn-sm" type="button" data-en="Open" data-es="Abrir">Open</button>
         <input id="fileInput" type="file" accept=".step,.stp,.iges,.igs,.brep,.stl,.obj,.3mf" hidden />
         <span id="filePill" class="file-pill hide-sm" data-en="No model loaded" data-es="Sin modelo">No model loaded</span>
@@ -171,7 +171,7 @@
             <label class="check-row"><input type="checkbox" id="chkDims" checked /> <span data-en="Auto Dims" data-es="Cotas auto">Auto Dims</span></label>
             <label class="check-row"><input type="checkbox" id="chkCal" checked /> <span data-en="50mm Bar" data-es="Barra 50mm">50mm Bar</span></label>
             <label class="check-row"><input type="checkbox" id="chkShaded" checked /> <span data-en="3D Shading" data-es="Sombreado 3D">3D Shading</span></label>
-            <label class="check-row"><input type="checkbox" id="chkHidden" /> <span data-en="Hidden Lines" data-es="Líneas ocultas">Hidden Lines</span></label>
+            <label class="check-row"><input type="checkbox" id="chkHidden" checked /> <span data-en="Hidden Lines" data-es="Líneas ocultas">Hidden Lines</span></label>
           </div>
         </div>
 
@@ -195,10 +195,11 @@
         </div>
 
         <a class="btn btn-sm" href="https://github.com/MBMR3DWorks/Cota3D/releases" target="_blank" rel="noopener" style="justify-content:center;"
-           data-en="⬇ Need STEP / BOM / 900k meshes? Get Desktop"
-           data-es="⬇ ¿Necesitás STEP / BOM / KN5? Bajá Desktop">
-          ⬇ Need STEP / BOM / 900k meshes? Get Desktop
+           data-en="⬇ Need full Desktop features? Get Desktop"
+           data-es="⬇ ¿Necesitás la versión completa? Bajá Desktop">
+          ⬇ Need full Desktop features? Get Desktop
         </a>
+        <div class="sidebar-ver" id="sidebarVer">Cota3D Lite v1.1.0</div>
       </aside>
 
       <main id="viewport" class="viewport-wrap">
@@ -248,6 +249,31 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=7"></script>
+  <div id="aboutModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div style="display:flex; align-items:center; gap:12px; margin-bottom:10px;">
+        <img src="logo.png" alt="Cota3D" style="width:44px; height:44px; border-radius:10px;" />
+        <div>
+          <div style="font-size:1.08rem; font-weight:800;">Cota3D Lite <span id="aboutVerPill" class="lite-badge" style="vertical-align:middle;">v1.1.0</span></div>
+          <div id="aboutRuntime" style="font-size:0.78rem; color:var(--muted);">Web PWA • 100% Client-Side</div>
+        </div>
+      </div>
+      <p style="font-size:0.84rem; color:var(--muted); line-height:1.45; margin-bottom:14px;"
+         data-en="1:1 orthographic technical blueprints, Z-buffer hidden lines, exploded STEP/STL assemblies, BOM tables & layered DXF/PDF/SVG export — running 100% locally on your device."
+         data-es="Planos técnicos ortográficos 1:1, líneas ocultas por Z-buffer, ensambles STEP/STL explotados, tabla BOM y exportación DXF/PDF/SVG — corriendo 100% local en tu dispositivo.">
+        1:1 orthographic technical blueprints, Z-buffer hidden lines, exploded STEP/STL assemblies, BOM tables &amp; layered DXF/PDF/SVG export — running 100% locally on your device.
+      </p>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <a class="btn btn-sm" style="justify-content:center;" href="https://mbmr3dworks.github.io/Cota3D/" target="_blank" rel="noopener"
+           data-en="🌐 Cota3D Official Website" data-es="🌐 Web Oficial de Cota3D">🌐 Cota3D Official Website</a>
+        <a class="btn btn-sm" style="justify-content:center;" href="https://github.com/MBMR3DWorks/Cota3D/releases" target="_blank" rel="noopener"
+           data-en="⬇ GitHub Releases (Desktop & APK)" data-es="⬇ Releases en GitHub (Desktop y APK)">⬇ GitHub Releases (Desktop &amp; APK)</a>
+        <button id="btnCloseAbout" class="btn btn-primary btn-sm" type="button" style="justify-content:center;"
+                data-en="Close" data-es="Cerrar">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js?v=8"></script>
 </body>
 </html>

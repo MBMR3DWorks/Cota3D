@@ -1,5 +1,7 @@
 /* Cota3D Lite — Responsive Touch/Desktop Controller & PWA Wiring */
-import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=7";
+import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=8";
+
+const LITE_VERSION = "v1.1.0";
 
 const $ = (id) => document.getElementById(id);
 
@@ -22,7 +24,7 @@ const state = {
   panY: 0,
 };
 
-const worker = new Worker("worker.js?v=7");
+const worker = new Worker("worker.js?v=8");
 
 function showLoading(msg) {
   const ov = $("loadingOverlay");
@@ -570,6 +572,18 @@ $("actPng").addEventListener("click", async () => {
   } catch (err) {
     console.warn(err);
   }
+});
+
+// About / Version modal (safe inside APK & PWA — never navigates away)
+const isAndroidApk = Boolean(window.Cota3DAndroid);
+const runtimeTxt = isAndroidApk ? "Android App • Auto-Update" : "Web PWA • 100% Client-Side";
+if ($("sidebarVer")) $("sidebarVer").textContent = `Cota3D Lite ${LITE_VERSION}${isAndroidApk ? " • APK" : ""}`;
+if ($("aboutVerPill")) $("aboutVerPill").textContent = LITE_VERSION;
+if ($("aboutRuntime")) $("aboutRuntime").textContent = runtimeTxt;
+$("btnAbout")?.addEventListener("click", () => $("aboutModal")?.classList.add("open"));
+$("btnCloseAbout")?.addEventListener("click", () => $("aboutModal")?.classList.remove("open"));
+$("aboutModal")?.addEventListener("click", (e) => {
+  if (e.target === $("aboutModal")) $("aboutModal").classList.remove("open");
 });
 
 // PWA Registration & Android Install CTA

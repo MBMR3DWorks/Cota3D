@@ -39,6 +39,24 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(-
 }
 .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 0.98rem; color: #f8fafc; text-decoration: none; white-space: nowrap; }
+.brand-btn { background: transparent; border: none; padding: 2px 4px; border-radius: 8px; cursor: pointer; }
+.brand-btn:hover { background: rgba(56, 189, 248, 0.14); }
+.sidebar-ver {
+  text-align: center; font-size: 0.74rem; color: var(--muted);
+  padding: 2px 0 6px; font-family: ui-monospace, Consolas, monospace;
+}
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 60;
+  display: none; align-items: center; justify-content: center; padding: 18px;
+  background: rgba(4, 9, 19, 0.78); backdrop-filter: blur(5px);
+}
+.modal-backdrop.open { display: flex; }
+.modal-card {
+  width: min(360px, 92vw);
+  background: #0f1a2e; border: 1px solid var(--border-strong);
+  border-radius: 14px; padding: 18px 20px;
+  box-shadow: 0 22px 60px rgba(0,0,0,0.68);
+}
 .brand img { width: 28px; height: 28px; border-radius: 6px; }
 .lite-badge {
   font-size: 0.7rem; font-weight: 700; font-family: ui-monospace, Consolas, monospace;
@@ -243,7 +261,7 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(-
 @media print {
   @page { margin: 0; }
   html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
-  .topbar, .sidebar, .drawer-backdrop, .vp-controls, .status-bar, .empty-state, .loading-overlay { display: none !important; }
+  .topbar, .sidebar, .drawer-backdrop, .vp-controls, .status-bar, .empty-state, .loading-overlay, .modal-backdrop { display: none !important; }
   .app-shell, .workspace, .viewport-wrap { display: block !important; height: auto !important; overflow: visible !important; background: #fff !important; }
   .stage { position: static !important; transform: none !important; }
   .sheet-shadow { box-shadow: none !important; border-radius: 0 !important; }

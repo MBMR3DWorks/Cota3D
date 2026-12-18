@@ -415,10 +415,12 @@ function projectPartsList(partsWithOffsets, viewName, label, creaseDeg, withShad
 
   const segs = [];
   const hiddenSegs = [];
+  const candEdges = [];
   const shadedItems = [];
   const partAnchors = [];
   const trailSegs = [];
   let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+  let zmin = Infinity, zmax = -Infinity;
   const totalTris = partsWithOffsets.reduce((s, p) => s + p.pos.length / 9, 0);
   const doShade = withShading && (viewName === "iso") && totalTris <= 22000;
   const lx = 0.45, ly = -0.35, lz = 0.82;
@@ -433,8 +435,10 @@ function projectPartsList(partsWithOffsets, viewName, label, creaseDeg, withShad
       const x = pos[i] + sx, y = pos[i + 1] + sy, z = pos[i + 2] + sz;
       const pu = x * ux + y * uy + z * uz;
       const pv = x * vx + y * vy + z * vz;
+      const pd = x * dx + y * dy + z * dz;
       if (pu < xmin) xmin = pu; if (pu > xmax) xmax = pu;
       if (pv < ymin) ymin = pv; if (pv > ymax) ymax = pv;
+      if (pd < zmin) zmin = pd; if (pd > zmax) zmax = pd;
       if (pu < pMinU) pMinU = pu; if (pu > pMaxU) pMaxU = pu;
       if (pv < pMinV) pMinV = pv; if (pv > pMaxV) pMaxV = pv;
     }
@@ -475,13 +479,16 @@ function projectPartsList(partsWithOffsets, viewName, label, creaseDeg, withShad
         }
       }
       if (!keep) continue;
-      const u1 = (ax + sx) * ux + (ay + sy) * uy + (az + sz) * uz;
-      const v1 = (ax + sx) * vx + (ay + sy) * vy + (az + sz) * vz;
-      const u2 = (bx + sx) * ux + (by + sy) * uy + (bz + sz) * uz;
-      const v2 = (bx + sx) * vx + (by + sy) * vy + (bz + sz) * vz;
+      const x1 = ax + sx, y1 = ay + sy, z1 = az + sz;
+      const x2 = bx + sx, y2 = by + sy, z2 = bz + sz;
+      const u1 = x1 * ux + y1 * uy + z1 * uz;
+      const v1 = x1 * vx + y1 * vy + z1 * vz;
+      const u2 = x2 * ux + y2 * uy + z2 * uz;
+      const v2 = x2 * vx + y2 * vy + z2 * vz;
       if (Math.hypot(u2 - u1, v2 - v1) < 0.02) continue;
-      if (isHidden) hiddenSegs.push(u1, v1, u2, v2);
-      else segs.push(u1, v1, u2, v2);
+      const pd1 = x1 * dx + y1 * dy + z1 * dz;
+      const pd2 = x2 * dx + y2 * dy + z2 * dz;
+      candEdges.push(u1, v1, pd1, u2, v2, pd2, isHidden ? 1 : 0);
     }
 
     if (doShade) {
@@ -504,6 +511,93 @@ function projectPartsList(partsWithOffsets, viewName, label, creaseDeg, withShad
         ]);
       }
     }
+  }
+
+  // Fast software Z-buffer HLR: separates internal/occluded edges from front visible edges
+  const useZBuf = totalTris <= 45000 && xmax > xmin + 1e-4 && ymax > ymin + 1e-4 && candEdges.length > 0;
+  let zbuf = null;
+  const ZRES = 320;
+  let zScale = 1.0, zOffU = 0.0, zOffV = 0.0, zEps = 0.25;
+  if (useZBuf) {
+    zbuf = new Float32Array(ZRES * ZRES);
+    zbuf.fill(-1e30);
+    const span = Math.max(xmax - xmin, ymax - ymin);
+    zScale = (ZRES - 4) / span;
+    zOffU = 2.0 - xmin * zScale;
+    zOffV = 2.0 - ymin * zScale;
+    zEps = Math.max(0.28, (zmax - zmin) * 0.015);
+
+    for (const item of partsWithOffsets) {
+      const { pos, shift } = item;
+      const [sx, sy, sz] = shift;
+      for (let b = 0; b < pos.length; b += 9) {
+        const x0 = pos[b] + sx, y0 = pos[b + 1] + sy, z0 = pos[b + 2] + sz;
+        const x1 = pos[b + 3] + sx, y1 = pos[b + 4] + sy, z1 = pos[b + 5] + sz;
+        const x2 = pos[b + 6] + sx, y2 = pos[b + 7] + sy, z2 = pos[b + 8] + sz;
+        const pu0 = (x0 * ux + y0 * uy + z0 * uz) * zScale + zOffU;
+        const pv0 = (x0 * vx + y0 * vy + z0 * vz) * zScale + zOffV;
+        const pd0 = x0 * dx + y0 * dy + z0 * dz;
+        const pu1 = (x1 * ux + y1 * uy + z1 * uz) * zScale + zOffU;
+        const pv1 = (x1 * vx + y1 * vy + z1 * vz) * zScale + zOffV;
+        const pd1 = x1 * dx + y1 * dy + z1 * dz;
+        const pu2 = (x2 * ux + y2 * uy + z2 * uz) * zScale + zOffU;
+        const pv2 = (x2 * vx + y2 * vy + z2 * vz) * zScale + zOffV;
+        const pd2 = x2 * dx + y2 * dy + z2 * dz;
+
+        const area = (pu1 - pu0) * (pv2 - pv0) - (pv1 - pv0) * (pu2 - pu0);
+        if (Math.abs(area) < 1e-4) continue;
+        const invArea = 1.0 / area;
+        const minPx = Math.max(0, Math.floor(Math.min(pu0, pu1, pu2)));
+        const maxPx = Math.min(ZRES - 1, Math.ceil(Math.max(pu0, pu1, pu2)));
+        const minPy = Math.max(0, Math.floor(Math.min(pv0, pv1, pv2)));
+        const maxPy = Math.min(ZRES - 1, Math.ceil(Math.max(pv0, pv1, pv2)));
+
+        for (let py = minPy; py <= maxPy; py++) {
+          const cy = py + 0.5;
+          const rowOff = py * ZRES;
+          for (let px = minPx; px <= maxPx; px++) {
+            const cx = px + 0.5;
+            const w0 = ((pu1 - cx) * (pv2 - cy) - (pv1 - cy) * (pu2 - cx)) * invArea;
+            const w1 = ((pu2 - cx) * (pv0 - cy) - (pv2 - cy) * (pu0 - cx)) * invArea;
+            const w2 = 1.0 - w0 - w1;
+            if (w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4) {
+              const pz = w0 * pd0 + w1 * pd1 + w2 * pd2;
+              const idx = rowOff + px;
+              if (pz > zbuf[idx]) zbuf[idx] = pz;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < candEdges.length; i += 7) {
+    const u1 = candEdges[i], v1 = candEdges[i + 1], pd1 = candEdges[i + 2];
+    const u2 = candEdges[i + 3], v2 = candEdges[i + 4], pd2 = candEdges[i + 5];
+    let isHidden = candEdges[i + 6] === 1;
+    if (!isHidden && zbuf) {
+      let occ = 0;
+      for (const t of [0.25, 0.5, 0.75]) {
+        const su = u1 + (u2 - u1) * t;
+        const sv = v1 + (v2 - v1) * t;
+        const sz = pd1 + (pd2 - pd1) * t;
+        const px = Math.max(1, Math.min(ZRES - 2, Math.round(su * zScale + zOffU)));
+        const py = Math.max(1, Math.min(ZRES - 2, Math.round(sv * zScale + zOffV)));
+        // Minimum Z in 3x3 neighborhood: guarantees silhouette & front crease edges stay visible
+        let minNeighZ = 1e30;
+        for (let oy = -1; oy <= 1; oy++) {
+          const r = (py + oy) * ZRES;
+          for (let ox = -1; ox <= 1; ox++) {
+            const zv = zbuf[r + px + ox];
+            if (zv < minNeighZ) minNeighZ = zv;
+          }
+        }
+        if (minNeighZ > sz + zEps) occ++;
+      }
+      if (occ === 3) isHidden = true;
+    }
+    if (isHidden) hiddenSegs.push(u1, v1, u2, v2);
+    else segs.push(u1, v1, u2, v2);
   }
 
   let shadedTris = null;

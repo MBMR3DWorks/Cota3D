@@ -14,6 +14,9 @@ finish-args:
 modules:
   - name: cota3d-bundle
     buildsystem: simple
+    build-options:
+      strip: false
+      no-debuginfo: true
     build-commands:
       - mkdir -p /app/cota3d /app/bin /app/share/applications /app/share/icons/hicolor/256x256/apps
       - cp -a dist/Cota3D/. /app/cota3d/
