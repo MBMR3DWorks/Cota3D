@@ -1663,6 +1663,9 @@ class BlueprintCanvas(QWidget):
         if lines:
             lines.append("─" * 34)
         lines.extend([self._hover_sheet_info, self._hover_global_info, self._hover_rel_info])
+        if self.ui_language == "pt":
+            from i18n_pt_extra import fix_pt
+            lines = [fix_pt(s) for s in lines]
 
         p.save()
         p.resetTransform()
@@ -1712,11 +1715,20 @@ class BlueprintCanvas(QWidget):
             is_en = (self.ui_language == "en")
             p.setPen(QColor(30, 41, 59) if self.light_ui else QColor(226, 232, 240))
             p.setFont(QFont("Segoe UI", 16, QFont.DemiBold))
-            p.drawText(r.adjusted(0, -82, 0, 0), Qt.AlignCenter, "Drag your 3D model here" if is_en else "Arrastrá acá tu modelo 3D")
+            is_pt = (self.ui_language == "pt")
+            p.drawText(
+                r.adjusted(0, -82, 0, 0),
+                Qt.AlignCenter,
+                "Drag your 3D model here" if is_en else ("Arraste seu modelo 3D aqui" if is_pt else "Arrastrá acá tu modelo 3D"),
+            )
 
             p.setPen(QColor(37, 99, 235) if self.light_ui else QColor(96, 165, 250))
             p.setFont(QFont("Segoe UI", 11, QFont.DemiBold))
-            p.drawText(r.adjusted(0, -24, 0, 0), Qt.AlignCenter, "or click this box to browse for a file" if is_en else "o hacé clic en este recuadro para buscar un archivo")
+            p.drawText(
+                r.adjusted(0, -24, 0, 0),
+                Qt.AlignCenter,
+                "or click this box to browse for a file" if is_en else ("ou clique nesta área para procurar um arquivo" if is_pt else "o hacé clic en este recuadro para buscar un archivo"),
+            )
 
             p.setFont(QFont("Segoe UI", 10))
             p.setPen(QColor(100, 116, 139))
@@ -1726,7 +1738,11 @@ class BlueprintCanvas(QWidget):
                 (
                     "Formats: .STEP / .STL / .OBJ / .3MF / .GLB / .GLTF / .KN5 / .IGES\n\nTrue 1:1 scale  •  Aligned orthographic views  •  Multi-sheet auto-tiling"
                     if is_en
-                    else "Formatos: .STEP / .STL / .OBJ / .3MF / .GLB / .GLTF / .KN5 / .IGES\n\nEscala real 1:1  •  Vistas ortográficas alineadas  •  Auto-tiling multi-hoja"
+                    else (
+                        "Formatos: .STEP / .STL / .OBJ / .3MF / .GLB / .GLTF / .KN5 / .IGES\n\nEscala real 1:1  •  Vistas ortogr\u00e1ficas alinhadas  •  Auto-tiling multifolha"
+                        if is_pt
+                        else "Formatos: .STEP / .STL / .OBJ / .3MF / .GLB / .GLTF / .KN5 / .IGES\n\nEscala real 1:1  •  Vistas ortográficas alineadas  •  Auto-tiling multi-hoja"
+                    )
                 ),
             )
             p.end()

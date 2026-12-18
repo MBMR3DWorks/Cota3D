@@ -686,6 +686,17 @@ class TabState:
     project_dirty: bool = False
 
 
+class _LxLabel(QLabel):
+    """QLabel cujo setText passa por MainWindow._lx (espanhol -> pt-BR em textos dinâmicos)."""
+
+    def __init__(self, text: str, win: "MainWindow"):
+        super().__init__(text)
+        self._win = win
+
+    def setText(self, text: str) -> None:  # noqa: N802 (API do Qt)
+        super().setText(self._win._lx(text))
+
+
 class MainWindow(QMainWindow):
     def __init__(self, initial_file: Optional[str] = None):
         super().__init__()
@@ -1335,7 +1346,7 @@ class MainWindow(QMainWindow):
 
         # 1) Parts Checklist (Collapsible)
         sec_parts = self._add_section(ctrl_lay, "parts", "Piezas / Cuerpos del Modelo", default_expanded=True)
-        self.lbl_dims = QLabel("Dimensiones: —")
+        self.lbl_dims = _LxLabel("Dimensiones: —", self)
         sec_parts.content_layout.addWidget(self.lbl_dims)
 
         self.list_parts = QListWidget()
@@ -2128,7 +2139,7 @@ class MainWindow(QMainWindow):
         self.btn_prev_page.clicked.connect(self._on_prev_page)
         nav_bar.addWidget(self.btn_prev_page)
 
-        self.lbl_page = QLabel("Hoja 1 / 1")
+        self.lbl_page = _LxLabel("Hoja 1 / 1", self)
         self.lbl_page.setStyleSheet("padding: 0 6px; font-weight: 600;")
         nav_bar.addWidget(self.lbl_page)
 
@@ -2343,7 +2354,7 @@ class MainWindow(QMainWindow):
         self.lbl_status.setStyleSheet("padding-left: 4px;")
         self.status_bar.addWidget(self.lbl_status, 1)
 
-        self.lbl_sheets_badge = QLabel("")
+        self.lbl_sheets_badge = _LxLabel("", self)
         self.lbl_sheets_badge.setStyleSheet(
             "padding: 2px 10px; font-weight: 600; border-radius: 4px; "
             "background-color: rgba(37, 99, 235, 0.16); color: #3b82f6;"
@@ -2806,8 +2817,8 @@ class MainWindow(QMainWindow):
                     tri_str = f"{n_tri / 1000.0:.0f}k tri" if n_tri >= 10000 else f"{n_tri} tri"
                     badge_str = f"Malla • {tri_str}"
                 self.btn_file_pill.setText(self.model.filename)
-                self.btn_file_pill.setToolTip(f"{self.model.filepath}\nHacé clic para abrir otro archivo")
-                self.lbl_file_badge.setText(badge_str)
+                self.btn_file_pill.setToolTip(self._lx(f"{self.model.filepath}\nHacé clic para abrir otro archivo"))
+                self.lbl_file_badge.setText(self._lx(badge_str))
                 self.lbl_file_badge.show()
                 is_mesh = (self.model.kind == "mesh")
             else:
@@ -2821,9 +2832,9 @@ class MainWindow(QMainWindow):
             self.lbl_crease.setEnabled(is_mesh or self.model is None)
 
             if self.model_dims != (0.0, 0.0, 0.0):
-                self.lbl_dims.setText(f"Dimensiones: {self.model_dims[0]:.2f} × {self.model_dims[1]:.2f} × {self.model_dims[2]:.2f} mm")
+                self.lbl_dims.setText(self._lx(f"Dimensiones: {self.model_dims[0]:.2f} × {self.model_dims[1]:.2f} × {self.model_dims[2]:.2f} mm"))
             else:
-                self.lbl_dims.setText("Dimensiones: —")
+                self.lbl_dims.setText(self._lx("Dimensiones: —"))
 
             self._update_dim_undo_buttons()
             self._refresh_cotas_list()
@@ -2841,11 +2852,11 @@ class MainWindow(QMainWindow):
                 n_tot = n_main + n_asm
                 ori_es = "Horizontal" if self.current_layout.orientation_used == "Landscape" else "Vertical"
                 if n_asm > 0:
-                    self.lbl_sheets_badge.setText(f"{n_tot} hojas {cfg.paper_size} (Plano + Ensamble)")
+                    self.lbl_sheets_badge.setText(self._lx(f"{n_tot} hojas {cfg.paper_size} (Plano + Ensamble)"))
                 else:
-                    self.lbl_sheets_badge.setText(
+                    self.lbl_sheets_badge.setText(self._lx(
                         f"1 hoja {cfg.paper_size} ({ori_es})" if n_main == 1 else f"{n_main} hojas {cfg.paper_size} ({self.current_layout.cols}×{self.current_layout.rows} {ori_es})"
-                    )
+                    ))
                 self.lbl_sheets_badge.show()
             else:
                 self.lbl_sheets_badge.hide()
@@ -3100,7 +3111,7 @@ class MainWindow(QMainWindow):
             items.append(("rotation", sec_titles.get("rotation", "Rotación"), f"Rotación Eje {ax} (±90°)", lbl, "rotacion girar 90 grados eje"))
         items.append(("page", sec_titles.get("page", "Escala, Hoja y Auto-Tiling"), "Calibrar con regla (50 mm)...", self.btn_cal_help, "regla calibrar impresora 50mm"))
         items.append(("title_block", sec_titles.get("title_block", "Rótulo Técnico"), "Editar datos del rótulo...", self.btn_edit_tb, "rotulo encabezado autor institucion fecha calendario"))
-        return items
+        return [(k, sec, self._lx(name), w, kw) for k, sec, name, w, kw in items]
 
     def _on_search_params(self):
         if not self.sidebar_visible:
@@ -3328,7 +3339,7 @@ class MainWindow(QMainWindow):
         title_a = tab_a.title if tab_a else "A"
         title_b = tab_b.title
         self.tbl_compare.setHorizontalHeaderLabels([
-            "Medida / Propiedad", f"A: {title_a}", f"B: {title_b}", "Diferencia (B − A)"
+            self._lx("Medida / Propiedad"), f"A: {title_a}", f"B: {title_b}", self._lx("Diferencia (B − A)")
         ])
         unit = self._current_dim_unit()
         rows: List[Tuple[str, str, str, str]] = []
@@ -3368,15 +3379,22 @@ class MainWindow(QMainWindow):
         self.tbl_compare.setRowCount(len(rows))
         for r_i, vals in enumerate(rows):
             for c_i, val in enumerate(vals):
-                it = QTableWidgetItem(val)
+                it = QTableWidgetItem(self._lx(val) if c_i in (0, 3) or "hoja" in val else val)
                 if c_i in (1, 2):
                     it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if c_i == 3 and ("+" in val or "-" in val) and val != "—":
                     it.setForeground(QColor(249, 115, 22))
                 self.tbl_compare.setItem(r_i, c_i, it)
 
+    def _lx(self, text: str) -> str:
+        """Texto dinâmico em espanhol -> pt-BR quando o idioma é português."""
+        if self.app_settings.get("language") == "pt":
+            from i18n_pt_extra import fix_pt
+            return fix_pt(text)
+        return text
+
     def _set_status(self, msg: str):
-        self.lbl_status.setText(msg)
+        self.lbl_status.setText(self._lx(msg))
 
     def _toggle_sidebar(self):
         self.sidebar_visible = not self.sidebar_visible
@@ -3529,6 +3547,8 @@ class MainWindow(QMainWindow):
                 self._update_page_controls()
             except Exception:
                 pass
+        import i18n_pt_extra
+        i18n_pt_extra.ACTIVE = (lang == "pt")
         from i18n_ui_full import translate_widget_tree
         translate_widget_tree(self, lang)
         self._update_hotkey_tooltips()
@@ -4870,8 +4890,8 @@ class MainWindow(QMainWindow):
             tri_str = f"{n_tri / 1000.0:.0f}k tri" if n_tri >= 10000 else f"{n_tri} tri"
             badge_str = f"Malla • {tri_str}"
         self.btn_file_pill.setText(model.filename)
-        self.btn_file_pill.setToolTip(f"{model.filepath}\nHacé clic para abrir otro archivo")
-        self.lbl_file_badge.setText(badge_str)
+        self.btn_file_pill.setToolTip(self._lx(f"{model.filepath}\nHacé clic para abrir otro archivo"))
+        self.lbl_file_badge.setText(self._lx(badge_str))
         self.lbl_file_badge.show()
         log_event("DEBUG", f"Modelo cargado ({model.kind}): {model.filename} | partes={len(model.parts)} | tris={model.total_faces}")
 
@@ -5766,6 +5786,13 @@ def main():
     if os.path.isfile(LOGO_PNG_PATH):
         app.setWindowIcon(QIcon(LOGO_PNG_PATH))
     initial = sys.argv[1] if len(sys.argv) > 1 else None
+    import i18n_pt_extra
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as fh:
+            i18n_pt_extra.ACTIVE = (json.load(fh).get("app_settings", {}).get("language") == "pt")
+    except Exception:
+        pass
+    i18n_pt_extra.install_pt_hooks()  # antes da janela: as dicas são criadas junto com ela
     win = MainWindow(initial_file=initial)
     app.set_main_window(win)
     win.show()

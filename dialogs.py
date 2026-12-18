@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from i18n_ui_full import translate_text, translate_widget_tree
 from layout import CustomDimension, PAPER_SIZES_MM, TitleBlockData, format_dim_value
 from updater import (
     GITHUB_API_LATEST_URL,
@@ -415,7 +416,9 @@ class PrinterCalDialog(QDialog):
 
     def _update_preview(self):
         fx, fy = self.get_factors()
-        self.lbl_preview.setText(f"Compensación resultante:  X = {fx:.2f}%   |   Y = {fy:.2f}%")
+        import i18n_pt_extra as _pt
+        txt = f"Compensación resultante:  X = {fx:.2f}%   |   Y = {fy:.2f}%"
+        self.lbl_preview.setText(_pt.pt_ui(txt) if _pt.ACTIVE else txt)
 
     def get_factors(self) -> Tuple[float, float]:
         fx = 50.0 / max(self.spn_meas_x.value(), 1.0) * 100.0
@@ -1203,9 +1206,10 @@ class SettingsDialog(QDialog):
                 rows.append((aid, cat, label, cur_s, dseq))
 
         self.tbl_hotkeys.setRowCount(len(rows))
+        _lg = self.cmb_lang.currentData() or "en"
         for r, (aid, cat, label, cur_s, dseq) in enumerate(rows):
-            it_cat = QTableWidgetItem(cat)
-            it_act = QTableWidgetItem(label)
+            it_cat = QTableWidgetItem(translate_text(cat, _lg))
+            it_act = QTableWidgetItem(translate_text(label, _lg))
             it_act.setData(Qt.UserRole, aid)
             it_cur = QTableWidgetItem(cur_s or "—")
             it_def = QTableWidgetItem(dseq or "—")
@@ -1491,7 +1495,8 @@ class AboutDialog(QDialog):
         k_lay.addLayout(row_hk_cta)
 
         self.tbl_shortcuts_ref = QTableWidget(0, 3)
-        self.tbl_shortcuts_ref.setHorizontalHeaderLabels(["Categoría", "Acción", "Atajo"])
+        _ab_lang = getattr(parent, "app_settings", {}).get("language", "en") if parent is not None else "en"
+        self.tbl_shortcuts_ref.setHorizontalHeaderLabels([translate_text(h, _ab_lang) for h in ("Categoría", "Acción", "Atajo")])
         self.tbl_shortcuts_ref.setEditTriggers(QTableWidget.NoEditTriggers)
         self.tbl_shortcuts_ref.setSelectionBehavior(QTableWidget.SelectRows)
         self.tbl_shortcuts_ref.verticalHeader().setVisible(False)
@@ -1504,8 +1509,8 @@ class AboutDialog(QDialog):
         cur_map = self._get_hotkeys_map()
         self.tbl_shortcuts_ref.setRowCount(len(HOTKEY_DEFS))
         for r, (aid, cat, label, dseq) in enumerate(HOTKEY_DEFS):
-            self.tbl_shortcuts_ref.setItem(r, 0, QTableWidgetItem(cat))
-            self.tbl_shortcuts_ref.setItem(r, 1, QTableWidgetItem(label))
+            self.tbl_shortcuts_ref.setItem(r, 0, QTableWidgetItem(translate_text(cat, _ab_lang)))
+            self.tbl_shortcuts_ref.setItem(r, 1, QTableWidgetItem(translate_text(label, _ab_lang)))
             it_s = QTableWidgetItem(cur_map.get(aid, dseq) or "—")
             it_s.setTextAlignment(Qt.AlignCenter)
             self.tbl_shortcuts_ref.setItem(r, 2, it_s)
@@ -1672,6 +1677,7 @@ class AboutDialog(QDialog):
         row_btn.addWidget(btn_ok)
         row_btn.addStretch(1)
         lay.addLayout(row_btn)
+        translate_widget_tree(self, _ab_lang)
 
     def _get_hotkeys_map(self) -> Dict[str, str]:
         p = self.parent()
@@ -2233,6 +2239,8 @@ class BomEditorDialog(QDialog):
         row_btns.addWidget(btn_cancel)
         row_btns.addWidget(btn_ok)
         lay.addLayout(row_btns)
+        _p_lang = getattr(parent, "app_settings", {}).get("language", "en") if parent is not None else "en"
+        translate_widget_tree(self, _p_lang)
 
     def _on_restore_originals(self):
         for r, (orig_name, orig_mat) in enumerate(self._orig_rows):
