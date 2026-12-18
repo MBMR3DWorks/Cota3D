@@ -9,7 +9,7 @@ on:
       version:
         description: 'APK version label (e.g. 1.0.0)'
         required: false
-        default: '1.0.0'
+        default: '1.1.0'
 
 permissions:
   contents: write

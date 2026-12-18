@@ -48,7 +48,7 @@
   <a href="docs/Xbox360_Slim_RF_Pico_Case_FullAssembly_Blueprint_1to1.pdf">📄 Xbox 360 RF Case (Full Assembly + BOM)</a>
 </p>
 
-> **📱 NEW — Cota3D Lite v1.0.0 (Browser PWA & Native Android `.apk`):** Want to test 1:1 blueprints right now with **zero installation**? Open **[Cota3D Lite in your browser](https://mbmr3dworks.github.io/Cota3D/lite/)** or install the signed **[Cota3D_Lite_v1.0.0.apk (2.5 MB)](https://github.com/MBMR3DWorks/Cota3D/releases/download/v1.5.2/Cota3D_Lite_v1.0.0.apk)** on Android. Runs 100% client-side/offline with `STEP`/`IGES`/`BREP`/`STL`/`OBJ`/`3MF`, per-part visibility toggles, exploded views + BOM, touch point-to-point measurements, native Android Print/Share, and 1:1 layered `.DXF` / `.SVG` / 300-DPI `.PNG` export.
+> **📱 NEW — Cota3D Lite v1.1.0 (Browser PWA & Native Android `.apk`):** Want to test 1:1 blueprints right now with **zero installation**? Open **[Cota3D Lite in your browser](https://mbmr3dworks.github.io/Cota3D/lite/)** or install the signed **[Cota3D_Lite_v1.1.0.apk (2.5 MB)](https://github.com/MBMR3DWorks/Cota3D/releases/download/v1.5.2/Cota3D_Lite_v1.1.0.apk)** on Android. Runs 100% client-side/offline with `STEP`/`IGES`/`BREP`/`STL`/`OBJ`/`3MF`, per-part visibility toggles, exploded views + BOM, touch point-to-point measurements, native Android Print/Share, and 1:1 layered `.DXF` / `.SVG` / 300-DPI `.PNG` export.
 
 ---
 

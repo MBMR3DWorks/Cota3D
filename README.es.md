@@ -47,7 +47,7 @@ Ideal para:
   <a href="docs/Xbox360_Slim_RF_Pico_Case_FullAssembly_Blueprint_1to1.pdf">📄 Carcasa Xbox 360 RF (Ensamble + BOM)</a>
 </p>
 
-> **📱 NUEVO — Cota3D Lite v1.0.0 (Web PWA y `.apk` Nativo para Android):** ¿Querés probar planos técnicos 1:1 ahora mismo **sin instalar nada**? Abrí **[Cota3D Lite en tu navegador](https://mbmr3dworks.github.io/Cota3D/lite/)** o instalá el **[Cota3D_Lite_v1.0.0.apk (2.5 MB)](https://github.com/MBMR3DWorks/Cota3D/releases/download/v1.5.2/Cota3D_Lite_v1.0.0.apk)** en tu celular Android. Corre 100% local/offline con soporte `STEP`/`IGES`/`BREP`/`STL`/`OBJ`/`3MF`, selector de piezas, vista explotada + BOM, medición táctil con snap, compartir por WhatsApp/Drive y exportación 1:1 a `.DXF`, `.PDF`, `.SVG` y `.PNG` 300 DPI.
+> **📱 NUEVO — Cota3D Lite v1.1.0 (Web PWA y `.apk` Nativo para Android):** ¿Querés probar planos técnicos 1:1 ahora mismo **sin instalar nada**? Abrí **[Cota3D Lite en tu navegador](https://mbmr3dworks.github.io/Cota3D/lite/)** o instalá el **[Cota3D_Lite_v1.1.0.apk (2.5 MB)](https://github.com/MBMR3DWorks/Cota3D/releases/download/v1.5.2/Cota3D_Lite_v1.1.0.apk)** en tu celular Android. Corre 100% local/offline con soporte `STEP`/`IGES`/`BREP`/`STL`/`OBJ`/`3MF`, selector de piezas, vista explotada + BOM, medición táctil con snap, compartir por WhatsApp/Drive y exportación 1:1 a `.DXF`, `.PDF`, `.SVG` y `.PNG` 300 DPI.
 
 ---
 
