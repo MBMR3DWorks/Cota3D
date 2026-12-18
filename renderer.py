@@ -893,7 +893,8 @@ def _draw_bom_table(
         p.setPen(QPen(theme["border"], 0.30))
         p.setBrush(Qt.NoBrush)
         p.drawRect(QRectF(x, fy, w, 4.2))
-        _draw_text_mm(p, x + 2.0, fy + 2.1, f"... +{extra} ítem(s) adicionales", 1.7, theme["subtext"], bold=False, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=w - 4.0, box_h=4.0)
+        extra_txt = f"... +{extra} item(ns) adicional(is)" if lang == "pt" else f"... +{extra} ítem(s) adicionales"
+        _draw_text_mm(p, x + 2.0, fy + 2.1, extra_txt, 1.7, theme["subtext"], bold=False, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=w - 4.0, box_h=4.0)
 
     p.restore()
 

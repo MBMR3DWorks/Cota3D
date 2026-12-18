@@ -10,6 +10,7 @@ import locale
 from typing import Dict, Optional
 
 from i18n import normalize_lang, SUPPORTED_LANGUAGES
+from i18n_pt_extra import lookup as _pt_lookup
 
 
 def detect_os_lang() -> str:
@@ -112,7 +113,7 @@ _RAW_TABLE: Dict[str, tuple] = {
     "Inicio, Sesión y Confirmaciones": ("Startup, Session & Confirmations", "Inicialização, Sessão e Confirmações", "Start, Sitzung & Bestätigungen", "Démarrage, Session et Confirmations", "Avvio, Sessione e Conferme", "启动、会话与确认", "起動・セッション・確認"),
     "Autoguardado por Pestaña (estilo Blender)": ("Per-Tab Autosave (Blender-style)", "Salvamento Automático por Aba", "Automatisches Speichern pro Tab", "Sauvegarde auto par onglet", "Salvataggio automatico per scheda", "按标签页自动保存", "タブ別自動保存"),
     "Navegación y Panel Lateral": ("Navigation & Sidebar", "Navegação e Painel Lateral", "Navigation & Seitenleiste", "Navigation et Panneau latéral", "Navigazione e Barra laterale", "导航与侧边栏", "ナビゲーション・サイドバー"),
-    "Acotación e Imán OSNAP": ("Dimensioning & OSNAP Magnet", "Cotagem e Ímã OSNAP", "Bemaßung & OSNAP-Fang", "Cotation et Aimant OSNAP", "Quotatura e Magnete OSNAP", "标注与 OSNAP 捕捉", "寸法・OSNAP スナップ"),
+    "Acotación e Imán OSNAP": ("Dimensioning & OSNAP Magnet", "Cotagem e Snap de Objeto (OSNAP)", "Bemaßung & OSNAP-Fang", "Cotation et Aimant OSNAP", "Quotatura e Magnete OSNAP", "标注与 OSNAP 捕捉", "寸法・OSNAP スナップ"),
     "Valores iniciales para proyectos nuevos y nuevas pestañas": ("Defaults for new projects and tabs", "Padrões para novos projetos e abas", "Standardwerte für neue Projekte und Tabs", "Valeurs par défaut pour nouveaux projets", "Valori iniziali per nuovi progetti e schede", "新项目与新标签页默认值", "新規プロジェクト・タブの既定値"),
     "Caché y Calidad de Vista Previa (Exportar PDF/PNG siempre al máximo)": ("Cache & Preview Quality (PDF/PNG export is always full quality)", "Cache e Qualidade de Prévia (PDF/PNG sempre no máximo)", "Cache & Vorschauqualität (PDF/PNG-Export immer maximal)", "Cache et Qualité d'aperçu (PDF/PNG toujours au maximum)", "Cache e Qualità Anteprima (PDF/PNG sempre al massimo)", "缓存与预览质量 (PDF/PNG 始终最高质量导出)", "キャッシュとプレビュー品質 (PDF/PNG は常に最高品質)"),
     "Protección con Modelos Grandes y Mallas 3D": ("Large Model & 3D Mesh Protection", "Proteção para Modelos Grandes e Malhas 3D", "Schutz für große Modelle & 3D-Netze", "Protection modèles lourds et maillages 3D", "Protezione Modelli Grandi e Mesh 3D", "大模型与 3D 网格保护", "大規模モデル・3Dメッシュ保護"),
@@ -139,7 +140,7 @@ _RAW_TABLE: Dict[str, tuple] = {
     "Clic izquierdo o medio (predeterminado)": ("Left or middle click (default)", "Clique esquerdo ou do meio (padrão)", "Links- oder Mittelklick (Standard)", "Clic gauche ou milieu (par défaut)", "Clic sinistro o centrale (predefinito)", "左键或中键 (默认)", "左または中クリック (既定)"),
     "Solo clic medio (rueda)": ("Middle click only (wheel)", "Apenas clique do meio", "Nur Mittelklick (Rad)", "Clic milieu uniquement", "Solo clic centrale", "仅中键 (滚轮)", "中クリックのみ"),
     "Clic derecho o medio": ("Right or middle click", "Clique direito ou do meio", "Rechts- oder Mittelklick", "Clic droit ou milieu", "Clic destro o centrale", "右键或中键", "右または中クリック"),
-    "Clic medio (rueda) sobre parámetro del panel restaura a fábrica": ("Middle-click on any sidebar parameter resets it to default", "Clique do meio em parâmetro restaura ao padrão", "Mittelklick auf Parameter setzt auf Standard zurück", "Clic milieu sur un paramètre le réinitialise", "Clic centrale su un parametro lo ripristina", "中键点击侧栏参数恢复默认值", "サイドバー項目の中クリックで既定値に戻す"),
+    "Clic medio (rueda) sobre parámetro del panel restaura a fábrica": ("Middle-click on any sidebar parameter resets it to default", "Clique do meio (roda) em um parâmetro do painel restaura o padrão de fábrica", "Mittelklick auf Parameter setzt auf Standard zurück", "Clic milieu sur un paramètre le réinitialise", "Clic centrale su un parametro lo ripristina", "中键点击侧栏参数恢复默认值", "サイドバー項目の中クリックで既定値に戻す"),
     "Proteger controles del panel lateral contra rueda accidental al scrollear": ("Protect sidebar controls from accidental scroll-wheel changes", "Proteger controles laterais contra rolagem acidental", "Seitenleisten-Steuerelemente vor versehentlichem Scrollen schützen", "Protéger les contrôles latéraux de la molette", "Proteggi controlli laterali dallo scorrimento accidentale", "防止滚动时误改侧边栏数值", "スクロール時の誤操作からサイドバーを保護"),
     "Radio de captura OSNAP:": ("OSNAP capture radius:", "Raio de captura OSNAP:", "OSNAP-Fangradius:", "Rayon de capture OSNAP :", "Raggio cattura OSNAP:", "OSNAP 捕捉半径:", "OSNAP スナップ半径:"),
     "Imán OSNAP siempre activo en Acotar (mantener Ctrl para suspender)": ("Keep OSNAP always on when dimensioning (hold Ctrl to pause)", "Manter OSNAP sempre ativo ao cotar (segure Ctrl para pausar)", "OSNAP beim Bemaßen immer aktiv (Strg zum Pausieren)", "OSNAP toujours actif en cotation (Ctrl pour suspendre)", "Mantieni OSNAP sempre attivo (tieni Ctrl per sospendere)", "标注时始终开启 OSNAP (按住 Ctrl 临时暂停)", "寸法時に OSNAP を常時有効 (Ctrl で一時解除)"),
@@ -218,7 +219,8 @@ def translate_text(es_text: str, lang: object) -> str:
         return es_text
     row = _RAW_TABLE.get(es_text)
     if not row:
-        return es_text
+        # pt-BR: textos que estavam só em espanhol (Ajuda, atalhos, status...)
+        return (_pt_lookup(es_text) or es_text) if lk == "pt" else es_text
     idx = _LANG_ORDER.index(lk)
     return row[idx] if idx < len(row) else es_text
 
@@ -229,26 +231,61 @@ def translate_widget_tree(root: object, lang: object) -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QAction
     from PySide6.QtWidgets import (
+        QAbstractSpinBox,
         QCheckBox,
         QComboBox,
         QGroupBox,
         QLabel,
+        QLineEdit,
         QListWidget,
         QPushButton,
+        QTableWidget,
+        QTabWidget,
     )
 
     lk = normalize_lang(lang, default="en")
     _ROLE_SRC = int(Qt.UserRole) + 99
 
+    def _known(cur) -> bool:
+        return cur in _RAW_TABLE or _pt_lookup(cur) is not None
+
     def _tr_prop(obj, getter, setter):
         src = obj.property("_i18n_src")
         if src is None:
             cur = getter()
-            if cur in _RAW_TABLE:
+            if _known(cur):
                 obj.setProperty("_i18n_src", cur)
                 src = cur
         if src:
             setter(translate_text(str(src), lk))
+
+    # Abas, sufixos de spinbox e textos de exemplo (placeholder) também têm texto próprio.
+    for tw in root.findChildren(QTabWidget):
+        for i in range(tw.count()):
+            src = tw.tabBar().tabData(i)
+            if src is None:
+                cur = tw.tabText(i)
+                if _known(cur):
+                    tw.tabBar().setTabData(i, cur)
+                    src = cur
+            if src:
+                tw.setTabText(i, translate_text(str(src), lk))
+    for sp in root.findChildren(QAbstractSpinBox):
+        if hasattr(sp, "suffix") and hasattr(sp, "setSuffix"):
+            _tr_prop(sp, sp.suffix, sp.setSuffix)
+    for le in root.findChildren(QLineEdit):
+        _tr_prop(le, le.placeholderText, le.setPlaceholderText)
+    for tbl in root.findChildren(QTableWidget):
+        for c in range(tbl.columnCount()):
+            hi = tbl.horizontalHeaderItem(c)
+            if hi is None:
+                continue
+            src = hi.data(_ROLE_SRC)
+            if src is None and _known(hi.text()):
+                src = hi.text()
+                hi.setData(_ROLE_SRC, src)
+            if src:
+                hi.setText(translate_text(str(src), lk))
 
     if hasattr(root, "windowTitle") and hasattr(root, "setWindowTitle"):
         _tr_prop(root, root.windowTitle, root.setWindowTitle)
