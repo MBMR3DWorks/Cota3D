@@ -948,7 +948,7 @@ class BlueprintCanvas(QWidget):
 
     def _dim_handle_points_canvas(self, cd: CustomDimension) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]:
         k = getattr(cd, "kind", "linear")
-        if k in ("diameter", "radius", "note"):
+        if k in ("diameter", "radius", "pcd", "note"):
             return (cd.x1, cd.y1), (cd.x2, cd.y2), (cd.x2, cd.y2)
         if k == "angle":
             return (cd.x1, cd.y1), (cd.x2, cd.y2), self._angle_arc_mid(cd)
@@ -963,7 +963,7 @@ class BlueprintCanvas(QWidget):
     def _dim_handles_list(self, cd: CustomDimension) -> Tuple[Tuple[str, Tuple[float, float]], ...]:
         k = getattr(cd, "kind", "linear")
         p1, p2, pmid = self._dim_handle_points_canvas(cd)
-        if k in ("diameter", "radius"):
+        if k in ("diameter", "radius", "pcd"):
             return (("off", pmid),)
         if k == "note":
             return (("p1", p1), ("p2", p2))
@@ -1459,7 +1459,7 @@ class BlueprintCanvas(QWidget):
                 cd = self.config.custom_dims[idx]
                 ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
                 k = getattr(cd, "kind", "linear")
-                if k in ("diameter", "radius"):
+                if k in ("diameter", "radius", "pcd"):
                     cd.x2, cd.y2 = pt[0], pt[1]
                 elif k == "note":
                     if kind == "p1":
