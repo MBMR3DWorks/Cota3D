@@ -1247,7 +1247,7 @@ class BlueprintCanvas(QWidget):
                     r = self._pcd_r_canvas
                     sc = max(self.layout_data.effective_scale, 1e-6)
                     pcd_real_mm = (2.0 * r) / sc
-                    vname = self._find_view_at_canvas(cx, cy)
+                    vname = _find_view_for_point(self.layout_data, cx, cy)
                     cd = CustomDimension(
                         x1=cx,
                         y1=cy,
@@ -1259,8 +1259,7 @@ class BlueprintCanvas(QWidget):
                         view_name=vname,
                         x3=float(self._pcd_n_holes),
                     )
-                    if self.on_dimension_added is not None:
-                        self.on_dimension_added(cd)
+                    self.measurement_added.emit(cd)
                     self._reset_measure_clicks()
                     self.update()
                 return
