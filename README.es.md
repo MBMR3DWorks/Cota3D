@@ -143,9 +143,11 @@ Ideal para:
 Andá a la sección **[Releases](../../releases)** y bajá la versión para tu sistema:
 - **Windows (Instalador):** `Instalar_Cota3D_v1.7.0.exe`
 - **Windows (Portable):** `Cota3D_v1.7.0_Portable_Win64.zip` *(descomprimir y ejecutar `Cota3D.exe`)*
+- **Linux x86_64 (Flatpak):** `Cota3D_v1.7.0_x86_64.flatpak` *(paquete único: `flatpak install --user Cota3D_v1.7.0_x86_64.flatpak`, ideal para **Bazzite** / SteamOS / Fedora)*
 - **Linux x86_64 (Portable — Debian, Ubuntu, Bazzite, Fedora, Arch):** `Cota3D_v1.7.0_Linux_x64.tar.gz` *(descomprimir y correr `./instalar_icono.sh` para agregar el ícono al menú)*
 - **macOS Apple Silicon (M1 / M2 / M3 / M4):** `Cota3D_v1.7.0_macOS_AppleSilicon.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
 - **macOS Intel (x86_64):** `Cota3D_v1.7.0_macOS_Intel.dmg` *(arrastrar `Cota3D.app` a Aplicaciones)*
+- **Android (Cota3D Lite `.apk`):** `Cota3D_Lite_v1.2.0.apk` *(APK firmado de 2.5 MB con auto-update en vivo + modo offline, o usá la **[Web PWA](https://mbmr3dworks.github.io/Cota3D/lite/)***)
 
 > **Nota para macOS:** Al no contar con firma paga/notarización de Apple Developer, la primera vez podés abrirla con **Clic derecho → Abrir → Abrir**, o ejecutando en Terminal: `xattr -cr /Applications/Cota3D.app`.
 

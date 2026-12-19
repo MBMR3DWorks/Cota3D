@@ -123,9 +123,11 @@ Go to **[Releases](../../releases)** and download the latest build (`v1.7.0`) fo
 | :--- | :--- | :--- |
 | **Windows x64 (Installer)** | `Instalar_Cota3D_v1.7.0.exe` | Standard Windows installer (no admin required) |
 | **Windows x64 (Portable)** | `Cota3D_v1.7.0_Portable_Win64.zip` | Unzip and run `Cota3D.exe` |
+| **Linux x86_64 (Flatpak)** | `Cota3D_v1.7.0_x86_64.flatpak` | Single-file bundle (`flatpak install --user Cota3D_v1.7.0_x86_64.flatpak`), ideal for **Bazzite** / SteamOS / Fedora |
 | **Linux x86_64 (Portable)** | `Cota3D_v1.7.0_Linux_x64.tar.gz` | Works on Debian, Ubuntu, **Bazzite**, Fedora, Arch; run `./instalar_icono.sh` for menu shortcut |
 | **macOS Apple Silicon** | `Cota3D_v1.7.0_macOS_AppleSilicon.dmg` | M1 / M2 / M3 / M4 — drag `Cota3D.app` to Applications |
 | **macOS Intel (x86_64)** | `Cota3D_v1.7.0_macOS_Intel.dmg` | Drag `Cota3D.app` to Applications |
+| **Android (Cota3D Lite APK)** | `Cota3D_Lite_v1.2.0.apk` | Signed 2.5 MB native APK with live auto-update + offline fallback (or open the **[Web PWA](https://mbmr3dworks.github.io/Cota3D/lite/)**) |
 
 > **macOS note:** Because the app is not notarized with a paid Apple Developer certificate, on first launch use **Right-click → Open → Open**, or run `xattr -cr /Applications/Cota3D.app` in Terminal.
 
