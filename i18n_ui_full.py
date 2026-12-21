@@ -56,6 +56,9 @@ _RAW_TABLE: Dict[str, tuple] = {
     "PNG 150 DPI (Rápido / Vista)": ("PNG 150 DPI (Fast / Preview)", "PNG 150 DPI (Rápido / Prévia)", "PNG 150 DPI (Schnell / Vorschau)", "PNG 150 DPI (Rapide / Aperçu)", "PNG 150 DPI (Rapido / Anteprima)", "PNG 150 DPI (快速预览)", "PNG 150 DPI (高速プレビュー)"),
     "SVG Vectorial (Hoja actual)": ("Vector SVG (Current sheet)", "SVG Vetorial (Folha atual)", "Vektor-SVG (Aktuelles Blatt)", "SVG Vectoriel (Feuille active)", "SVG Vettoriale (Foglio corrente)", "矢量 SVG (当前页)", "ベクター SVG (現在のシート)"),
     "DXF 1:1 con Capas (AutoCAD / CNC / Láser)": ("Layered DXF 1:1 (AutoCAD / CNC / Laser)", "DXF 1:1 com Camadas (AutoCAD / CNC / Laser)", "DXF 1:1 mit Layern (AutoCAD / CNC / Laser)", "DXF 1:1 avec Calques (AutoCAD / CNC / Laser)", "DXF 1:1 a Livelli (AutoCAD / CNC / Laser)", "1:1 分层 DXF (AutoCAD / CNC / 激光)", "レイヤー DXF 1:1 (AutoCAD / CNC / レーザー)"),
+    "DXF Láser / CAM (solo contornos 1:1)": ("Laser / CAM DXF (outlines only 1:1)", "DXF Laser / CAM (somente contornos 1:1)", "Laser / CAM DXF (nur Konturen 1:1)", "DXF Laser / CAM (contours seuls 1:1)", "DXF Laser / CAM (solo contorni 1:1)", "激光 / CAM DXF（仅 1:1 轮廓）", "レーザー / CAM DXF（外形線のみ 1:1）"),
+    "🎓 Tutorial rápido": ("🎓 Quick Start Tutorial", "🎓 Tutorial rápido", "🎓 Schnellstart-Tutorial", "🎓 Tutoriel rapide", "🎓 Tutorial rapido", "🎓 快速入门教程", "🎓 クイックスタート"),
+    "DXF Láser / CAM Exportado": ("Laser / CAM DXF Exported", "DXF Laser / CAM Exportado", "Laser / CAM DXF exportiert", "DXF Laser / CAM exporté", "DXF Laser / CAM esportato", "已导出激光 / CAM DXF", "レーザー / CAM DXF を出力しました"),
 
     # ---- MainWindow & Settings QComboBox items ----
     "ISO (1er Diedro / IRAM)": ("ISO (1st Angle)", "ISO (1º Diedro)", "ISO (1. Winkel)", "ISO (1er Dièdre)", "ISO (1° Diedro)", "ISO (第一视角)", "ISO (第一角法)"),

@@ -4,6 +4,27 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [1.8.0] - 2026-12-21
+
+### Added
+- **Clean Laser / CAM DXF Geometry Pass & Outlines-Only Mode (`dxf_exporter.py`, `app.py` — feedback by `u/CfaxAttax`):**
+  - Added automatic overlapping/collinear segment deduplication, collinear micro-segment merging, and connected-edge chaining into clean closed **`LWPOLYLINE`** loops across both `CONTORNOS` and `OCULTAS` layers — preventing laser stutter and double-cuts in LightBurn / RDWorks / CAM software.
+  - Added **`Laser / CAM DXF (outlines only 1:1)`** directly under the Export menu to emit clean visible outlines and mathematical `CIRCLE`/`ARC` entities without borders, title blocks, hidden lines, or dimensions.
+- **Animated 3-Step Quick Start Tutorial (`dialogs.py`, `app.py`):**
+  - Lightweight 30-FPS vector-animated onboarding dialog shown on first launch across all 8 languages (`en`, `es`, `pt`, `de`, `fr`, `it`, `zh`, `ja`), with **"Skip for now"** / **"Don't show again on startup"** persistence and a permanent **`🎓 Quick Start Tutorial`** button inside Help / About (`?`).
+- **Desktop vs Cota3D Lite Comparison & Circle Accuracy Documentation (`README.md`, `README.es.md`, `docs/lite/`):**
+  - Added a clear side-by-side comparison clarifying **Cota3D Desktop** (native OpenCASCADE, large assemblies, exact HLR, Section A-A, PCD, Laser DXF) vs **Cota3D Lite** (pocket browser/mobile edition subject to browser RAM).
+  - Clarified exact analytical B-Rep circles/arcs on `.STEP`/`.IGES` vs coplanar fitted circles on triangulated `.STL`/`.OBJ` meshes (feedback by `u/CfaxAttax`).
+
+### Fixed
+- **Cota3D Lite `v1.2.1` — iPhone & iPad `.STL`/`.STEP` File Picker Fix (`docs/lite/index.html`, `app.js`, `sw.js` — reported by `u/Grimmsland`):**
+  - Removed the strict `accept="..."` filter on `<input type="file">` that caused iOS/iPadOS Safari to grey out `.stl`, `.step`, and `.3mf` files, replacing it with friendly client-side extension validation.
+  - Fixed the sidebar "Get Desktop" button text wrapping on narrow screens and added a clear Lite vs Desktop note in the drop zone and About modal.
+- **Bolt Circle / PCD Dimension Fixes (`canvas.py` — compiled into `v1.8.0` binaries):**
+  - Fixed 3rd-click commitment (`measurement_added.emit`), preserved exact PCD diameter when dragging the leader handle, and removed the center grip so multiple concentric PCDs can share the exact same center.
+
+---
+
 ## [1.7.0] - 2026-12-18
 
 ### Added

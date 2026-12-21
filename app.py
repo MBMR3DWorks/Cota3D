@@ -167,6 +167,7 @@ from dialogs import (
     EditDimensionDialog,
     ParamSearchDialog,
     PrinterCalDialog,
+    QuickStartDialog,
     SettingsDialog,
     TitleBlockDialog,
     UpdateDialog,
@@ -819,6 +820,12 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(100, lambda: self.open_file(initial_file))
         if (
             os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
+            and os.environ.get("COTA3D_DISABLE_WELCOME") != "1"
+            and self.app_settings.get("show_welcome_tutorial", True)
+        ):
+            QTimer.singleShot(450, self._maybe_show_welcome_tutorial)
+        if (
+            os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
             and os.environ.get("COTA3D_DISABLE_AUTO_UPDATE") != "1"
         ):
             QTimer.singleShot(2500, self._maybe_check_updates_on_startup)
@@ -1238,6 +1245,10 @@ class MainWindow(QMainWindow):
         act_dxf = QAction("DXF 1:1 con Capas (AutoCAD / CNC / Láser)", self)
         act_dxf.triggered.connect(self._on_export_dxf)
         export_menu.addAction(act_dxf)
+
+        act_dxf_laser = QAction("DXF Láser / CAM (solo contornos 1:1)", self)
+        act_dxf_laser.triggered.connect(self._on_export_dxf_laser)
+        export_menu.addAction(act_dxf_laser)
 
         self.btn_export.setMenu(export_menu)
         top_bar.addWidget(self.btn_export)
@@ -3940,6 +3951,15 @@ class MainWindow(QMainWindow):
     def _on_about(self):
         AboutDialog(self).exec()
 
+    def _maybe_show_welcome_tutorial(self):
+        if not self.app_settings.get("show_welcome_tutorial", True):
+            return
+        dlg = QuickStartDialog(self, show_dont_show=True)
+        dlg.exec()
+        if dlg.should_hide_permanently():
+            self.app_settings["show_welcome_tutorial"] = False
+            self._save_ui_prefs()
+
     def _maybe_check_updates_on_startup(self):
         if not self.app_settings.get("check_updates_on_startup", True):
             return
@@ -5803,6 +5823,29 @@ class MainWindow(QMainWindow):
                 self,
                 "DXF 1:1 Exportado",
                 "Archivo(s) CAD con capas (CONTORNOS, OCULTAS, EJES, COTAS, ROTULO):\n"
+                + "\n".join(saved),
+            )
+        except Exception as e:
+            log_event("EXPORT_DXF_ERROR", traceback.format_exc())
+            QMessageBox.critical(self, "Error al exportar DXF", str(e))
+
+    def _on_export_dxf_laser(self):
+        if not self.current_layout or not self.model:
+            return
+        stem = os.path.splitext(self.model.filename)[0]
+        default_dir = os.path.dirname(self.model.filepath)
+        default_path = os.path.join(default_dir, f"{stem}_Laser_1to1.dxf")
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar DXF Láser / CAM (solo contornos)", default_path, "DXF (*.dxf)")
+        if not path:
+            return
+        try:
+            lay, main_cfg, _extra_sheets = self._export_sheets_args()
+            saved = export_dxf(path, lay, main_cfg, self.model.filename, extra_sheets=None, laser_only=True)
+            self._set_status(f"DXF Láser 1:1 exportado ({len(saved)} archivo/s).")
+            QMessageBox.information(
+                self,
+                "DXF Láser / CAM Exportado",
+                "Archivo(s) DXF limpios 1:1 listos para corte láser / CAM (LWPOLYLINE cerradas + círculos):\n"
                 + "\n".join(saved),
             )
         except Exception as e:

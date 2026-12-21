@@ -1668,16 +1668,22 @@ class AboutDialog(QDialog):
         scroll_about.setWidget(about_w)
         self.tabs.addTab(scroll_about, "Acerca de")
 
+        btn_tutorial = QPushButton("🎓 Tutorial rápido")
+        btn_tutorial.clicked.connect(self._on_open_tutorial)
         btn_ok = QPushButton("Cerrar")
         btn_ok.setObjectName("primaryBtn")
         btn_ok.setFixedWidth(110)
         btn_ok.clicked.connect(self.accept)
         row_btn = QHBoxLayout()
+        row_btn.addWidget(btn_tutorial)
         row_btn.addStretch(1)
         row_btn.addWidget(btn_ok)
-        row_btn.addStretch(1)
         lay.addLayout(row_btn)
         translate_widget_tree(self, _ab_lang)
+
+    def _on_open_tutorial(self):
+        dlg = QuickStartDialog(self.parent() or self, show_dont_show=False)
+        dlg.exec()
 
     def _get_hotkeys_map(self) -> Dict[str, str]:
         p = self.parent()
@@ -2363,3 +2369,608 @@ class ExplosionOrderDialog(QDialog):
         if self._reset_auto:
             return []
         return [int(self.lst.item(i).data(Qt.UserRole)) for i in range(self.lst.count())]
+
+
+_QUICKSTART_I18N: Dict[str, Dict[str, Any]] = {
+    "es": {
+        "win_title": "Bienvenido a Cota3D — Tutorial rápido",
+        "subtitle": "Primeros pasos en 3 pantallas para dominar tus planos 1:1",
+        "step_fmt": "Paso {cur} de {tot}",
+        "dont_show": "No volver a mostrar al iniciar",
+        "skip": "Omitir por ahora",
+        "prev": "← Anterior",
+        "next": "Siguiente →",
+        "finish": "¡Empezar a usar Cota3D!",
+        "pages": [
+            (
+                "1. Abrí tu modelo 3D y elegí las vistas",
+                [
+                    "Arrastrá cualquier archivo <b>.STEP, .IGES, .STL, .3MF, .OBJ, .GLB o .KN5</b> directo sobre el lienzo (o usá <b>Abrir</b>).",
+                    "Activá o desactivá vistas ortográficas (Planta, Frente, Perfil, Isométrica, Corte A-A) desde el panel izquierdo.",
+                    "Usá <b>Mover vistas</b> para reacomodar el plano arrastrando con el mouse y <b>clic medio</b> sobre cualquier parámetro para restaurarlo.",
+                ],
+            ),
+            (
+                "2. Acotá con precisión OSNAP, PCD y Vista Explotada",
+                [
+                    "Medí distancias con <b>Acotar (3 clics)</b>, diámetros/radios con <b>Ø / R</b>, ángulos con <b>∠</b> y círculos de pernos con <b>◎ PCD</b>.",
+                    "Mantené <b>Ctrl</b> para activar el imán OSNAP hacia vértices y centros exactos, o <b>Shift</b> para fijar 0°/90°.",
+                    "Para ensambles multipieza, activá <b>Vista Explotada</b> con globos arrastrables, orden personalizable y <b>Tabla BOM</b> automática.",
+                ],
+            ),
+            (
+                "3. Exportá 1:1 real para imprimir, Láser o CNC",
+                [
+                    "Exportá a <b>PDF 1:1</b> (con Auto-Tiling multi-hoja y barra de calibración de 50 mm para verificar tu impresora).",
+                    "Usá <b>DXF 1:1 con Capas</b> para AutoCAD o <b>DXF Láser / CAM (solo contornos)</b> con polilíneas cerradas limpias para LightBurn.",
+                    "¿Necesitás volver a ver esta guía? La encontrás siempre en el botón <b>? (Ayuda) → Tutorial rápido</b>.",
+                ],
+            ),
+        ],
+    },
+    "en": {
+        "win_title": "Welcome to Cota3D — Quick Start",
+        "subtitle": "3 quick steps to get true 1:1 blueprints in seconds",
+        "step_fmt": "Step {cur} of {tot}",
+        "dont_show": "Don't show again on startup",
+        "skip": "Skip for now",
+        "prev": "← Back",
+        "next": "Next →",
+        "finish": "Start using Cota3D!",
+        "pages": [
+            (
+                "1. Drop your 3D model & choose views",
+                [
+                    "Drag any <b>.STEP, .IGES, .STL, .3MF, .OBJ, .GLB or .KN5</b> file directly onto the canvas (or click <b>Open</b>).",
+                    "Toggle orthographic views (Top, Front, Side, Isometric, Section A-A) from the left panel.",
+                    "Use <b>Move views</b> to rearrange the sheet visually, and <b>middle-click</b> any parameter to reset it to default.",
+                ],
+            ),
+            (
+                "2. Dimension with OSNAP, PCD & Exploded Views",
+                [
+                    "Add <b>Linear (3-click)</b>, <b>Ø / R</b>, <b>∠ Angular</b> and <b>◎ PCD (Bolt Circle)</b> dimensions interactively.",
+                    "Hold <b>Ctrl</b> for magnetic OSNAP to exact centers and vertices, or <b>Shift</b> to lock horizontal/vertical.",
+                    "For multi-part assemblies, enable <b>Exploded View</b> with draggable balloons, custom part order, and automatic <b>BOM Table</b>.",
+                ],
+            ),
+            (
+                "3. Export true 1:1 for Print, Laser or CNC",
+                [
+                    "Export to <b>1:1 PDF</b> (with multi-page Auto-Tiling and a 50 mm calibration bar to verify home printers).",
+                    "Choose <b>Layered 1:1 DXF</b> for CAD or <b>Laser / CAM DXF (outlines only)</b> with clean closed polylines for LightBurn.",
+                    "Want to revisit this guide anytime? Open <b>? (Help) → Quick Start Tutorial</b>.",
+                ],
+            ),
+        ],
+    },
+    "pt": {
+        "win_title": "Bem-vindo ao Cota3D — Tutorial rápido",
+        "subtitle": "3 passos rápidos para gerar desenhos técnicos 1:1 reais",
+        "step_fmt": "Passo {cur} de {tot}",
+        "dont_show": "Não mostrar novamente ao iniciar",
+        "skip": "Pular por agora",
+        "prev": "← Anterior",
+        "next": "Próximo →",
+        "finish": "Começar a usar o Cota3D!",
+        "pages": [
+            (
+                "1. Abra seu modelo 3D e escolha as vistas",
+                [
+                    "Arraste qualquer arquivo <b>.STEP, .IGES, .STL, .3MF, .OBJ, .GLB ou .KN5</b> direto na área de desenho (ou clique em <b>Abrir</b>).",
+                    "Ative ou desative vistas ortográficas (Superior, Frontal, Lateral, Isométrica, Corte A-A) no painel esquerdo.",
+                    "Use <b>Mover vistas</b> para reorganizar a folha e o <b>botão do meio</b> do mouse para restaurar qualquer parâmetro.",
+                ],
+            ),
+            (
+                "2. Cote com OSNAP, PCD e Vista Explodida",
+                [
+                    "Meça distâncias com <b>Cotar (3 cliques)</b>, <b>Ø / R</b>, <b>∠ Ângulo</b> e círculos de furos com <b>◎ PCD</b>.",
+                    "Segure <b>Ctrl</b> para ativar o imã OSNAP em centros e vértices exatos, ou <b>Shift</b> para travar em 0°/90°.",
+                    "Em montagens com várias peças, ative a <b>Vista Explodida</b> com balões arrastáveis, ordem personalizada e <b>Tabela BOM</b>.",
+                ],
+            ),
+            (
+                "3. Exporte em 1:1 real para Impressão, Laser ou CNC",
+                [
+                    "Exporte em <b>PDF 1:1</b> (com Auto-Tiling em várias folhas e barra de calibração de 50 mm).",
+                    "Use <b>DXF 1:1 com Camadas</b> para CAD ou <b>DXF Laser / CAM (somente contornos)</b> com polilinhas fechadas para LightBurn.",
+                    "Precisa rever este guia? Ele está sempre disponível em <b>? (Ajuda) → Tutorial rápido</b>.",
+                ],
+            ),
+        ],
+    },
+    "de": {
+        "win_title": "Willkommen bei Cota3D — Schnellstart",
+        "subtitle": "In 3 kurzen Schritten zu maßstabsgetreuen 1:1-Zeichnungen",
+        "step_fmt": "Schritt {cur} von {tot}",
+        "dont_show": "Beim Start nicht mehr anzeigen",
+        "skip": "Jetzt überspringen",
+        "prev": "← Zurück",
+        "next": "Weiter →",
+        "finish": "Cota3D starten!",
+        "pages": [
+            (
+                "1. 3D-Modell öffnen & Ansichten wählen",
+                [
+                    "Ziehen Sie eine <b>.STEP-, .IGES-, .STL-, .3MF-, .OBJ-, .GLB- oder .KN5</b>-Datei auf die Zeichenfläche (oder <b>Öffnen</b>).",
+                    "Schalten Sie Ansichten (Draufsicht, Vorne, Seite, Isometrie, Schnitt A-A) im linken Panel um.",
+                    "Mit <b>Ansichten verschieben</b> ordnen Sie das Blatt frei an; <b>Mittelklick</b> setzt jeden Parameter zurück.",
+                ],
+            ),
+            (
+                "2. Bemaßen mit OSNAP, PCD & Explosionsansicht",
+                [
+                    "Setzen Sie <b>Linear- (3 Klicks)</b>, <b>Ø / R-</b>, <b>∠ Winkel-</b> und <b>◎ PCD-Lochkreis</b>-Bemaßungen.",
+                    "Halten Sie <b>Strg</b> für präzisen OSNAP auf Mittelpunkte/Ecken oder <b>Shift</b> für 0°/90°.",
+                    "Für Baugruppen aktivieren Sie die <b>Explosionsansicht</b> mit Positionsnummern, Reihenfolge und automatischer <b>Stückliste (BOM)</b>.",
+                ],
+            ),
+            (
+                "3. Exakt 1:1 exportieren für Druck, Laser & CNC",
+                [
+                    "Export als <b>1:1 PDF</b> (inkl. Auto-Tiling über mehrere Seiten und 50-mm-Kalibrierbalken).",
+                    "Wählen Sie <b>DXF 1:1 mit Layern</b> für CAD oder <b>Laser/CAM-DXF (nur Konturen)</b> mit geschlossenen Polylinien.",
+                    "Diese Anleitung finden Sie jederzeit unter <b>? (Hilfe) → Schnellstart-Tutorial</b>.",
+                ],
+            ),
+        ],
+    },
+    "fr": {
+        "win_title": "Bienvenue dans Cota3D — Guide rapide",
+        "subtitle": "3 étapes rapides pour créer vos plans techniques 1:1",
+        "step_fmt": "Étape {cur} sur {tot}",
+        "dont_show": "Ne plus afficher au démarrage",
+        "skip": "Ignorer pour l'instant",
+        "prev": "← Précédent",
+        "next": "Suivant →",
+        "finish": "Commencer avec Cota3D !",
+        "pages": [
+            (
+                "1. Ouvrez votre modèle 3D et choisissez les vues",
+                [
+                    "Glissez un fichier <b>.STEP, .IGES, .STL, .3MF, .OBJ, .GLB ou .KN5</b> sur le canevas (ou cliquez sur <b>Ouvrir</b>).",
+                    "Activez les vues orthographiques (Dessus, Face, Profil, Isométrique, Coupe A-A) depuis le panneau gauche.",
+                    "Utilisez <b>Déplacer les vues</b> pour ajuster la mise en page et le <b>clic milieu</b> pour réinitialiser un paramètre.",
+                ],
+            ),
+            (
+                "2. Cotez avec OSNAP, PCD et Vue Éclatée",
+                [
+                    "Ajoutez des cotes <b>Linéaires (3 clics)</b>, <b>Ø / R</b>, <b>∠ Angle</b> et <b>◎ PCD (cercle de perçage)</b>.",
+                    "Maintenez <b>Ctrl</b> pour l'accrochage OSNAP sur les centres et sommets, ou <b>Shift</b> pour 0°/90°.",
+                    "Pour les assemblages, activez la <b>Vue Éclatée</b> avec repères déplaçables, ordre personnalisé et <b>Nomenclature (BOM)</b>.",
+                ],
+            ),
+            (
+                "3. Exportez en 1:1 réel pour Impression, Laser ou CNC",
+                [
+                    "Exportez en <b>PDF 1:1</b> (avec découpage multi-pages Auto-Tiling et barre de calibration 50 mm).",
+                    "Choisissez <b>DXF 1:1 avec calques</b> pour CAO ou <b>DXF Laser / CAM (contours seuls)</b> avec polylignes fermées.",
+                    "Retrouvez ce guide à tout moment via <b>? (Aide) → Tutoriel rapide</b>.",
+                ],
+            ),
+        ],
+    },
+    "it": {
+        "win_title": "Benvenuto in Cota3D — Guida rapida",
+        "subtitle": "3 passaggi rapidi per creare tavole tecniche 1:1 reali",
+        "step_fmt": "Passaggio {cur} di {tot}",
+        "dont_show": "Non mostrare più all'avvio",
+        "skip": "Salta per ora",
+        "prev": "← Indietro",
+        "next": "Avanti →",
+        "finish": "Inizia a usare Cota3D!",
+        "pages": [
+            (
+                "1. Apri il modello 3D e scegli le viste",
+                [
+                    "Trascina un file <b>.STEP, .IGES, .STL, .3MF, .OBJ, .GLB o .KN5</b> sull'area di lavoro (o clicca su <b>Apri</b>).",
+                    "Attiva o disattiva le viste ortografiche (Pianta, Fronte, Lato, Isometrica, Sezione A-A) dal pannello sinistro.",
+                    "Usa <b>Sposta viste</b> per riorganizzare il foglio e il <b>tasto centrale</b> per ripristinare ogni parametro.",
+                ],
+            ),
+            (
+                "2. Quota con OSNAP, PCD e Vista Esplosa",
+                [
+                    "Inserisci quote <b>Lineari (3 clic)</b>, <b>Ø / R</b>, <b>∠ Angolari</b> e <b>◎ PCD (cerchio fori)</b>.",
+                    "Tieni premuto <b>Ctrl</b> per lo snap OSNAP su centri e vertici esatti, oppure <b>Shift</b> per 0°/90°.",
+                    "Per gli assiemi, attiva la <b>Vista Esplosa</b> con pallinature spostabili, ordine personalizzato e <b>Tabella BOM</b>.",
+                ],
+            ),
+            (
+                "3. Esporta 1:1 reale per Stampa, Laser o CNC",
+                [
+                    "Esporta in <b>PDF 1:1</b> (con Auto-Tiling multi-foglio e barra di calibrazione da 50 mm).",
+                    "Usa <b>DXF 1:1 con Layer</b> per CAD o <b>DXF Laser / CAM (solo contorni)</b> con polilinee chiuse per LightBurn.",
+                    "Puoi riaprire questa guida in qualsiasi momento da <b>? (Aiuto) → Tutorial rapido</b>.",
+                ],
+            ),
+        ],
+    },
+    "zh": {
+        "win_title": "欢迎使用 Cota3D — 快速入门",
+        "subtitle": "3 步快速掌握 1:1 工程图纸生成",
+        "step_fmt": "第 {cur} 步，共 {tot} 步",
+        "dont_show": "启动时不再显示",
+        "skip": "暂时跳过",
+        "prev": "← 上一步",
+        "next": "下一步 →",
+        "finish": "开始使用 Cota3D！",
+        "pages": [
+            (
+                "1. 导入 3D 模型并选择视图",
+                [
+                    "将任意 <b>.STEP、.IGES、.STL、.3MF、.OBJ、.GLB 或 .KN5</b> 文件拖入画布（或点击 <b>打开</b>）。",
+                    "在左侧面板切换俯视、主视、侧视、等轴测与 A-A 剖面图。",
+                    "使用 <b>移动视图</b> 自由排布图纸，在任意参数上点击 <b>鼠标中键</b> 可恢复默认值。",
+                ],
+            ),
+            (
+                "2. 使用 OSNAP、PCD 与爆炸图精准标注",
+                [
+                    "支持 <b>线性标注（3点）</b>、<b>Ø / R 直径半径</b>、<b>∠ 角度</b> 与 <b>◎ PCD 分度圆</b> 交互标注。",
+                    "按住 <b>Ctrl</b> 启用 OSNAP 吸附圆心与顶点，按住 <b>Shift</b> 锁定水平/垂直方向。",
+                    "多零件装配体可开启 <b>爆炸视图</b>，自动生成可拖动气泡编号与 <b>BOM 物料表</b>。",
+                ],
+            ),
+            (
+                "3. 导出真实 1:1 图纸用于打印、激光或 CNC",
+                [
+                    "导出 <b>1:1 PDF</b>（支持多页自动拼接与 50 mm 打印机校准条）。",
+                    "可选 <b>分层 1:1 DXF</b> 用于 CAD，或 <b>激光/CAM 轮廓 DXF</b>（自动闭合多段线，适配 LightBurn）。",
+                    "随时可在 <b>?（帮助）→ 快速入门教程</b> 中重新查看本指南。",
+                ],
+            ),
+        ],
+    },
+    "ja": {
+        "win_title": "Cota3D へようこそ — クイックスタート",
+        "subtitle": "3 ステップで実寸 1:1 図面をすばやく作成",
+        "step_fmt": "ステップ {cur} / {tot}",
+        "dont_show": "次回から起動時に表示しない",
+        "skip": "今はスキップ",
+        "prev": "← 戻る",
+        "next": "次へ →",
+        "finish": "Cota3D を使い始める！",
+        "pages": [
+            (
+                "1. 3D モデルを開いて投影図を選択",
+                [
+                    "<b>.STEP / .IGES / .STL / .3MF / .OBJ / .GLB / .KN5</b> ファイルをキャンバスにドロップ（または <b>開く</b>）。",
+                    "左パネルで平面図・正面図・側面図・等角投影図・A-A 断面図を切り替えられます。",
+                    "<b>ビュー移動</b> で配置を自由に調整でき、パラメータ上で <b>中クリック</b> すると初期値に戻ります。",
+                ],
+            ),
+            (
+                "2. OSNAP・PCD・分解図で正確に寸法記入",
+                [
+                    "<b>長さ寸法（3クリック）</b>、<b>Ø / R</b>、<b>∠ 角度</b>、<b>◎ PCD（ピッチ円直径）</b> を直感的に記入できます。",
+                    "<b>Ctrl</b> キーで正確な中心・頂点へ OSNAP 吸着、<b>Shift</b> キーで水平/垂直に固定します。",
+                    "複数部品のアセンブリでは <b>分解図</b> を有効にし、移動可能なバルーン番号と <b>BOM 部品表</b> を自動生成できます。",
+                ],
+            ),
+            (
+                "3. 印刷・レーザー・CNC 向けに実寸 1:1 出力",
+                [
+                    "<b>1:1 PDF</b> 出力（複数ページ自動分割と 50 mm 校正バー付き）。",
+                    "CAD 向けの <b>レイヤー付き 1:1 DXF</b> に加え、LightBurn 向けの <b>レーザー/CAM DXF（外形線のみ・閉ポリライン）</b> を搭載。",
+                    "このガイドはいつでも <b>?（ヘルプ）→ クイックスタート</b> から再表示できます。",
+                ],
+            ),
+        ],
+    },
+}
+
+
+class _QuickStartAnimWidget(QWidget):
+    """Lightweight 30-FPS vector CAD animation widget for the 3-step Quick Start dialog."""
+
+    def __init__(self, light_mode: bool = False, parent=None):
+        super().__init__(parent)
+        self._page = 0
+        self._phase = 0.0
+        self._light = bool(light_mode)
+        self.setMinimumHeight(205)
+        self.setMaximumHeight(215)
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start()
+
+    def set_page(self, page: int):
+        self._page = max(0, min(2, int(page)))
+        self._phase = 0.0
+        self.update()
+
+    def _tick(self):
+        self._phase = (self._phase + 0.012) % 1.0
+        self.update()
+
+    def closeEvent(self, event):
+        self._timer.stop()
+        super().closeEvent(event)
+
+    def paintEvent(self, event):
+        import math
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+
+        # Blueprint-style subtle background card
+        bg = QColor("#f4f7fb") if self._light else QColor("#0d1626")
+        border = QColor("#cbd5e1") if self._light else QColor("#253652")
+        grid_c = QColor(148, 163, 184, 34) if self._light else QColor(56, 189, 248, 22)
+        ink = QColor("#0f2544") if self._light else QColor("#e2e8f0")
+        accent = QColor("#2563eb") if self._light else QColor("#38bdf8")
+        red = QColor("#dc2626") if self._light else QColor("#f87171")
+        green = QColor("#059669") if self._light else QColor("#34d399")
+
+        p.setPen(QPen(border, 1.2))
+        p.setBrush(bg)
+        p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 10, 10)
+
+        # Engineering 16px grid
+        p.setPen(QPen(grid_c, 1.0))
+        gx = 16.0
+        while gx < w - 4:
+            p.drawLine(QPointF(gx, 2), QPointF(gx, h - 2))
+            gx += 16.0
+        gy = 16.0
+        while gy < h - 4:
+            p.drawLine(QPointF(2, gy), QPointF(w - 2, gy))
+            gy += 16.0
+
+        t = self._phase
+        if self._page == 0:
+            # Step 1: Drop STEP/STL file -> expands into 3 aligned ortho views
+            drop_t = min(1.0, t / 0.35)
+            ease = 1.0 - (1.0 - drop_t) ** 3
+            cx, cy = w * 0.22, h * 0.50
+            # File badge dropping in
+            fy = (cy - 44.0) + 44.0 * ease
+            card = QRectF(cx - 56, fy - 28, 112, 56)
+            p.setPen(QPen(accent, 1.8, Qt.DashLine if t < 0.35 else Qt.SolidLine))
+            p.setBrush(QColor(37, 99, 235, 28))
+            p.drawRoundedRect(card, 8, 8)
+            p.setPen(ink)
+            p.setFont(QFont("Segoe UI", 9, QFont.Bold))
+            p.drawText(card, Qt.AlignCenter, "Part.STEP\n.STL / .3MF")
+
+            # Arrow ->
+            p.setPen(QPen(accent, 2.0))
+            ax0, ax1 = w * 0.37, w * 0.45
+            p.drawLine(QPointF(ax0, cy), QPointF(ax1, cy))
+            p.drawLine(QPointF(ax1 - 6, cy - 5), QPointF(ax1, cy))
+            p.drawLine(QPointF(ax1 - 6, cy + 5), QPointF(ax1, cy))
+
+            # Animated blueprint sheet with 3 aligned views
+            sheet = QRectF(w * 0.49, 18, w * 0.45, h - 36)
+            p.setPen(QPen(border, 1.4))
+            p.setBrush(QColor("#ffffff") if self._light else QColor("#111e33"))
+            p.drawRoundedRect(sheet, 6, 6)
+            reveal = max(0.0, min(1.0, (t - 0.25) / 0.45))
+            if reveal > 0.02:
+                sx, sy, sw, sh = sheet.x(), sheet.y(), sheet.width(), sheet.height()
+                p.setPen(QPen(ink, 1.7))
+                p.setBrush(Qt.NoBrush)
+                # Front view
+                fw, fh = sw * 0.36 * reveal, sh * 0.36 * reveal
+                fx, fy0 = sx + sw * 0.14, sy + sh * 0.14
+                p.drawRect(QRectF(fx, fy0, fw, fh))
+                p.drawEllipse(QPointF(fx + fw * 0.5, fy0 + fh * 0.5), fw * 0.22, fw * 0.22)
+                # Right view
+                rw = sw * 0.16 * reveal
+                p.drawRect(QRectF(fx + fw + 18, fy0, rw, fh))
+                # Top view
+                th = sh * 0.18 * reveal
+                p.drawRect(QRectF(fx, fy0 + fh + 16, fw, th))
+                # Red 1:1 dimension line
+                if reveal > 0.7:
+                    p.setPen(QPen(red, 1.2))
+                    dy_l = fy0 + fh + th + 26
+                    p.drawLine(QPointF(fx, dy_l), QPointF(fx + fw, dy_l))
+                    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                    p.drawText(QRectF(fx, dy_l - 13, fw, 12), Qt.AlignCenter, "90.00 mm")
+
+        elif self._page == 1:
+            # Step 2: Left = Bolt Circle PCD animation; Right = Exploded assembly with balloons
+            # Left half: Flange + animated PCD
+            cx, cy, r_out = w * 0.27, h * 0.52, 58.0
+            r_pcd = 38.0
+            p.setPen(QPen(ink, 1.8))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), r_out, r_out)
+            p.drawEllipse(QPointF(cx, cy), 14.0, 14.0)
+            for k in range(6):
+                a = math.radians(k * 60.0)
+                p.drawEllipse(QPointF(cx + math.cos(a) * r_pcd, cy + math.sin(a) * r_pcd), 5.5, 5.5)
+            # Animated red dash-dot PCD circle
+            p.setPen(QPen(red, 1.5, Qt.DashDotLine))
+            sweep = int(360 * 16 * min(1.0, t * 1.4))
+            p.drawArc(QRectF(cx - r_pcd, cy - r_pcd, r_pcd * 2, r_pcd * 2), 90 * 16, -sweep)
+            # PCD callout
+            p.setPen(QPen(red, 1.4))
+            lx, ly = cx + r_pcd * 0.72, cy - r_pcd * 0.72
+            ex, ey = cx + 64, cy - 58
+            p.drawLine(QPointF(lx, ly), QPointF(ex, ey))
+            p.drawLine(QPointF(ex, ey), QPointF(ex + 72, ey))
+            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+            p.drawText(QRectF(ex + 2, ey - 14, 88, 13), Qt.AlignLeft | Qt.AlignVCenter, "PCD Ø 50 (6x)")
+
+            # Right half: Exploded 3-part stack
+            exp = 0.5 - 0.5 * math.cos(t * 2.0 * math.pi)  # smooth 0..1..0
+            ex_c, ey_c = w * 0.74, h * 0.52
+            offsets = [-28.0 * exp - 14.0, 0.0, 28.0 * exp + 14.0]
+            colors = [accent, green, QColor("#f59e0b")]
+            # Trail line
+            p.setPen(QPen(accent, 1.1, Qt.DashDotLine))
+            p.drawLine(QPointF(ex_c, ey_c + offsets[0]), QPointF(ex_c, ey_c + offsets[2]))
+            for idx, dy_o in enumerate(offsets):
+                ry = ey_c + dy_o
+                p.setPen(QPen(ink, 1.5))
+                p.setBrush(QColor(colors[idx].red(), colors[idx].green(), colors[idx].blue(), 75))
+                p.drawRoundedRect(QRectF(ex_c - 34, ry - 9, 68, 18), 4, 4)
+                # Numbered balloon
+                bx, by = ex_c + 56, ry
+                p.setPen(QPen(ink, 1.1))
+                p.drawLine(QPointF(ex_c + 34, ry), QPointF(bx - 10, by))
+                p.setBrush(bg)
+                p.drawEllipse(QPointF(bx, by), 10, 10)
+                p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                p.drawText(QRectF(bx - 10, by - 10, 20, 20), Qt.AlignCenter, str(idx + 1))
+
+        else:
+            # Step 3: 3 Export cards pulsing sequentially (PDF 1:1, Laser DXF, SVG/PNG)
+            cards = [
+                ("PDF 1:1", "Auto-Tiling\n50 mm bar", red),
+                ("DXF Laser/CAM", "Closed LWPOLYLINE\n5 CAD layers", accent),
+                ("SVG / PNG", "300 DPI\nVector 1:1", green),
+            ]
+            active_idx = int(t * 3.0) % 3
+            cw = min(148.0, (w - 64.0) / 3.0)
+            ch = 112.0
+            gap = 14.0
+            total_w = cw * 3.0 + gap * 2.0
+            x0 = (w - total_w) * 0.5
+            y0 = (h - ch) * 0.5
+            for i, (title, sub, col) in enumerate(cards):
+                is_act = (i == active_idx)
+                dy_lift = -5.0 if is_act else 0.0
+                r = QRectF(x0 + i * (cw + gap), y0 + dy_lift, cw, ch)
+                p.setPen(QPen(col if is_act else border, 2.2 if is_act else 1.2))
+                p.setBrush(QColor(col.red(), col.green(), col.blue(), 34 if is_act else 14))
+                p.drawRoundedRect(r, 10, 10)
+                p.setPen(col if is_act else ink)
+                p.setFont(QFont("Segoe UI", 10, QFont.Bold))
+                p.drawText(QRectF(r.x() + 6, r.y() + 18, r.width() - 12, 26), Qt.AlignCenter, title)
+                p.setPen(ink)
+                p.setFont(QFont("Segoe UI", 8.5))
+                p.drawText(QRectF(r.x() + 6, r.y() + 48, r.width() - 12, 46), Qt.AlignCenter, sub)
+
+
+class QuickStartDialog(QDialog):
+    """3-step animated onboarding dialog shown on first launch (and re-openable from Help)."""
+
+    def __init__(self, parent=None, show_dont_show: bool = True):
+        super().__init__(parent)
+        self._lang = "en"
+        if parent is not None and hasattr(parent, "app_settings"):
+            self._lang = str(parent.app_settings.get("language", "en") or "en")
+        tr = _QUICKSTART_I18N.get(self._lang, _QUICKSTART_I18N["en"])
+        self._tr = tr
+        self._page_idx = 0
+        self._skipped_for_now = False
+        self._light = bool(getattr(parent, "ui_light_mode", False))
+
+        self.setWindowTitle(tr["win_title"])
+        self.setMinimumSize(560, 470)
+        self.resize(600, 495)
+        self.setModal(True)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(10)
+
+        # Header row
+        hdr = QHBoxLayout()
+        title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+        lbl_h = QLabel(f"Cota3D  v{APP_VERSION}")
+        lbl_h.setStyleSheet("font-size: 16px; font-weight: 700;")
+        lbl_s = QLabel(tr["subtitle"])
+        lbl_s.setStyleSheet("font-size: 11.5px; color: #8b929e;")
+        title_box.addWidget(lbl_h)
+        title_box.addWidget(lbl_s)
+        hdr.addLayout(title_box, 1)
+
+        self.lbl_step = QLabel("")
+        self.lbl_step.setStyleSheet("font-size: 11px; font-weight: 600; color: #38bdf8;")
+        hdr.addWidget(self.lbl_step, 0, Qt.AlignRight | Qt.AlignTop)
+        lay.addLayout(hdr)
+
+        # Animated vector preview
+        self.anim = _QuickStartAnimWidget(light_mode=self._light, parent=self)
+        lay.addWidget(self.anim)
+
+        # Step title + 3 concise bullet points
+        self.lbl_page_title = QLabel("")
+        self.lbl_page_title.setStyleSheet("font-size: 14px; font-weight: 700; padding-top: 2px;")
+        lay.addWidget(self.lbl_page_title)
+
+        self.lbl_bullets = QLabel("")
+        self.lbl_bullets.setWordWrap(True)
+        self.lbl_bullets.setTextFormat(Qt.RichText)
+        self.lbl_bullets.setStyleSheet("font-size: 12px; line-height: 1.48;")
+        lay.addWidget(self.lbl_bullets, 1)
+
+        # Step dots indicator
+        self.lbl_dots = QLabel("")
+        self.lbl_dots.setAlignment(Qt.AlignCenter)
+        self.lbl_dots.setStyleSheet("font-size: 13px; letter-spacing: 6px; color: #38bdf8;")
+        lay.addWidget(self.lbl_dots)
+
+        # Footer controls
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        self.chk_dont_show = QCheckBox(tr["dont_show"])
+        self.chk_dont_show.setChecked(False)
+        self.chk_dont_show.setVisible(bool(show_dont_show))
+        foot.addWidget(self.chk_dont_show)
+        foot.addStretch(1)
+
+        self.btn_skip = QPushButton(tr["skip"])
+        self.btn_skip.setVisible(bool(show_dont_show))
+        self.btn_skip.clicked.connect(self._on_skip)
+        foot.addWidget(self.btn_skip)
+
+        self.btn_prev = QPushButton(tr["prev"])
+        self.btn_prev.clicked.connect(self._on_prev)
+        foot.addWidget(self.btn_prev)
+
+        self.btn_next = QPushButton(tr["next"])
+        self.btn_next.setObjectName("primaryBtn")
+        self.btn_next.clicked.connect(self._on_next)
+        foot.addWidget(self.btn_next)
+        lay.addLayout(foot)
+
+        self._refresh_page()
+
+    def _refresh_page(self):
+        pages = self._tr["pages"]
+        tot = len(pages)
+        title, bullets = pages[self._page_idx]
+        self.lbl_step.setText(self._tr["step_fmt"].format(cur=self._page_idx + 1, tot=tot))
+        self.lbl_page_title.setText(title)
+        html = "<ul style='margin:4px 0 0 16px; padding:0;'>" + "".join(
+            f"<li style='margin-bottom:6px;'>{b}</li>" for b in bullets
+        ) + "</ul>"
+        self.lbl_bullets.setText(html)
+        dots = " ".join("●" if i == self._page_idx else "○" for i in range(tot))
+        self.lbl_dots.setText(dots)
+        self.btn_prev.setEnabled(self._page_idx > 0)
+        self.btn_next.setText(self._tr["finish"] if self._page_idx == tot - 1 else self._tr["next"])
+        self.anim.set_page(self._page_idx)
+
+    def _on_prev(self):
+        if self._page_idx > 0:
+            self._page_idx -= 1
+            self._refresh_page()
+
+    def _on_next(self):
+        if self._page_idx < len(self._tr["pages"]) - 1:
+            self._page_idx += 1
+            self._refresh_page()
+        else:
+            self._skipped_for_now = False
+            self.accept()
+
+    def _on_skip(self):
+        self._skipped_for_now = True
+        self.reject()
+
+    def should_hide_permanently(self) -> bool:
+        """True if user checked 'Don't show again' or completed the tutorial."""
+        if self.chk_dont_show.isChecked():
+            return True
+        return (not self._skipped_for_now) and (self.result() == QDialog.Accepted)

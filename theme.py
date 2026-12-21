@@ -15,7 +15,7 @@ from layout import PAPER_SIZES_MM
 from i18n import I18N_UI, LANGUAGE_CHOICES, SUPPORTED_LANGUAGES, normalize_lang, tr_ui
 from i18n_ui_full import detect_os_lang
 
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 PROJECT_EXT = ".cota3d"
 PROJECT_SCHEMA_VERSION = 1
 HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
@@ -110,6 +110,7 @@ APP_SETTINGS_DEFAULTS: Dict[str, Any] = {
     "confirm_close_with_dims": False,
     "confirm_reset_all": False,
     "check_updates_on_startup": True,
+    "show_welcome_tutorial": True,
     "skipped_update_version": "",
     # Autosave (Blender-style per tab)
     "autosave_enabled": True,

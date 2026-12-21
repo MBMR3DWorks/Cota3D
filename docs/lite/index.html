@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Cota3D Lite — 1:1 Blueprints in Browser & Android</title>
-  <meta name="description" content="Cota3D Lite: Convert STL, OBJ & 3MF models into 1:1 orthographic blueprints, vector PDF, SVG & layered DXF directly on Android, iOS or desktop browser." />
+  <title>Cota3D Lite — 1:1 Blueprints in Browser, Android &amp; iOS</title>
+  <meta name="description" content="Cota3D Lite: Convert STEP, STL, OBJ & 3MF models into 1:1 orthographic blueprints, vector PDF, SVG & layered DXF directly on Android, iOS or desktop browser." />
   <meta name="theme-color" content="#0b1220" />
   <link rel="icon" type="image/png" href="logo.png" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=9" />
+  <link rel="stylesheet" href="style.css?v=10" />
 </head>
 <body>
   <div class="app-shell">
@@ -21,7 +21,7 @@
           <span class="lite-badge">LITE</span>
         </button>
         <button id="btnOpen" class="btn btn-primary btn-sm" type="button" data-en="Open" data-es="Abrir">Open</button>
-        <input id="fileInput" type="file" accept=".step,.stp,.iges,.igs,.brep,.stl,.obj,.3mf" hidden />
+        <input id="fileInput" type="file" hidden />
         <span id="filePill" class="file-pill hide-sm" data-en="No model loaded" data-es="Sin modelo">No model loaded</span>
       </div>
 
@@ -203,12 +203,12 @@
           </div>
         </div>
 
-        <a class="btn btn-sm" href="https://github.com/MBMR3DWorks/Cota3D/releases" target="_blank" rel="noopener" style="justify-content:center;"
+        <a class="btn btn-sm btn-wrap" href="https://github.com/MBMR3DWorks/Cota3D/releases" target="_blank" rel="noopener" style="justify-content:center;"
            data-en="⬇ Need full Desktop features? Get Desktop"
            data-es="⬇ ¿Necesitás la versión completa? Bajá Desktop">
           ⬇ Need full Desktop features? Get Desktop
         </a>
-        <div class="sidebar-ver" id="sidebarVer">Cota3D Lite v1.1.0</div>
+        <div class="sidebar-ver" id="sidebarVer">Cota3D Lite v1.2.1</div>
       </aside>
 
       <main id="viewport" class="viewport-wrap">
@@ -226,6 +226,11 @@
           <div class="empty-actions">
             <button id="btnEmptyOpen" class="btn btn-primary" type="button" data-en="📂 Choose 3D File" data-es="📂 Elegir archivo 3D">📂 Choose 3D File</button>
             <button id="btnLoadDemo" class="btn" type="button" data-en="⚡ Try 3-Part Demo Assembly" data-es="⚡ Probar ensamble de ejemplo">⚡ Try 3-Part Demo Assembly</button>
+          </div>
+          <div class="lite-note"
+               data-en="Pocket browser edition (Android, iOS & PC) for quick 1:1 sheets. For heavy STEP assemblies, exact HLR, Section A-A, PCD & full OSNAP dimensioning, use Cota3D Desktop."
+               data-es="Edición rápida de bolsillo (Android, iOS y PC) para planos 1:1 al paso. Para ensambles STEP pesados, HLR exacto, Corte A-A, PCD y acotado completo, usá Cota3D Desktop.">
+            Pocket browser edition (Android, iOS &amp; PC) for quick 1:1 sheets. For heavy STEP assemblies, exact HLR, Section A-A, PCD &amp; full OSNAP dimensioning, use Cota3D Desktop.
           </div>
         </div>
 
@@ -263,15 +268,20 @@
       <div style="display:flex; align-items:center; gap:12px; margin-bottom:10px;">
         <img src="logo.png" alt="Cota3D" style="width:44px; height:44px; border-radius:10px;" />
         <div>
-          <div style="font-size:1.08rem; font-weight:800;">Cota3D Lite <span id="aboutVerPill" class="lite-badge" style="vertical-align:middle;">v1.2.0</span></div>
+          <div style="font-size:1.08rem; font-weight:800;">Cota3D Lite <span id="aboutVerPill" class="lite-badge" style="vertical-align:middle;">v1.2.1</span></div>
           <div id="aboutRuntime" style="font-size:0.78rem; color:var(--muted);">Web PWA • 100% Client-Side</div>
         </div>
       </div>
-      <p style="font-size:0.84rem; color:var(--muted); line-height:1.45; margin-bottom:14px;"
+      <p style="font-size:0.84rem; color:var(--muted); line-height:1.45; margin-bottom:10px;"
          data-en="1:1 orthographic technical blueprints, Z-buffer hidden lines, exploded STEP/STL assemblies, BOM tables & layered DXF/PDF/SVG export — running 100% locally on your device."
          data-es="Planos técnicos ortográficos 1:1, líneas ocultas por Z-buffer, ensambles STEP/STL explotados, tabla BOM y exportación DXF/PDF/SVG — corriendo 100% local en tu dispositivo.">
         1:1 orthographic technical blueprints, Z-buffer hidden lines, exploded STEP/STL assemblies, BOM tables &amp; layered DXF/PDF/SVG export — running 100% locally on your device.
       </p>
+      <div class="lite-note" style="margin-bottom:14px; text-align:left;"
+           data-en="Lite vs Desktop: Lite runs inside your mobile/desktop browser (limited by browser RAM, simplified tools). Cota3D Desktop (Win/Linux/macOS) uses native OpenCASCADE for large assemblies, exact HLR, Section A-A, Bolt Circle PCD, Ø/R/Angular OSNAP & Laser-clean DXF."
+           data-es="Lite vs Desktop: Lite corre dentro del navegador móvil/PC (limitado por RAM del navegador y herramientas básicas). Cota3D Desktop (Win/Linux/macOS) usa OpenCASCADE nativo para ensambles grandes, HLR exacto, Corte A-A, PCD, acotado Ø/R/Ángulo con OSNAP y DXF limpio para Láser.">
+        Lite vs Desktop: Lite runs inside your mobile/desktop browser (limited by browser RAM, simplified tools). Cota3D Desktop (Win/Linux/macOS) uses native OpenCASCADE for large assemblies, exact HLR, Section A-A, Bolt Circle PCD, Ø/R/Angular OSNAP &amp; Laser-clean DXF.
+      </div>
       <div style="display:flex; flex-direction:column; gap:8px;">
         <a class="btn btn-sm" style="justify-content:center;" href="https://mbmr3dworks.github.io/Cota3D/" target="_blank" rel="noopener"
            data-en="🌐 Cota3D Official Website" data-es="🌐 Web Oficial de Cota3D">🌐 Cota3D Official Website</a>
@@ -283,6 +293,6 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=9"></script>
+  <script type="module" src="app.js?v=10"></script>
 </body>
 </html>

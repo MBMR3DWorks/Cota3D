@@ -208,6 +208,302 @@ def _is_polyline_on_circle(
     return False
 
 
+def _quant_pt(pt: Tuple[float, float], tol: float) -> Tuple[int, int]:
+    return (int(round(pt[0] / tol)), int(round(pt[1] / tol)))
+
+
+def _dedup_and_merge_collinear_segments(
+    segments: List[Tuple[Tuple[float, float], Tuple[float, float]]],
+    tol: float = 0.02,
+) -> List[Tuple[Tuple[float, float], Tuple[float, float]]]:
+    """Remove duplicate and overlapping collinear segments (prevents laser double-cuts)."""
+    if not segments:
+        return []
+    # Step 1: exact endpoint deduplication (order-independent)
+    seen_exact = set()
+    unique_segs: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
+    for p0, p1 in segments:
+        if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < 1e-4:
+            continue
+        k0 = _quant_pt(p0, tol)
+        k1 = _quant_pt(p1, tol)
+        if k0 == k1:
+            continue
+        ekey = (k0, k1) if k0 < k1 else (k1, k0)
+        if ekey in seen_exact:
+            continue
+        seen_exact.add(ekey)
+        unique_segs.append((p0, p1))
+
+    # Step 2: merge overlapping collinear segments on the same infinite line
+    # Group by quantized line direction (0..pi) and signed normal distance
+    ang_step = math.radians(0.15)
+    buckets: dict[Tuple[int, int], List[Tuple[float, float, float, float, float, float]]] = {}
+    passthrough: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
+    for p0, p1 in unique_segs:
+        dx = p1[0] - p0[0]
+        dy = p1[1] - p0[1]
+        length = math.hypot(dx, dy)
+        if length < 0.05:
+            passthrough.append((p0, p1))
+            continue
+        ux, uy = dx / length, dy / length
+        # Canonical direction in [0, pi)
+        if uy < -1e-9 or (abs(uy) <= 1e-9 and ux < 0.0):
+            ux, uy = -ux, -uy
+        ang = math.atan2(uy, ux)
+        if ang < 0.0:
+            ang += math.pi
+        if ang >= math.pi - ang_step * 0.5:
+            ang = 0.0
+            ux, uy = 1.0, 0.0
+        nx, ny = -uy, ux
+        d_norm = p0[0] * nx + p0[1] * ny
+        t0 = p0[0] * ux + p0[1] * uy
+        t1 = p1[0] * ux + p1[1] * uy
+        if t0 > t1:
+            t0, t1 = t1, t0
+        a_bin = int(round(ang / ang_step))
+        d_bin = int(round(d_norm / (tol * 1.5)))
+        buckets.setdefault((a_bin, d_bin), []).append((t0, t1, ux, uy, d_norm, length))
+
+    merged: List[Tuple[Tuple[float, float], Tuple[float, float]]] = list(passthrough)
+    for items in buckets.values():
+        if len(items) == 1:
+            t0, t1, ux, uy, d_norm, _ = items[0]
+            nx, ny = -uy, ux
+            merged.append(((ux * t0 + nx * d_norm, uy * t0 + ny * d_norm),
+                           (ux * t1 + nx * d_norm, uy * t1 + ny * d_norm)))
+            continue
+        # Check exact collinearity & merge overlapping intervals (gap <= tol * 0.5)
+        items.sort(key=lambda it: it[0])
+        # Use weighted-by-length average direction/offset within tight tolerance
+        clusters: List[List[Tuple[float, float, float, float, float, float]]] = []
+        for it in items:
+            placed = False
+            for cl in clusters:
+                ref = cl[0]
+                # Parallel check: |cross| < sin(0.2 deg) ~ 0.0035 and |d_norm diff| <= tol
+                if abs(it[2] * ref[3] - it[3] * ref[2]) < 0.0035 and abs(it[4] - ref[4]) <= tol:
+                    cl.append(it)
+                    placed = True
+                    break
+            if not placed:
+                clusters.append([it])
+        for cl in clusters:
+            cl.sort(key=lambda it: it[0])
+            # Pick longest segment's frame as canonical for precision
+            best = max(cl, key=lambda it: it[5])
+            ux, uy, d_norm = best[2], best[3], best[4]
+            nx, ny = -uy, ux
+            cur_t0, cur_t1 = cl[0][0], cl[0][1]
+            for it in cl[1:]:
+                if it[0] <= cur_t1 + tol * 0.5:
+                    if it[1] > cur_t1:
+                        cur_t1 = it[1]
+                else:
+                    merged.append(((ux * cur_t0 + nx * d_norm, uy * cur_t0 + ny * d_norm),
+                                   (ux * cur_t1 + nx * d_norm, uy * cur_t1 + ny * d_norm)))
+                    cur_t0, cur_t1 = it[0], it[1]
+            merged.append(((ux * cur_t0 + nx * d_norm, uy * cur_t0 + ny * d_norm),
+                           (ux * cur_t1 + nx * d_norm, uy * cur_t1 + ny * d_norm)))
+    return merged
+
+
+def _simplify_collinear_chain(
+    pts: List[Tuple[float, float]],
+    closed: bool,
+    colinear_tol: float = 0.004,
+) -> List[Tuple[float, float]]:
+    """Remove redundant intermediate vertices lying on a straight segment."""
+    if len(pts) < 3:
+        return pts
+
+    def _is_collinear(a: Tuple[float, float], b: Tuple[float, float], c: Tuple[float, float]) -> bool:
+        abx, aby = b[0] - a[0], b[1] - a[1]
+        bcx, bcy = c[0] - b[0], c[1] - b[1]
+        acx, acy = c[0] - a[0], c[1] - a[1]
+        lac = math.hypot(acx, acy)
+        if lac < 1e-6:
+            return True
+        if abx * bcx + aby * bcy < 0.0:
+            return False
+        # Perpendicular distance from b to line a-c
+        perp = abs(acx * aby - acy * abx) / lac
+        return perp <= colinear_tol
+
+    if not closed:
+        out = [pts[0]]
+        for i in range(1, len(pts) - 1):
+            if not _is_collinear(out[-1], pts[i], pts[i + 1]):
+                out.append(pts[i])
+        out.append(pts[-1])
+        return out
+
+    # Closed ring: iteratively prune collinear vertices (keep at least 3)
+    ring = list(pts)
+    changed = True
+    while changed and len(ring) > 3:
+        changed = False
+        new_ring: List[Tuple[float, float]] = []
+        n = len(ring)
+        for i in range(n):
+            prev_p = new_ring[-1] if new_ring else ring[(i - 1) % n]
+            next_p = ring[(i + 1) % n]
+            if len(ring) - (i - len(new_ring)) > 3 and _is_collinear(prev_p, ring[i], next_p):
+                changed = True
+                continue
+            new_ring.append(ring[i])
+        ring = new_ring
+    return ring
+
+
+def _optimize_dxf_paths(
+    raw_polylines: List[List[Tuple[float, float]]],
+    tol: float = 0.02,
+    colinear_tol: float = 0.004,
+) -> List[Tuple[List[Tuple[float, float]], bool]]:
+    """Clean laser/CAM geometry pass: deduplicate overlapping edges, merge collinear
+    micro-segments, and chain connected segments into continuous/closed LWPOLYLINE loops."""
+    raw_segs: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
+    for poly in raw_polylines:
+        for i in range(len(poly) - 1):
+            p0, p1 = poly[i], poly[i + 1]
+            if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) >= 1e-4:
+                raw_segs.append((p0, p1))
+    if not raw_segs:
+        return []
+
+    segs = _dedup_and_merge_collinear_segments(raw_segs, tol=tol)
+    if not segs:
+        return []
+
+    # Build endpoint adjacency graph
+    adj: dict[Tuple[int, int], List[int]] = {}
+    seg_keys: List[Tuple[Tuple[int, int], Tuple[int, int]]] = []
+    for idx, (p0, p1) in enumerate(segs):
+        k0 = _quant_pt(p0, tol)
+        k1 = _quant_pt(p1, tol)
+        seg_keys.append((k0, k1))
+        adj.setdefault(k0, []).append(idx)
+        adj.setdefault(k1, []).append(idx)
+
+    used = [False] * len(segs)
+    chains: List[Tuple[List[Tuple[float, float]], bool]] = []
+
+    def _trace_from(start_idx: int, start_at_p0: bool) -> Tuple[List[Tuple[float, float]], bool]:
+        used[start_idx] = True
+        p0, p1 = segs[start_idx]
+        k0, k1 = seg_keys[start_idx]
+        if start_at_p0:
+            pts = [p0, p1]
+            head_k, tail_k = k0, k1
+        else:
+            pts = [p1, p0]
+            head_k, tail_k = k1, k0
+
+        # Extend forward from tail_k
+        while True:
+            if tail_k == head_k:
+                break
+            cands = [ei for ei in adj.get(tail_k, ()) if not used[ei]]
+            if not cands:
+                break
+            # Prefer smooth continuation (smallest angle change) if multiple edges meet
+            if len(cands) > 1:
+                vx = pts[-1][0] - pts[-2][0]
+                vy = pts[-1][1] - pts[-2][1]
+                lv = max(1e-9, math.hypot(vx, vy))
+                vx, vy = vx / lv, vy / lv
+                best_ei = cands[0]
+                best_dot = -2.0
+                for ei in cands:
+                    ek0, ek1 = seg_keys[ei]
+                    ep0, ep1 = segs[ei]
+                    nxt = ep1 if ek0 == tail_k else ep0
+                    nx = nxt[0] - pts[-1][0]
+                    ny = nxt[1] - pts[-1][1]
+                    ln = max(1e-9, math.hypot(nx, ny))
+                    d = (vx * nx + vy * ny) / ln
+                    if d > best_dot:
+                        best_dot = d
+                        best_ei = ei
+                nxt_ei = best_ei
+            else:
+                nxt_ei = cands[0]
+            used[nxt_ei] = True
+            ek0, ek1 = seg_keys[nxt_ei]
+            ep0, ep1 = segs[nxt_ei]
+            if ek0 == tail_k:
+                pts.append(ep1)
+                tail_k = ek1
+            else:
+                pts.append(ep0)
+                tail_k = ek0
+
+        closed = (tail_k == head_k) and len(pts) >= 4
+        if closed:
+            pts = pts[:-1]
+        pts = _simplify_collinear_chain(pts, closed=closed, colinear_tol=colinear_tol)
+        return pts, closed
+
+    # Pass 1: trace open chains starting at odd-degree / degree != 2 vertices
+    for node_k, edge_list in adj.items():
+        if len(edge_list) == 2:
+            continue
+        for ei in edge_list:
+            if used[ei]:
+                continue
+            ek0, _ = seg_keys[ei]
+            pts, closed = _trace_from(ei, start_at_p0=(ek0 == node_k))
+            if len(pts) >= 2:
+                chains.append((pts, closed))
+
+    # Pass 2: remaining unused edges belong to pure closed loops (degree 2 everywhere)
+    for ei in range(len(segs)):
+        if used[ei]:
+            continue
+        pts, closed = _trace_from(ei, start_at_p0=True)
+        if len(pts) >= 2:
+            chains.append((pts, closed))
+
+    return chains
+
+
+def _emit_optimized_layer(
+    msp,
+    raw_polylines: List[List[Tuple[float, float]]],
+    layer: str,
+) -> None:
+    if not raw_polylines:
+        return
+    for pts, closed in _optimize_dxf_paths(raw_polylines):
+        if closed and len(pts) >= 3:
+            msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": layer})
+        elif len(pts) == 2:
+            msp.add_line(pts[0], pts[1], dxfattribs={"layer": layer})
+        elif len(pts) >= 3:
+            msp.add_lwpolyline(pts, close=False, dxfattribs={"layer": layer})
+
+
+def _poly_to_dxf_pts(
+    poly,
+    pv: PlacedView,
+    layout: BlueprintLayout,
+    tile: SheetTile,
+) -> List[Tuple[float, float]]:
+    if len(poly) < 2:
+        return []
+    v = pv.view
+    s = pv.scale
+    pts: List[Tuple[float, float]] = []
+    for k in range(len(poly)):
+        gx = pv.x + (float(poly[k, 0]) - v.xmin) * s
+        gy = pv.y + (v.ymax - float(poly[k, 1])) * s
+        pts.append(_canvas_to_dxf(gx, gy, layout, tile))
+    return pts
+
+
 def _emit_polyline_view(
     msp,
     poly,
@@ -216,15 +512,9 @@ def _emit_polyline_view(
     tile: SheetTile,
     layer: str,
 ) -> None:
-    if len(poly) < 2:
+    pts = _poly_to_dxf_pts(poly, pv, layout, tile)
+    if len(pts) < 2:
         return
-    v = pv.view
-    s = pv.scale
-    pts: List[Tuple[float, float]] = []
-    for k in range(len(poly)):
-        gx = pv.x + (float(poly[k, 0]) - v.xmin) * s
-        gy = pv.y + (v.ymax - float(poly[k, 1])) * s
-        pts.append(_canvas_to_dxf(gx, gy, layout, tile))
     if len(pts) == 2:
         msp.add_line(pts[0], pts[1], dxfattribs={"layer": layer})
     else:
@@ -241,6 +531,7 @@ def _emit_placed_view(
     cfg: BlueprintConfig,
     layout: BlueprintLayout,
     tile: SheetTile,
+    laser_only: bool = False,
 ) -> None:
     # Skip views completely outside this tile when exporting multi-tile mosaics
     if layout.is_mosaic:
@@ -252,8 +543,11 @@ def _emit_placed_view(
     v = pv.view
     s = pv.scale
 
+    if laser_only and v.name in ("iso", "cavalier", "exploded"):
+        return
+
     # Explosion trajectory trails
-    if v.name == "exploded" and getattr(v, "trail_lines", None):
+    if not laser_only and v.name == "exploded" and getattr(v, "trail_lines", None):
         for seg in v.trail_lines:
             if len(seg) >= 2:
                 _emit_polyline_view(msp, seg, pv, layout, tile, LAYER_EJES)
@@ -263,7 +557,7 @@ def _emit_placed_view(
     det = getattr(v, "detected_circles", None) or []
     if v.name not in ("iso", "cavalier", "exploded") and det:
         for cx_m, cy_m, r_m, is_full, is_hid, a_start_m, a_sweep_m in det:
-            if is_hid and not cfg.show_hidden:
+            if is_hid and (laser_only or not cfg.show_hidden):
                 continue
             r_c = float(r_m) * s
             if r_c < 0.05 or r_c > 5000.0:
@@ -293,14 +587,25 @@ def _emit_placed_view(
                     )
             circles_m.append((float(cx_m), float(cy_m), float(r_m), bool(is_full), bool(is_hid), float(a_start_m), float(a_sweep_m)))
 
-    if cfg.show_hidden:
+    if not laser_only and cfg.show_hidden:
+        hid_polys: List[List[Tuple[float, float]]] = []
         for poly in v.hidden_lines:
             if not _is_polyline_on_circle(poly, True, circles_m, s):
-                _emit_polyline_view(msp, poly, pv, layout, tile, LAYER_OCULTAS)
+                pts = _poly_to_dxf_pts(poly, pv, layout, tile)
+                if len(pts) >= 2:
+                    hid_polys.append(pts)
+        _emit_optimized_layer(msp, hid_polys, LAYER_OCULTAS)
 
+    vis_polys: List[List[Tuple[float, float]]] = []
     for poly in v.visible_lines:
         if not _is_polyline_on_circle(poly, False, circles_m, s):
-            _emit_polyline_view(msp, poly, pv, layout, tile, LAYER_CONTORNOS)
+            pts = _poly_to_dxf_pts(poly, pv, layout, tile)
+            if len(pts) >= 2:
+                vis_polys.append(pts)
+    _emit_optimized_layer(msp, vis_polys, LAYER_CONTORNOS)
+
+    if laser_only:
+        return
 
     # IRAM 4502 hole centerlines (+) on orthographic views
     if getattr(cfg, "show_centerlines", True) and v.name in ORTHO_VIEWS and det:
@@ -782,6 +1087,7 @@ def _write_single_sheet_dxf(
     tile: SheetTile,
     cfg: BlueprintConfig,
     model_name: str,
+    laser_only: bool = False,
 ) -> None:
     doc = ezdxf.new("R2010", setup=True)
     doc.units = ezdxf.units.MM
@@ -789,6 +1095,12 @@ def _write_single_sheet_dxf(
     doc.header["$INSUNITS"] = 4  # Millimeters
     _setup_layers(doc, cfg)
     msp = doc.modelspace()
+
+    if laser_only:
+        for pv in layout.placed_views:
+            _emit_placed_view(msp, pv, cfg, layout, tile, laser_only=True)
+        doc.saveas(out_path)
+        return
 
     pw, ph = layout.paper_w, layout.paper_h
     dx, dy, dw, dh = layout.draw_x, layout.draw_y, layout.draw_w, layout.draw_h
@@ -798,7 +1110,7 @@ def _write_single_sheet_dxf(
     _add_rect(msp, dx, dy, dw, dh, ph, LAYER_ROTULO)
 
     for pv in layout.placed_views:
-        _emit_placed_view(msp, pv, cfg, layout, tile)
+        _emit_placed_view(msp, pv, cfg, layout, tile, laser_only=False)
     for cd in cfg.custom_dims:
         _emit_custom_dim(msp, cd, cfg, layout, tile)
 
@@ -834,6 +1146,7 @@ def export_dxf(
     cfg: BlueprintConfig,
     model_name: str,
     extra_sheets: Optional[List[Tuple[BlueprintLayout, BlueprintConfig]]] = None,
+    laser_only: bool = False,
 ) -> List[str]:
     """Export one or more 1:1 layered DXF files and return the list of written paths."""
     base, ext = os.path.splitext(filepath)
@@ -842,7 +1155,7 @@ def export_dxf(
         filepath = f"{filepath}.dxf"
 
     sheets: List[Tuple[BlueprintLayout, BlueprintConfig, str]] = []
-    if extra_sheets:
+    if extra_sheets and not laser_only:
         sheets.append((layout, cfg, "Plano"))
         for i, (el, ec) in enumerate(extra_sheets):
             sheets.append((el, ec, "Ensamble" if i == 0 else f"Hoja{i + 2}"))
@@ -864,6 +1177,6 @@ def export_dxf(
                 out_p = f"{base}_{sh_tag}_{tile.code}.dxf"
             else:
                 out_p = f"{base}_{tile.code}.dxf"
-            _write_single_sheet_dxf(out_p, sh_lay, tile, sh_cfg, model_name)
+            _write_single_sheet_dxf(out_p, sh_lay, tile, sh_cfg, model_name, laser_only=laser_only)
             saved.append(out_p)
     return saved

@@ -1,8 +1,8 @@
 /* Cota3D Lite — Responsive Touch/Desktop Controller & PWA Wiring */
-import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=9";
-import { detectInitialLang, translateUiElement, trLiteStatus } from "./i18n.js?v=9";
+import { computeSheetLayout, exportLayeredDxf, renderBlueprintSvg } from "./blueprint.js?v=10";
+import { detectInitialLang, translateUiElement, trLiteStatus } from "./i18n.js?v=10";
 
-const LITE_VERSION = "v1.2.0";
+const LITE_VERSION = "v1.2.1";
 
 const $ = (id) => document.getElementById(id);
 
@@ -25,7 +25,7 @@ const state = {
   panY: 0,
 };
 
-const worker = new Worker("worker.js?v=9");
+const worker = new Worker("worker.js?v=10");
 
 function showLoading(msg) {
   const ov = $("loadingOverlay");
@@ -239,8 +239,18 @@ worker.onmessage = (ev) => {
   }
 };
 
+const SUPPORTED_EXT_RE = /\.(step|stp|iges|igs|brep|stl|obj|3mf)$/i;
+
 async function loadFile(file) {
   if (!file) return;
+  if (!SUPPORTED_EXT_RE.test(file.name || "")) {
+    const errTxt = state.lang === "es"
+      ? `Formato no soportado (${file.name}). Usá .STEP, .STP, .IGES, .IGS, .BREP, .STL, .OBJ o .3MF.`
+      : `Unsupported file format (${file.name}). Please choose .STEP, .STP, .IGES, .IGS, .BREP, .STL, .OBJ or .3MF.`;
+    setStatus(errTxt);
+    alert(errTxt);
+    return;
+  }
   state.layout = null;
   state.rot = { x: 0, y: 0, z: 0 };
   $("lblRotX").textContent = "0°";
