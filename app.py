@@ -3958,7 +3958,7 @@ class MainWindow(QMainWindow):
         dlg.exec()
         if dlg.should_hide_permanently():
             self.app_settings["show_welcome_tutorial"] = False
-            self._save_ui_prefs()
+            self._save_all_prefs()
 
     def _maybe_check_updates_on_startup(self):
         if not self.app_settings.get("check_updates_on_startup", True):
