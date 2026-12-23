@@ -73,9 +73,24 @@ THEMES: Dict[str, Dict[str, QColor]] = {
         "cal":       QColor(195, 30, 30),
         "text":      QColor(15, 50, 120),
         "subtext":   QColor(70, 85, 105),
-        "tile_cut":  QColor(185, 65, 65),
+        "tile_cut":  QColor(150, 160, 175),
         "title_bg":  QColor(248, 250, 255),
         "guide":     QColor(210, 222, 240),
+    },
+    "ink": {
+        "bg":        QColor(255, 255, 255),
+        "grid_min":  QColor(238, 238, 238),
+        "grid_maj":  QColor(214, 214, 214),
+        "border":    QColor(17, 17, 17),
+        "visible":   QColor(17, 17, 17),
+        "hidden":    QColor(110, 110, 110),
+        "dim":       QColor(34, 34, 34),
+        "cal":       QColor(17, 17, 17),
+        "text":      QColor(17, 17, 17),
+        "subtext":   QColor(75, 75, 75),
+        "tile_cut":  QColor(155, 155, 155),
+        "title_bg":  QColor(250, 250, 250),
+        "guide":     QColor(220, 220, 220),
     },
     "blueprint": {
         "bg":        QColor(16, 54, 118),
@@ -1127,13 +1142,16 @@ def _draw_registration_marks(
     tile: SheetTile,
     overlap: float,
     theme: Dict[str, QColor],
+    show_crosses: bool = True,
 ) -> None:
     if not layout.is_mosaic:
         return
 
     dx, dy, dw, dh = layout.draw_x, layout.draw_y, layout.draw_w, layout.draw_h
     col = theme["tile_cut"]
-    p.setPen(QPen(col, 0.22, Qt.DashDotLine))
+    cut_col = QColor(col)
+    cut_col.setAlpha(150)
+    p.setPen(QPen(cut_col, 0.10, Qt.DashLine))
 
     half_ov = overlap * 0.5
     cross_pts: List[QPointF] = []
@@ -1164,12 +1182,25 @@ def _draw_registration_marks(
     if tile.has_right and tile.has_bottom:
         cross_pts.append(QPointF(dx + dw - half_ov, dy + dh - half_ov))
 
-    p.setPen(QPen(col, 0.25, Qt.SolidLine))
-    r = 2.0
+    if not show_crosses:
+        return
+
+    # Exclude crosshairs that fall inside the bottom-right mosaic title block
+    tb_rect = None
+    if tile.col == layout.cols - 1 and tile.row == layout.rows - 1:
+        safe_left = dx + (half_ov + 3.0 if tile.has_left else 0.0)
+        tb_w = min(185.0, (dx + dw) - safe_left)
+        tb_h = layout.title_h
+        tb_rect = QRectF(dx + dw - tb_w - 2.5, dy + dh - tb_h - 2.5, tb_w + 5.0, tb_h + 5.0)
+
+    p.setPen(QPen(col, 0.16, Qt.SolidLine))
+    r = 1.8
     for pt in cross_pts:
+        if tb_rect is not None and tb_rect.contains(pt):
+            continue
         p.drawEllipse(pt, r, r)
-        p.drawLine(QPointF(pt.x() - r - 1.2, pt.y()), QPointF(pt.x() + r + 1.2, pt.y()))
-        p.drawLine(QPointF(pt.x(), pt.y() - r - 1.2), QPointF(pt.x(), pt.y() + r + 1.2))
+        p.drawLine(QPointF(pt.x() - r - 1.0, pt.y()), QPointF(pt.x() + r + 1.0, pt.y()))
+        p.drawLine(QPointF(pt.x(), pt.y() - r - 1.0), QPointF(pt.x(), pt.y() + r + 1.0))
 
 
 def _draw_projection_symbol(
@@ -1446,7 +1477,12 @@ def _draw_angle_dim(
 
     val_deg = cd.dist_mm if cd.dist_mm > 0.0 else ang_deg
     txt = cd.label.strip() if cd.label.strip() else f"{val_deg:.1f}°"
-    lbl_r = r_arc + cfg.dim_text_mm * 1.45
+    extra_tight = cfg.dim_text_mm * 0.65 if arc_len < aw * 3.2 else 0.0
+    narrow_push = max(0.0, (60.0 - ang_deg) * 0.075)
+    lbl_r = max(
+        r_arc + cfg.dim_text_mm * 1.95 + extra_tight,
+        r_arc + over + cfg.dim_text_mm * 1.15 + narrow_push,
+    )
     _draw_text_mm(
         p,
         vx + umx * lbl_r,
@@ -1739,10 +1775,11 @@ def _draw_title_block_compact(
     _draw_text_mm(p, c2 + 2.0, y + 10.2, f"{tr['date_short']}: {date_str}", 2.0, theme["subtext"], box_w=w * 0.16)
 
     total_sheets = len(layout.tiles)
-    if total_sheets == 1:
+    show_grid_in_title = getattr(cfg, "show_mosaic_grid_in_title", True)
+    if total_sheets == 1 or not show_grid_in_title:
         sh_lbl = localize_default_sheet_no(tb.sheet_no, lang)[:14] or tr["sheet_compact"]
         _draw_text_mm(p, c3 + 2.0, y + 4.5, sh_lbl, 2.3, theme["text"], bold=True, box_w=w * 0.14)
-        _draw_text_mm(p, c3 + 2.0, y + 10.2, tr["print_100"], 1.9, theme["subtext"], box_w=w * 0.14)
+        _draw_text_mm(p, c3 + 2.0, y + 10.2, tr["print_100"] if total_sheets == 1 else tr["sheets_100"].format(n=total_sheets), 1.9, theme["subtext"], box_w=w * 0.14)
     else:
         _draw_text_mm(p, c3 + 2.0, y + 4.5, f"{tr['mosaic']} {layout.cols}×{layout.rows}", 2.3, theme["cal"], bold=True, box_w=w * 0.14)
         _draw_text_mm(p, c3 + 2.0, y + 10.2, tr["sheets_100"].format(n=total_sheets), 1.9, theme["subtext"], box_w=w * 0.14)
@@ -1861,10 +1898,14 @@ def _draw_title_block_iram(
     # Right column rows
     r_w = (x + w - c2) - 3.6
     total_sheets = len(layout.tiles)
-    lam_txt = localize_default_sheet_no(tb.sheet_no, lang) or (f"{tr['mosaic']} {layout.cols}×{layout.rows}" if total_sheets > 1 else tr["sheet_default"])
-    if total_sheets > 1 and tr["mosaic"] not in lam_txt.upper() and "MOSAICO" not in lam_txt.upper():
+    show_grid_in_title = getattr(cfg, "show_mosaic_grid_in_title", True)
+    lam_txt = localize_default_sheet_no(tb.sheet_no, lang) or (
+        f"{tr['mosaic']} {layout.cols}×{layout.rows}" if (total_sheets > 1 and show_grid_in_title) else tr["sheet_default"]
+    )
+    if total_sheets > 1 and show_grid_in_title and tr["mosaic"] not in lam_txt.upper() and "MOSAICO" not in lam_txt.upper():
         lam_txt = f"{lam_txt} ({layout.cols}×{layout.rows})"
-    _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 0.5, lam_txt, 2.1, theme["cal"] if total_sheets > 1 else theme["text"], bold=True, box_w=r_w)
+    lam_col = theme["cal"] if (total_sheets > 1 and show_grid_in_title) else theme["text"]
+    _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 0.5, lam_txt, 2.1, lam_col, bold=True, box_w=r_w)
     _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 1.5, f"{tr['reviewer']}: {tb.reviewer.strip()}", 2.0, theme["text"], box_w=r_w)
     _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 2.5, f"{tr['material']}: {tb.material.strip()}", 2.0, theme["text"], box_w=r_w)
 
@@ -1971,7 +2012,10 @@ def _render_sheet_inner(
                 )
 
     # 2d) Interior seam cut lines & crosshairs
-    _draw_registration_marks(p, layout, tile, cfg.overlap_mm, theme)
+    _draw_registration_marks(
+        p, layout, tile, cfg.overlap_mm, theme,
+        show_crosses=getattr(cfg, "show_mosaic_crosses", True),
+    )
 
     # 2e) Multi-page single title block: ONLY in bottom-right corner of bottom-right sheet
     if is_mosaic and tile.col == layout.cols - 1 and tile.row == layout.rows - 1:
@@ -1998,28 +2042,29 @@ def _render_sheet_inner(
         if not tile.has_right:
             p.drawLine(QPointF(dx + dw, dy), QPointF(dx + dw, dy + dh))
 
-        total_sheets = len(layout.tiles)
-        tr = bp_i18n(cfg)
-        tag = tr["mosaic_tag"].format(
-            code=tile.code,
-            idx=tile.index,
-            tot=total_sheets,
-            row=tile.row + 1,
-            col=tile.col + 1,
-            name=model_name[:32],
-        )
-        _draw_text_mm(
-            p,
-            dx,
-            dy - 3.6,
-            tag,
-            mm_height=2.1,
-            color=theme["subtext"],
-            bold=True,
-            align=Qt.AlignLeft | Qt.AlignVCenter,
-            box_w=dw,
-            box_h=5.0,
-        )
+        if getattr(cfg, "show_mosaic_header", True):
+            total_sheets = len(layout.tiles)
+            tr = bp_i18n(cfg)
+            tag = tr["mosaic_tag"].format(
+                code=tile.code,
+                idx=tile.index,
+                tot=total_sheets,
+                row=tile.row + 1,
+                col=tile.col + 1,
+                name=model_name[:32],
+            )
+            _draw_text_mm(
+                p,
+                dx,
+                dy - 3.6,
+                tag,
+                mm_height=2.1,
+                color=theme["subtext"],
+                bold=True,
+                align=Qt.AlignLeft | Qt.AlignVCenter,
+                box_w=dw,
+                box_h=5.0,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -2157,7 +2202,9 @@ def print_blueprint(
     extra_sheets: Optional[List[Tuple[BlueprintLayout, BlueprintConfig]]] = None,
 ) -> None:
     """Print all sheets directly to a QPrinter at exact 1:1 physical mm scale (with printer calibration)."""
-    dpi = max(72, printer.resolution())
+    res = max(72, printer.resolution())
+    dpi_x = max(72, int(getattr(printer, "physicalDpiX", lambda: res)() or res))
+    dpi_y = max(72, int(getattr(printer, "physicalDpiY", lambda: res)() or res))
     cur_size = (layout.paper_w, layout.paper_h)
     sheets = [(layout, cfg)] + list(extra_sheets or [])
     painter = QPainter(printer)
@@ -2165,8 +2212,8 @@ def print_blueprint(
     page_idx = 0
     try:
         for sh_lay, sh_cfg in sheets:
-            mm_to_dev_x = (dpi / 25.4) * (sh_cfg.cal_x_pct / 100.0)
-            mm_to_dev_y = (dpi / 25.4) * (sh_cfg.cal_y_pct / 100.0)
+            mm_to_dev_x = (dpi_x / 25.4) * (sh_cfg.cal_x_pct / 100.0)
+            mm_to_dev_y = (dpi_y / 25.4) * (sh_cfg.cal_y_pct / 100.0)
             for tile in sh_lay.tiles:
                 if page_idx > 0:
                     if abs(sh_lay.paper_w - cur_size[0]) > 0.1 or abs(sh_lay.paper_h - cur_size[1]) > 0.1:

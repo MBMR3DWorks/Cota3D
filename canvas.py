@@ -111,6 +111,7 @@ class BlueprintCanvas(QWidget):
         self._drag_move_valid: bool = True
         self._drag_move_reason: str = ""
         self._drag_move_solution: Dict[str, Tuple[float, float]] = {}
+        self._move_snap_guides: List[Tuple[str, float]] = []
         self._marquee_start: Optional[QPointF] = None
         self._marquee_cur: Optional[QPointF] = None
 
@@ -383,6 +384,7 @@ class BlueprintCanvas(QWidget):
             self._drag_move_start_canvas = None
             self._drag_move_delta = (0.0, 0.0)
             self._drag_move_solution = {}
+            self._move_snap_guides = []
             self._marquee_start = None
             self._marquee_cur = None
             self.setCursor(Qt.OpenHandCursor if self._hover_move_key else Qt.ArrowCursor)
@@ -1443,6 +1445,38 @@ class BlueprintCanvas(QWidget):
                         ddx = 0.0
                 ddx = round(ddx * 2.0) * 0.5
                 ddy = round(ddy * 2.0) * 0.5
+                # Photoshop-style magnetic centering guides (hold Ctrl to bypass snap)
+                snap_guides: List[Tuple[str, float]] = []
+                if not (event.modifiers() & Qt.ControlModifier):
+                    drag_views = []
+                    for uk in self._drag_move_keys:
+                        if uk == "__ortho__":
+                            drag_views.extend(pv for pv in self.layout_data.placed_views if pv.view.name in ORTHO_VIEWS)
+                        else:
+                            drag_views.extend(pv for pv in self.layout_data.placed_views if pv.view.name == uk)
+                    if drag_views:
+                        rects = [view_clearance_rect(pv, self.config, self.config.custom_dims) for pv in drag_views]
+                        ux0 = min(r[0] for r in rects)
+                        uy0 = min(r[1] for r in rects)
+                        ux1 = max(r[2] for r in rects)
+                        uy1 = max(r[3] for r in rects)
+                        gcx = (ux0 + ux1) * 0.5 + ddx
+                        gcy = (uy0 + uy1) * 0.5 + ddy
+                        target_cx = self.layout_data.canvas_w * 0.5
+                        usable_h = (
+                            self.layout_data.canvas_h - self.layout_data.title_h
+                            if self.layout_data.is_mosaic
+                            else self.layout_data.canvas_h
+                        )
+                        target_cy = usable_h * 0.5
+                        snap_tol = 3.5
+                        if abs(gcx - target_cx) <= snap_tol:
+                            ddx = round((ddx + (target_cx - gcx)) * 2.0) * 0.5
+                            snap_guides.append(("v", target_cx))
+                        if abs(gcy - target_cy) <= snap_tol:
+                            ddy = round((ddy + (target_cy - gcy)) * 2.0) * 0.5
+                            snap_guides.append(("h", target_cy))
+                self._move_snap_guides = snap_guides
                 ok, reason, sol = solve_view_move(
                     self.layout_data, self.config, self._drag_move_keys, ddx, ddy, self.config.custom_dims
                 )
@@ -1708,6 +1742,7 @@ class BlueprintCanvas(QWidget):
             self._drag_move_start_canvas = None
             self._drag_move_delta = (0.0, 0.0)
             self._drag_move_solution = {}
+            self._move_snap_guides = []
             self.setCursor(Qt.OpenHandCursor if self._hover_move_key else Qt.ArrowCursor)
             self.update()
             if valid and sol:
@@ -2251,6 +2286,40 @@ class BlueprintCanvas(QWidget):
                 p.drawRoundedRect(sr, 4, 4)
 
             if self._drag_move_keys:
+                # Photoshop-style magnetic centering guides across the drawing area
+                usable_h = (
+                    self.layout_data.canvas_h - self.layout_data.title_h
+                    if self.layout_data.is_mosaic
+                    else self.layout_data.canvas_h
+                )
+                sheet_sr = _canvas_rect_to_screen(0.0, 0.0, self.layout_data.canvas_w, usable_h)
+                cx_scr = _canvas_rect_to_screen(
+                    self.layout_data.canvas_w * 0.5, 0.0,
+                    self.layout_data.canvas_w * 0.5, usable_h,
+                )
+                cy_scr = _canvas_rect_to_screen(
+                    0.0, usable_h * 0.5,
+                    self.layout_data.canvas_w, usable_h * 0.5,
+                )
+                # Subtle reference centerlines while dragging
+                p.setPen(QPen(QColor(236, 72, 153, 55), 1.0, Qt.DotLine))
+                p.drawLine(QPointF(cx_scr.left(), sheet_sr.top()), QPointF(cx_scr.left(), sheet_sr.bottom()))
+                p.drawLine(QPointF(sheet_sr.left(), cy_scr.top()), QPointF(sheet_sr.right(), cy_scr.top()))
+                # Active snapped guide(s) in crisp Photoshop magenta
+                snapped_v = any(axis == "v" for axis, _ in self._move_snap_guides)
+                snapped_h = any(axis == "h" for axis, _ in self._move_snap_guides)
+                if snapped_v or snapped_h:
+                    p.setPen(QPen(QColor(236, 72, 153, 235), 1.6, Qt.DashLine))
+                    if snapped_v:
+                        p.drawLine(QPointF(cx_scr.left(), sheet_sr.top()), QPointF(cx_scr.left(), sheet_sr.bottom()))
+                    if snapped_h:
+                        p.drawLine(QPointF(sheet_sr.left(), cy_scr.top()), QPointF(sheet_sr.right(), cy_scr.top()))
+                    if snapped_v and snapped_h:
+                        cpt = QPointF(cx_scr.left(), cy_scr.top())
+                        p.setPen(QPen(QColor(255, 255, 255), 1.5))
+                        p.setBrush(QColor(236, 72, 153, 240))
+                        p.drawEllipse(cpt, 4.5, 4.5)
+
                 sol = self._drag_move_solution if self._drag_move_valid else {}
                 # Draw auto-pushed units first (teal dashed "Auto-acomodo" ghost)
                 for push_k, (pdx, pdy) in sol.items():

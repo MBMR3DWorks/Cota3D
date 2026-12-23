@@ -15,7 +15,7 @@ from layout import PAPER_SIZES_MM
 from i18n import I18N_UI, LANGUAGE_CHOICES, SUPPORTED_LANGUAGES, normalize_lang, tr_ui
 from i18n_ui_full import detect_os_lang
 
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.9.0"
 PROJECT_EXT = ".cota3d"
 PROJECT_SCHEMA_VERSION = 1
 HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
@@ -65,6 +65,9 @@ FACTORY_PREFS: Dict[str, Any] = {
     "paper_name": "A4",
     "orient": 0,
     "auto_tile": True,
+    "show_mosaic_header": True,
+    "show_mosaic_crosses": True,
+    "show_mosaic_grid_in_title": True,
     "overlap": 10.0,
     "gap": 18.0,
     "cal_x": 100.0,

@@ -4,6 +4,27 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [1.9.0] - 2026-12-23
+
+### Added
+- **New Blueprint Theme — Technical Pen / B&W (`Estilógrafo`, `renderer.py`, `app.py`, `i18n_ui_full.py`):**
+  - Pure white paper with crisp `#111111` monochrome technical-pen lines, ideal for B&W laser printers and classic Rotring-style technical sheets.
+- **Photoshop-Style Magnetic Centering Guides in `Move Views` (`canvas.py`):**
+  - Dragging views or the orthographic block in `Mover vistas` now gently snaps (`±3.5 mm`) to the sheet's horizontal and vertical center axes with live magenta alignment guides and a center-cross indicator (hold `Ctrl` to bypass snap).
+- **Clean Multi-Page Mosaic Print Options (`layout.py`, `renderer.py`, `app.py`):**
+  - Added toggles in **Scale, Sheet & Auto-Tiling** to show/hide the top `MOSAICO A1 (Hoja 1/N)` header, show/hide registration crosshairs (`+`), and choose between `LÁMINA Nº 1 (2×1)` or a clean `LÁMINA Nº 1` in the title block.
+  - Refined interior mosaic cut lines to a subtle `0.10 mm` light-gray dashed seam and prevented registration crosshairs from overlapping the bottom-right title block.
+
+### Fixed
+- **Small-Model Auto-Fit Scaling on Large Sheets (`layout.py`):**
+  - Removed the `20:1` upper scale cap in `compute_layout()` binary search (`hi` now adapts dynamically up to `500:1`), so small parts in millimeters now properly scale up when switching from A4 to A3/A2/A1/A0 with **Fit to 1 sheet**.
+- **Tight Angular Dimension Label Overlap (`renderer.py`, `dxf_exporter.py`):**
+  - Pushed angular dimension labels cleanly outside narrow arcs (e.g. `45.0°` chamfers) so degree text no longer overlaps the arc or extension lines in screen preview, PDF, SVG, or DXF.
+- **Direct Printing Full-Page & Axis DPI Hardening (`app.py`, `renderer.py`):**
+  - Re-applies `printer.setPageLayout(...)` and `printer.setFullPage(True)` after `QPrintDialog.exec()` and uses separate `physicalDpiX()` / `physicalDpiY()` scaling in `print_blueprint()`.
+
+---
+
 ## [1.8.0] - 2026-12-21
 
 ### Added

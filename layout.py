@@ -92,7 +92,10 @@ class BlueprintConfig:
     show_centerlines: bool = True
     show_labels: bool = True
     show_calibration: bool = True
-    theme: str = "white"           # "white", "blueprint", "dark"
+    show_mosaic_header: bool = True
+    show_mosaic_crosses: bool = True
+    show_mosaic_grid_in_title: bool = True
+    theme: str = "white"           # "white", "blueprint", "dark", "ink"
     blueprint_font: str = "tecnico"  # "tecnico" (IRAM 4503) or "mono" (Consolas/DejaVu)
     # IRAM 4502 line weights (exact mm)
     vis_width_mm: float = 0.35
@@ -975,8 +978,13 @@ def compute_layout(
                     )
                     if not _compute_zone_shifts(pl_min, tw_min, th_min, dw - 1.0, dh - 1.0, config, bom_rect_ori, zn)[2]:
                         continue
-                    lo, hi = 0.001, 20.0
-                    for _ in range(26):
+                    min_span = min(
+                        (max(v.width, v.height) for v in views.values() if max(v.width, v.height) > 1e-4),
+                        default=10.0,
+                    )
+                    lo = 0.001
+                    hi = min(500.0, max(20.0, (max(dw, dh) / max(0.05, min_span)) * 1.5))
+                    for _ in range(32):
                         mid = 0.5 * (lo + hi)
                         pl_mid, tw, th = _place_views_at_scale(
                             views, mid, config.standard, config.view_gap_mm, iso_slot=iso_slot, extra_pads=extra_pads

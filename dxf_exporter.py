@@ -870,7 +870,13 @@ def _emit_custom_dim(
         mx, my = a1x + a2x, a1y + a2y
         mn = math.hypot(mx, my)
         umx, umy = (mx / mn, my / mn) if mn > 1e-4 else (-a1y, a1x)
-        r_txt = r_arc + cfg.dim_text_mm * 1.45
+        arc_len = r_arc * math.radians(ang_deg)
+        extra_tight = cfg.dim_text_mm * 0.65 if arc_len < aw * 3.2 else 0.0
+        narrow_push = max(0.0, (60.0 - ang_deg) * 0.075)
+        r_txt = max(
+            r_arc + cfg.dim_text_mm * 1.95 + extra_tight,
+            r_arc + over + cfg.dim_text_mm * 1.15 + narrow_push,
+        )
         tpt = _canvas_to_dxf(vx + umx * r_txt, vy + umy * r_txt, layout, tile)
         txt = cd.label.strip() if cd.label.strip() else f"{ang_deg:.1f}°"
         _add_text(msp, tpt[0], tpt[1], txt, cfg.dim_text_mm, LAYER_COTAS)

@@ -935,6 +935,9 @@ class MainWindow(QMainWindow):
             "paper_name": self.cmb_paper.currentText(),
             "orient": self.cmb_orient.currentIndex(),
             "auto_tile": self.chk_autotile.isChecked(),
+            "show_mosaic_header": self.chk_mosaic_header.isChecked(),
+            "show_mosaic_crosses": self.chk_mosaic_crosses.isChecked(),
+            "show_mosaic_grid_in_title": self.chk_mosaic_grid_title.isChecked(),
             "overlap": float(self.spn_overlap.value()),
             "gap": float(self.spn_gap.value()),
             "cal_x": float(self.spn_cal_x.value()),
@@ -976,7 +979,8 @@ class MainWindow(QMainWindow):
         widgets = [
             *self.chk_views.values(),
             self.cmb_standard, self.cmb_scale, self.cmb_paper, self.cmb_orient,
-            self.chk_autotile, self.spn_overlap, self.spn_gap,
+            self.chk_autotile, self.chk_mosaic_header, self.chk_mosaic_crosses, self.chk_mosaic_grid_title,
+            self.spn_overlap, self.spn_gap,
             self.chk_section, self.cmb_sec_axis, self.sld_sec_pos, self.spn_sec_pct, self.spn_sec_mm,
             self.chk_exploded, self.chk_exp_separate, self.cmb_exp_mode, self.cmb_exp_view, self.spn_exp_pct, self.sld_exp_pct,
             self.chk_balloons, self.chk_bom,
@@ -1002,6 +1006,9 @@ class MainWindow(QMainWindow):
             self.cmb_paper.setCurrentIndex(p_idx if p_idx >= 0 else self.cmb_paper.findText("A4"))
             self.cmb_orient.setCurrentIndex(int(prefs.get("orient", 0)))
             self.chk_autotile.setChecked(bool(prefs.get("auto_tile", True)))
+            self.chk_mosaic_header.setChecked(bool(prefs.get("show_mosaic_header", True)))
+            self.chk_mosaic_crosses.setChecked(bool(prefs.get("show_mosaic_crosses", True)))
+            self.chk_mosaic_grid_title.setChecked(bool(prefs.get("show_mosaic_grid_in_title", True)))
             self.spn_overlap.setValue(float(prefs.get("overlap", 10.0)))
             self.spn_gap.setValue(float(prefs.get("gap", 18.0)))
             self.chk_section.setChecked(bool(prefs.get("sec_active", False)))
@@ -1728,6 +1735,33 @@ class MainWindow(QMainWindow):
         self.btn_cal_help = QPushButton("Calibrar con regla (50 mm)...")
         self.btn_cal_help.clicked.connect(self._on_calibrate_printer)
         lay_page.addWidget(self.btn_cal_help, 8, 0, 1, 2)
+
+        self.chk_mosaic_header = QCheckBox("Encabezado superior de mosaico")
+        self.chk_mosaic_header.setChecked(True)
+        self.chk_mosaic_header.setToolTip("Muestra u oculta el rótulo superior «MOSAICO A1 (Hoja 1/N)...» en planos multi-hoja.")
+        self.chk_mosaic_header.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_check_param(
+            "page", lay_page, 9, 0, 2, self.chk_mosaic_header,
+            "show_mosaic_header", "Encabezado superior de mosaico", FACTORY_PREFS["show_mosaic_header"],
+        )
+
+        self.chk_mosaic_crosses = QCheckBox("Cruces de registro (+) en mosaico")
+        self.chk_mosaic_crosses.setChecked(True)
+        self.chk_mosaic_crosses.setToolTip("Muestra u oculta las cruces de registro (+) sobre las líneas de corte en planos multi-hoja.")
+        self.chk_mosaic_crosses.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_check_param(
+            "page", lay_page, 10, 0, 2, self.chk_mosaic_crosses,
+            "show_mosaic_crosses", "Cruces de registro (+) en mosaico", FACTORY_PREFS["show_mosaic_crosses"],
+        )
+
+        self.chk_mosaic_grid_title = QCheckBox("Indicar grilla (2×1) en rótulo")
+        self.chk_mosaic_grid_title.setChecked(True)
+        self.chk_mosaic_grid_title.setToolTip("Si se desactiva, muestra solo «LÁMINA Nº 1» limpia en el rótulo incluso en planos multi-hoja.")
+        self.chk_mosaic_grid_title.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_check_param(
+            "page", lay_page, 11, 0, 2, self.chk_mosaic_grid_title,
+            "show_mosaic_grid_in_title", "Indicar grilla (2×1) en rótulo", FACTORY_PREFS["show_mosaic_grid_in_title"],
+        )
         sec_page.content_layout.addLayout(lay_page)
 
         # 6) Title Block IRAM 4508 (Collapsible)
@@ -1834,7 +1868,12 @@ class MainWindow(QMainWindow):
         lay_style = QGridLayout()
 
         self.cmb_theme = QComboBox()
-        self.cmb_theme.addItems(["Blanco Técnico (impresión)", "Blueprint Clásico (azul)", "CAD Oscuro"])
+        self.cmb_theme.addItems([
+            "Blanco Técnico (impresión)",
+            "Blueprint Clásico (azul)",
+            "CAD Oscuro",
+            "Estilógrafo (blanco y negro)",
+        ])
         self.cmb_theme.currentIndexChanged.connect(lambda _=0: self._rebuild_layout_only())
         self._bind_grid_param(
             "style", lay_style, 0, QLabel("Tema plano:"), self.cmb_theme,
@@ -2666,8 +2705,8 @@ class MainWindow(QMainWindow):
         scale = scale_map[min(len(scale_map) - 1, max(0, int(p.get("scale", 0))))]
         ori_map = ["Auto", "Portrait", "Landscape"]
         ori = ori_map[min(2, max(0, int(p.get("orient", 0))))]
-        theme_map = ["white", "blueprint", "dark"]
-        theme = theme_map[min(2, max(0, int(p.get("theme", 0))))]
+        theme_map = ["white", "blueprint", "dark", "ink"]
+        theme = theme_map[min(3, max(0, int(p.get("theme", 0))))]
         ax_map = ["Z", "X", "Y"]
         sec_ax = ax_map[min(2, max(0, int(p.get("sec_axis", 0))))]
         unit_map = ["mm", "cm", "m", "in"]
@@ -2688,6 +2727,9 @@ class MainWindow(QMainWindow):
             show_dimensions=bool(p.get("show_dims", True)),
             show_centerlines=bool(p.get("show_centerlines", True)),
             show_calibration=bool(p.get("show_cal", True)),
+            show_mosaic_header=bool(p.get("show_mosaic_header", True)),
+            show_mosaic_crosses=bool(p.get("show_mosaic_crosses", True)),
+            show_mosaic_grid_in_title=bool(p.get("show_mosaic_grid_in_title", True)),
             theme=theme,
             blueprint_font=["tecnico", "tecnico_italic", "tecnico_bold", "tecnico_bold_italic", "mono"][max(0, min(4, int(p.get("blueprint_font", 0))))],
             vis_width_mm=float(p.get("vis_w", 0.35)),
@@ -5391,8 +5433,8 @@ class MainWindow(QMainWindow):
         paper = self.cmb_paper.currentText()
         ori_map = ["Auto", "Portrait", "Landscape"]
         ori = ori_map[self.cmb_orient.currentIndex()]
-        theme_map = ["white", "blueprint", "dark"]
-        theme = theme_map[self.cmb_theme.currentIndex()]
+        theme_map = ["white", "blueprint", "dark", "ink"]
+        theme = theme_map[min(3, max(0, self.cmb_theme.currentIndex()))]
         exp_mode_map = ["auto", "axis_x", "axis_y", "axis_z", "radial"]
         exp_mode = exp_mode_map[self.cmb_exp_mode.currentIndex()]
 
@@ -5410,6 +5452,9 @@ class MainWindow(QMainWindow):
             show_dimensions=self.chk_dims.isChecked(),
             show_centerlines=self.chk_centerlines.isChecked(),
             show_calibration=self.chk_cal.isChecked(),
+            show_mosaic_header=self.chk_mosaic_header.isChecked(),
+            show_mosaic_crosses=self.chk_mosaic_crosses.isChecked(),
+            show_mosaic_grid_in_title=self.chk_mosaic_grid_title.isChecked(),
             theme=theme,
             blueprint_font=["tecnico", "tecnico_italic", "tecnico_bold", "tecnico_bold_italic", "mono"][max(0, min(4, self.cmb_font.currentIndex()))],
             vis_width_mm=float(self.spn_vis_w.value()),
@@ -5724,6 +5769,9 @@ class MainWindow(QMainWindow):
         dlg.setWindowTitle("Imprimir Plano 1:1")
         if dlg.exec() == QDialog.Accepted:
             try:
+                # Re-assert exact full-page layout after native dialog (some Windows drivers reset margins)
+                printer.setPageLayout(page_layout)
+                printer.setFullPage(True)
                 print_blueprint(printer, lay, main_cfg, self.model.filename, extra_sheets=extra_sheets)
                 tot = len(lay.tiles) + sum(len(el.tiles) for el, _ in (extra_sheets or []))
                 self._set_status(f"Enviado a impresora ({tot} hoja/s).")
