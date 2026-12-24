@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "💡 Feature Ideas & Roadmap"
+    url: https://github.com/MBMR3DWorks/Cota3D/discussions/categories/ideas
+    about: Suggest new features, ISO/ANSI drafting standards, DXF/CAM improvements, or UI ideas.
+  - name: "🙏 Q&A — Help & Usage Questions"
+    url: https://github.com/MBMR3DWorks/Cota3D/discussions/categories/q-a
+    about: Ask questions about 1:1 printing, printer calibration, STEP/STL/3MF formats, or translations.
+  - name: "🙌 Show and Tell — Share Your Blueprints!"
+    url: https://github.com/MBMR3DWorks/Cota3D/discussions/categories/show-and-tell
+    about: Show off blueprints, exploded BOMs, 3D prints, or laser/CNC parts made with Cota3D.

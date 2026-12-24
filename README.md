@@ -14,6 +14,8 @@
   <a href="https://mbmr3dworks.github.io/Cota3D/"><strong>🌐 Project Website</strong></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="https://mbmr3dworks.github.io/Cota3D/lite/"><strong>📱 Try Cota3D Lite (Web, Android &amp; iOS)</strong></a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="https://github.com/MBMR3DWorks/Cota3D/discussions"><strong>💬 Community Discussions</strong></a>
 </p>
 
 <p align="center">

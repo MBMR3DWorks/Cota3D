@@ -14,6 +14,8 @@
   <a href="https://mbmr3dworks.github.io/Cota3D/"><strong>🌐 Web del Proyecto</strong></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="https://mbmr3dworks.github.io/Cota3D/lite/"><strong>📱 Probar Cota3D Lite (Web, Android e iOS)</strong></a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="https://github.com/MBMR3DWorks/Cota3D/discussions"><strong>💬 Comunidad (Discussions)</strong></a>
 </p>
 
 <p align="center">
