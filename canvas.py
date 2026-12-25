@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QTimer, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -127,6 +127,15 @@ class BlueprintCanvas(QWidget):
         self.ui_language: str = "es"
 
         self._tile_pixmaps: Dict[int, QPixmap] = {}
+
+        # Modern frosted-glass loading overlay state (blocks accidental clicks while loading)
+        self._loading_active: bool = False
+        self._loading_msg: str = ""
+        self._loading_pct: int = -1
+        self._loading_angle: float = 0.0
+        self._loading_timer = QTimer(self)
+        self._loading_timer.setInterval(33)
+        self._loading_timer.timeout.connect(self._tick_loading_spinner)
 
         self.zoom: float = 1.0
         self.pan_x: float = 0.0
@@ -999,6 +1008,8 @@ class BlueprintCanvas(QWidget):
                 self.setCursor(Qt.ClosedHandCursor)
             return
 
+        if self._loading_active:
+            return
         if self.layout_data is None and event.button() == Qt.LeftButton:
             if self.rect().adjusted(40, 40, -40, -40).contains(event.position().toPoint()):
                 self.open_file_requested.emit()
@@ -1420,7 +1431,104 @@ class BlueprintCanvas(QWidget):
                 break
         self._hover_rel_info = rel_txt
 
+    def _tick_loading_spinner(self):
+        self._loading_angle = (self._loading_angle + 9.0) % 360.0
+        self.update()
+
+    def set_loading(self, active: bool, message: str = "", pct: int = -1):
+        """Show/hide modern frosted-glass loading card over the canvas."""
+        was_active = self._loading_active
+        self._loading_active = bool(active)
+        if active:
+            if message:
+                self._loading_msg = message
+            elif not was_active:
+                self._loading_msg = "Cargando modelo 3D..."
+            self._loading_pct = int(pct)
+            self._drop_hover = False
+            self.setCursor(Qt.BusyCursor)
+            if not self._loading_timer.isActive():
+                self._loading_timer.start()
+        else:
+            self._loading_timer.stop()
+            self._loading_pct = -1
+            self.setCursor(Qt.ArrowCursor)
+        self.update()
+
+    def _draw_loading_overlay(self, p: QPainter):
+        p.save()
+        p.resetTransform()
+        p.setRenderHint(QPainter.Antialiasing, True)
+
+        # Frosted backdrop scrim
+        scrim = QColor(241, 245, 249, 175) if self.light_ui else QColor(11, 16, 26, 150)
+        p.fillRect(self.rect(), scrim)
+
+        cw, ch = 350.0, 156.0
+        cx = (self.width() - cw) * 0.5
+        cy = (self.height() - ch) * 0.5
+        card = QRectF(cx, cy, cw, ch)
+
+        # Subtle drop shadow
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 45 if self.light_ui else 110))
+        p.drawRoundedRect(card.translated(0.0, 6.0), 14, 14)
+
+        # Card container matching HomeView palette
+        card_bg = QColor("#ffffff") if self.light_ui else QColor("#161b24")
+        card_bd = QColor("#3b82f6")
+        card_bd.setAlpha(150)
+        p.setBrush(card_bg)
+        p.setPen(QPen(card_bd, 1.3))
+        p.drawRoundedRect(card, 14, 14)
+
+        # Rotating 270° spinner arc (34 px diameter)
+        sp_d = 34.0
+        sp_rect = QRectF(cx + (cw - sp_d) * 0.5, cy + 20.0, sp_d, sp_d)
+        track_col = QColor(226, 232, 240) if self.light_ui else QColor("#283347")
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(track_col, 3.2))
+        p.drawEllipse(sp_rect)
+        pen_arc = QPen(QColor("#3b82f6"), 3.2, Qt.SolidLine, Qt.RoundCap)
+        p.setPen(pen_arc)
+        p.drawArc(sp_rect, int(round(-self._loading_angle * 16.0)), int(round(270.0 * 16.0)))
+
+        # Status text
+        fg = QColor("#152033") if self.light_ui else QColor("#e8eef8")
+        p.setPen(fg)
+        p.setFont(QFont("Segoe UI", 10, QFont.Bold))
+        msg = self._loading_msg or "Cargando modelo 3D..."
+        if len(msg) > 42:
+            msg = msg[:40] + "…"
+        p.drawText(QRectF(cx + 16.0, cy + 68.0, cw - 32.0, 22.0), Qt.AlignCenter, msg)
+
+        # Sleek 6 px rounded progress bar
+        bw = cw - 64.0
+        bx = cx + 32.0
+        by = cy + 99.0
+        p.setPen(Qt.NoPen)
+        p.setBrush(track_col)
+        p.drawRoundedRect(QRectF(bx, by, bw, 6.0), 3.0, 3.0)
+        p.setBrush(QColor("#3b82f6"))
+        if 0 <= self._loading_pct <= 100:
+            fw = max(6.0, bw * (self._loading_pct / 100.0))
+            p.drawRoundedRect(QRectF(bx, by, fw, 6.0), 3.0, 3.0)
+        else:
+            pw = bw * 0.34
+            t = (self._loading_angle % 360.0) / 360.0
+            px = bx + (bw - pw) * (0.5 - 0.5 * math.cos(t * 2.0 * math.pi))
+            p.drawRoundedRect(QRectF(px, by, pw, 6.0), 3.0, 3.0)
+
+        # Muted Esc hint
+        sub = QColor("#64748b") if self.light_ui else QColor("#8ea0bc")
+        p.setPen(sub)
+        p.setFont(QFont("Segoe UI", 8))
+        p.drawText(QRectF(cx + 16.0, cy + 118.0, cw - 32.0, 18.0), Qt.AlignCenter, "Esc")
+        p.restore()
+
     def mouseMoveEvent(self, event):
+        if self._loading_active:
+            return
         pos = event.position()
         if self.layout_data is None:
             in_drop = self.rect().adjusted(40, 40, -40, -40).contains(pos.toPoint())
@@ -1855,8 +1963,13 @@ class BlueprintCanvas(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.SmoothPixmapTransform, not (self._dragging and self.fast_pan_aa))
 
-        desk_col = QColor(226, 232, 240) if self.light_ui else QColor(28, 33, 45)
+        desk_col = QColor(238, 242, 247) if self.light_ui else QColor(17, 22, 31)
         p.fillRect(self.rect(), desk_col)
+
+        if self._loading_active and (self.layout_data is None or not self.layout_data.tiles):
+            self._draw_loading_overlay(p)
+            p.end()
+            return
 
         if self.layout_data is None or not self.layout_data.tiles:
             r = self.rect().adjusted(40, 40, -40, -40)
@@ -2411,6 +2524,8 @@ class BlueprintCanvas(QWidget):
             p.restore()
 
         self._draw_hud_overlay(p)
+        if self._loading_active:
+            self._draw_loading_overlay(p)
         p.end()
 
 

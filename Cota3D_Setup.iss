@@ -1,7 +1,7 @@
 ; Cota3D_Setup.iss — Script de instalador Windows para Cota3D v1.5.1 (Inno Setup 6)
 
 #define MyAppName "Cota3D"
-#define MyAppVersion "1.9.0"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "MBMR 3D Works (Rodrigo Gelso)"
 #define MyAppExeName "Cota3D.exe"
 

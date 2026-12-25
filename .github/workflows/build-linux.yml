@@ -6,7 +6,7 @@ on:
       release_tag:
         description: "Release tag to attach Linux binaries (.tar.gz + .flatpak) to (leave empty to only upload workflow artifacts)"
         required: false
-        default: "v1.9.0"
+        default: "v2.0.0"
   push:
     branches:
       - main
@@ -42,35 +42,35 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Compile Cota3D_v1.9.0_Linux_x64.tar.gz
+      - name: Compile Cota3D_v2.0.0_Linux_x64.tar.gz
         run: |
           sed -i 's/\r$//' compilar_linux.sh instalar_linux.sh
           chmod +x compilar_linux.sh
           ./compilar_linux.sh
-          ls -lh release/Cota3D_v1.9.0_Linux_x64.tar.gz
+          ls -lh release/Cota3D_v2.0.0_Linux_x64.tar.gz
 
       - name: Build lightweight Flatpak bundle (.flatpak)
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
           flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-build flatpak/com.mbmr3dworks.Cota3D.yml
-          flatpak build-bundle flatpak-repo release/Cota3D_v1.9.0_x86_64.flatpak com.mbmr3dworks.Cota3D
-          ls -lh release/Cota3D_v1.9.0_x86_64.flatpak
+          flatpak build-bundle flatpak-repo release/Cota3D_v2.0.0_x86_64.flatpak com.mbmr3dworks.Cota3D
+          ls -lh release/Cota3D_v2.0.0_x86_64.flatpak
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Cota3D_v1.9.0_Linux_x64
+          name: Cota3D_v2.0.0_Linux_x64
           path: |
-            release/Cota3D_v1.9.0_Linux_x64.tar.gz
-            release/Cota3D_v1.9.0_x86_64.flatpak
+            release/Cota3D_v2.0.0_Linux_x64.tar.gz
+            release/Cota3D_v2.0.0_x86_64.flatpak
 
       - name: Update GitHub Release assets
         if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' || github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.9.0' }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v2.0.0' }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release/Cota3D_v1.9.0_Linux_x64.tar.gz release/Cota3D_v1.9.0_x86_64.flatpak --clobber
+            gh release upload "$TAG" release/Cota3D_v2.0.0_Linux_x64.tar.gz release/Cota3D_v2.0.0_x86_64.flatpak --clobber
           fi

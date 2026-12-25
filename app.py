@@ -194,9 +194,12 @@ from theme import (
     _tr,
     normalize_app_settings,
 )
+from home_view import HomeView
 from updater import UpdateCheckWorker, UpdateInfo
 
 AUTOSAVE_DIR = os.path.join(os.path.dirname(CONFIG_PATH), "autosave")
+THUMB_DIR = os.path.join(os.path.dirname(CONFIG_PATH), "thumbnails")
+SAMPLES_DIR = os.path.join(ASSETS_DIR, "samples")
 LOG_DIR = os.path.join(os.path.dirname(CONFIG_PATH), "logs")
 LOG_PATH = os.path.join(LOG_DIR, "cota3d_error.log")
 LOG_LEVELS = ("OFF", "ERROR", "WARNING", "INFO", "DEBUG")
@@ -817,7 +820,10 @@ class MainWindow(QMainWindow):
         self.apply_app_settings(self.app_settings, save=False, force=True)
 
         if initial_file and os.path.isfile(initial_file):
+            self._show_editor_view()
             QTimer.singleShot(100, lambda: self.open_file(initial_file))
+        else:
+            self._show_home_view()
         if (
             os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
             and os.environ.get("COTA3D_DISABLE_WELCOME") != "1"
@@ -1160,26 +1166,68 @@ class MainWindow(QMainWindow):
         return sec
 
     def _build_ui(self):
+        self.main_stack = QStackedWidget()
+        self.setCentralWidget(self.main_stack)
+
+        brand_ic = QIcon(LOGO_PNG_PATH) if os.path.isfile(LOGO_PNG_PATH) else self.windowIcon()
+        self.home_view = HomeView(brand_ic, SAMPLES_DIR, THUMB_DIR, self)
+        self.home_view.open_dialog_requested.connect(self._on_open_dialog)
+        self.home_view.open_file_requested.connect(self._on_home_open_file)
+        self.home_view.remove_recent_requested.connect(self._on_remove_recent_file)
+        self.home_view.clear_recent_requested.connect(self._on_clear_recent_files)
+        self.home_view.settings_requested.connect(self._on_settings)
+        self.home_view.about_requested.connect(self._on_about)
+        self.home_view.tutorial_requested.connect(self._on_home_tutorial)
+        self.home_view.back_to_editor_requested.connect(self._show_editor_view)
+        self.main_stack.addWidget(self.home_view)
+
         central = QWidget()
-        self.setCentralWidget(central)
+        self.main_stack.addWidget(central)
         root_lay = QVBoxLayout(central)
         root_lay.setContentsMargins(0, 0, 0, 0)
         root_lay.setSpacing(0)
 
-        # --- Friendly Option A Top Bar (Logo + Abrir + File Pill/Badge | Imprimir + Exportar | Tema + ?) ---
+        # --- Friendly Option A Top Bar (☰ Home Menu + Logo + Abrir + File Pill/Badge | Imprimir + Exportar | Tema + ?) ---
         toolbar_frame = QFrame()
         toolbar_frame.setObjectName("topToolbar")
         top_bar = QHBoxLayout(toolbar_frame)
         top_bar.setContentsMargins(12, 7, 12, 7)
         top_bar.setSpacing(8)
 
+        self.btn_home_menu = QPushButton("☰")
+        self.btn_home_menu.setObjectName("flatBtn")
+        self.btn_home_menu.setFixedHeight(28)
+        self.btn_home_menu.setMinimumWidth(34)
+        self.btn_home_menu.setCursor(Qt.PointingHandCursor)
+        self.btn_home_menu.setToolTip("Menú principal / Volver a Inicio")
+        home_menu = QMenu(self.btn_home_menu)
+        self.act_back_home = QAction("← Volver a Inicio", self)
+        self.act_back_home.triggered.connect(self._show_home_view)
+        home_menu.addAction(self.act_back_home)
+        home_menu.addSeparator()
+        act_m_open = QAction("Abrir archivo / proyecto...", self)
+        act_m_open.triggered.connect(self._on_open_dialog)
+        home_menu.addAction(act_m_open)
+        act_m_save = QAction("Guardar proyecto (.cota3d)", self)
+        act_m_save.triggered.connect(self._on_save_project)
+        home_menu.addAction(act_m_save)
+        act_m_print = QAction("Imprimir 1:1...", self)
+        act_m_print.triggered.connect(self._on_print_dialog)
+        home_menu.addAction(act_m_print)
+        home_menu.addSeparator()
+        act_m_set = QAction("Ajustes...", self)
+        act_m_set.triggered.connect(self._on_settings)
+        home_menu.addAction(act_m_set)
+        act_m_about = QAction("Acerca de...", self)
+        act_m_about.triggered.connect(self._on_about)
+        home_menu.addAction(act_m_about)
+        self.btn_home_menu.setMenu(home_menu)
         if os.path.isfile(LOGO_PNG_PATH):
-            lbl_top_logo = QLabel()
-            lbl_top_logo.setFixedSize(26, 26)
-            pm_top = QPixmap(LOGO_PNG_PATH).scaled(26, 26, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            lbl_top_logo.setPixmap(pm_top)
-            lbl_top_logo.setToolTip("Cota3D — Planos Técnicos 1:1")
-            top_bar.addWidget(lbl_top_logo)
+            self.btn_home_menu.setIcon(QIcon(LOGO_PNG_PATH))
+            self.btn_home_menu.setIconSize(QSize(20, 20))
+            self.btn_home_menu.setText("")
+            self.btn_home_menu.setFixedSize(44, 28)
+        top_bar.addWidget(self.btn_home_menu)
 
         self.btn_open = QPushButton("Abrir")
         self.btn_open.setObjectName("primaryBtn")
@@ -2167,6 +2215,12 @@ class MainWindow(QMainWindow):
         self.btn_move_views.toggled.connect(self._on_move_views_toggled)
         nav_bar.addWidget(self.btn_move_views)
 
+        self.btn_quick_explode = QPushButton("Explotar ▾")
+        self.btn_quick_explode.setObjectName("flatBtn")
+        self.btn_quick_explode.setToolTip("Control flotante rápido de Vista Explotada (activar, separación % y reset)")
+        self.btn_quick_explode.clicked.connect(self._on_open_quick_explode_popover)
+        nav_bar.addWidget(self.btn_quick_explode)
+
         self.btn_cotas_panel = QPushButton("Cotas (0)")
         self.btn_cotas_panel.setObjectName("flatBtn")
         self.btn_cotas_panel.setCheckable(True)
@@ -3080,6 +3134,7 @@ class MainWindow(QMainWindow):
             self._sync_tab_bar_geometry()
             QTimer.singleShot(0, self._sync_tab_bar_geometry)
             self._set_status("Pestaña reiniciada.")
+            self._show_home_view()
             return
 
         if idx == self._active_tab_idx:
@@ -3527,6 +3582,8 @@ class MainWindow(QMainWindow):
         self.canvas.set_light_ui(self.ui_light_mode)
         if hasattr(self, "compare_canvas"):
             self.compare_canvas.set_light_ui(self.ui_light_mode)
+        if hasattr(self, "home_view"):
+            self.home_view.apply_theme(not self.ui_light_mode)
         self.progress_bar.set_light_ui(self.ui_light_mode)
 
     def _apply_language(self):
@@ -3561,6 +3618,8 @@ class MainWindow(QMainWindow):
         self.btn_compare.setText(_tr(lang, "compare"))
         self.btn_prev_page.setText(_tr(lang, "prev"))
         self.btn_next_page.setText(_tr(lang, "next"))
+        if hasattr(self, "home_view"):
+            self.home_view.set_language(lang)
         if hasattr(self, "btn_sheet_main"):
             self.btn_sheet_main.setText(_tr(lang, "sheet_main"))
         if hasattr(self, "btn_sheet_asm"):
@@ -3624,6 +3683,7 @@ class MainWindow(QMainWindow):
                 pass
         import i18n_pt_extra
         i18n_pt_extra.ACTIVE = (lang == "pt")
+        i18n_pt_extra.ACTIVE_LANG = lang
         from i18n_ui_full import translate_widget_tree
         translate_widget_tree(self, lang)
         self._update_hotkey_tooltips()
@@ -3989,6 +4049,212 @@ class MainWindow(QMainWindow):
 
     def _on_settings(self, initial_page: int = 0):
         SettingsDialog(self, initial_page=initial_page, parent=self).exec()
+
+    def _show_home_view(self):
+        if hasattr(self, "home_view") and hasattr(self, "main_stack"):
+            has_model = self.model is not None or any(t.model is not None for t in getattr(self, "_tabs", ()))
+            self.home_view.set_has_open_tabs(has_model)
+            self.home_view.set_recent_files(self.app_cfg.get("recent_files", []))
+            self.main_stack.setCurrentWidget(self.home_view)
+            self.statusBar().setVisible(False)
+
+    def _show_editor_view(self):
+        if hasattr(self, "main_stack") and self.main_stack.count() > 1:
+            self.main_stack.setCurrentIndex(1)
+            self.statusBar().setVisible(True)
+
+    def _on_home_open_file(self, filepath: str):
+        if not filepath or not os.path.isfile(filepath):
+            QMessageBox.warning(self, "Archivo no encontrado", f"No se encontró el archivo:\n{filepath}")
+            self._on_remove_recent_file(filepath)
+            return
+        self.open_file(filepath)
+
+    def _on_home_tutorial(self, topic_idx: int):
+        if topic_idx in (0, 1, 2, 4):
+            step_map = {0: 0, 1: 1, 2: 1, 4: 2}
+            dlg = QuickStartDialog(self, show_dont_show=False)
+            if hasattr(dlg, "_go_step"):
+                dlg._go_step(step_map[topic_idx])
+            dlg.exec()
+        else:
+            AboutDialog(self).exec()
+
+    def _record_recent_file(self, filepath: str):
+        if not filepath:
+            return
+        norm = os.path.normpath(os.path.abspath(filepath))
+        recents = [r for r in self.app_cfg.get("recent_files", []) if isinstance(r, dict) and r.get("path")]
+        existing_thumb = ""
+        filtered = []
+        for r in recents:
+            if os.path.normcase(os.path.normpath(r["path"])) == os.path.normcase(norm):
+                existing_thumb = r.get("thumb", "")
+            else:
+                filtered.append(r)
+        filtered.insert(0, {"path": norm, "thumb": existing_thumb})
+        self.app_cfg["recent_files"] = filtered[:12]
+        if hasattr(self, "home_view"):
+            self.home_view.set_recent_files(self.app_cfg["recent_files"])
+        try:
+            save_app_config(self.app_cfg)
+        except Exception:
+            pass
+
+    def _on_remove_recent_file(self, filepath: str):
+        norm = os.path.normcase(os.path.normpath(filepath))
+        recents = [
+            r for r in self.app_cfg.get("recent_files", [])
+            if isinstance(r, dict) and os.path.normcase(os.path.normpath(r.get("path", ""))) != norm
+        ]
+        self.app_cfg["recent_files"] = recents
+        if hasattr(self, "home_view"):
+            self.home_view.set_recent_files(recents)
+        try:
+            save_app_config(self.app_cfg)
+        except Exception:
+            pass
+
+    def _on_clear_recent_files(self):
+        self.app_cfg["recent_files"] = []
+        if hasattr(self, "home_view"):
+            self.home_view.set_recent_files([])
+        try:
+            save_app_config(self.app_cfg)
+        except Exception:
+            pass
+
+    def _capture_recent_thumbnail(self, layout_data: BlueprintLayout, cfg: BlueprintConfig):
+        if self.model is None or not layout_data.tiles:
+            return
+        src_path = getattr(self, "_active_project_path", "") or getattr(self.model, "filepath", "")
+        if not src_path:
+            return
+        import hashlib
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
+
+        key = hashlib.md5(os.path.normcase(os.path.abspath(src_path)).encode("utf-8", errors="ignore")).hexdigest()[:12]
+        if getattr(self, "_last_thumb_key", "") == key:
+            return
+        self._last_thumb_key = key
+        try:
+            os.makedirs(THUMB_DIR, exist_ok=True)
+            out_png = os.path.join(THUMB_DIR, f"{key}.png")
+
+            # Render crisp 3D isometric preview (just like built-in Samples!)
+            v = (
+                self.projected_views.get("iso")
+                or self.projected_views.get("exploded")
+                or self.projected_views.get("cavalier")
+                or next(iter(self.projected_views.values()), None)
+            )
+            W, H = 360, 220
+            img = QImage(W, H, QImage.Format_ARGB32)
+            img.fill(Qt.transparent)
+            painter = QPainter(img)
+            try:
+                painter.setRenderHint(QPainter.Antialiasing, True)
+                if v is not None and v.width > 1e-4 and v.height > 1e-4:
+                    pad = 18.0
+                    sc = min((W - 2 * pad) / v.width, (H - 2 * pad) / v.height)
+                    ox = (W - v.width * sc) * 0.5
+                    oy = (H - v.height * sc) * 0.5
+                    st = getattr(v, "shaded_tris", None)
+                    if isinstance(st, tuple) and len(st) >= 2:
+                        pts, cols = st[0], st[1]
+                        painter.setPen(Qt.NoPen)
+                        for i in range(len(pts)):
+                            t = pts[i]
+                            c = cols[i]
+                            poly = QPolygonF([
+                                QPointF(ox + (float(t[k][0]) - v.xmin) * sc, oy + (v.ymax - float(t[k][1])) * sc)
+                                for k in range(3)
+                            ])
+                            painter.setBrush(QColor(int(c[0]), int(c[1]), int(c[2]), 235))
+                            painter.drawPolygon(poly)
+                    edge_col = QColor(186, 214, 255) if not self.ui_light_mode else QColor(24, 42, 72)
+                    painter.setPen(QPen(edge_col, 1.35))
+                    for seg in v.visible_lines:
+                        painter.drawLine(
+                            QPointF(ox + (seg[0][0] - v.xmin) * sc, oy + (v.ymax - seg[0][1]) * sc),
+                            QPointF(ox + (seg[1][0] - v.xmin) * sc, oy + (v.ymax - seg[1][1]) * sc),
+                        )
+                else:
+                    tile = layout_data.tiles[0]
+                    sc = min(W / max(layout_data.paper_w, 1.0), H / max(layout_data.paper_h, 1.0))
+                    painter.scale(sc, sc)
+                    render_sheet(painter, layout_data, tile, cfg, self.model.filename)
+            finally:
+                painter.end()
+            img.save(out_png)
+            norm = os.path.normcase(os.path.normpath(os.path.abspath(src_path)))
+            for r in self.app_cfg.get("recent_files", []):
+                if isinstance(r, dict) and os.path.normcase(os.path.normpath(r.get("path", ""))) == norm:
+                    r["thumb"] = out_png
+                    break
+            save_app_config(self.app_cfg)
+            if hasattr(self, "home_view"):
+                self.home_view.set_recent_files(self.app_cfg.get("recent_files", []))
+        except Exception:
+            pass
+
+    def _on_open_quick_explode_popover(self):
+        """CAD Exchanger-style floating Quick Explode popover right below the canvas toolbar."""
+        pop = QFrame(self, Qt.Popup | Qt.FramelessWindowHint)
+        pop.setObjectName("quickExplodePopover")
+        bg = "#ffffff" if self.ui_light_mode else "#1a2230"
+        bd = "#cbd5e1" if self.ui_light_mode else "#334155"
+        fg = "#0f172a" if self.ui_light_mode else "#e8eef8"
+        pop.setStyleSheet(
+            f"QFrame#quickExplodePopover {{ background: {bg}; border: 1px solid {bd}; border-radius: 9px; }}"
+            f"QFrame#quickExplodePopover QLabel, QFrame#quickExplodePopover QCheckBox {{ color: {fg}; }}"
+        )
+        lay = QVBoxLayout(pop)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(10)
+
+        lbl = QLabel("Vista Explotada")
+        lbl.setStyleSheet("font-weight: 700; font-size: 13px;")
+        lay.addWidget(lbl)
+
+        chk = QCheckBox("Activar Vista Explotada")
+        chk.setChecked(self.chk_exploded.isChecked())
+        chk.toggled.connect(self.chk_exploded.setChecked)
+        lay.addWidget(chk)
+
+        row = QHBoxLayout()
+        sld = QSlider(Qt.Horizontal)
+        sld.setRange(0, 200)
+        sld.setValue(int(self.sld_exp_pct.value()))
+        sld.setMinimumWidth(165)
+        lbl_v = QLabel(f"{sld.value()} %")
+        lbl_v.setFixedWidth(44)
+        lbl_v.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        def _on_sld(val: int):
+            lbl_v.setText(f"{val} %")
+            if not chk.isChecked() and val > 0:
+                chk.setChecked(True)
+            self.sld_exp_pct.setValue(val)
+
+        sld.valueChanged.connect(_on_sld)
+        row.addWidget(sld, 1)
+        row.addWidget(lbl_v)
+        lay.addLayout(row)
+
+        btn_rst = QPushButton("Restaurar (100%)")
+        btn_rst.setObjectName("flatBtn")
+        def _do_rst():
+            sld.setValue(100)
+            self.sld_exp_pct.setValue(100)
+        btn_rst.clicked.connect(_do_rst)
+        lay.addWidget(btn_rst)
+
+        pop.adjustSize()
+        pos = self.btn_quick_explode.mapToGlobal(self.btn_quick_explode.rect().bottomLeft())
+        pop.move(pos.x(), pos.y() + 4)
+        pop.show()
 
     def _on_about(self):
         AboutDialog(self).exec()
@@ -4693,6 +4959,7 @@ class MainWindow(QMainWindow):
     def _hide_progress_ui(self):
         self.progress_bar.hide()
         self.btn_cancel_op.hide()
+        self.canvas.set_loading(False)
 
     def _hide_progress_if_proj_req(self, req_id: int):
         if (
@@ -4781,8 +5048,12 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Formato nativo de SolidWorks", msg)
             return
         if project_payload is None and filepath.lower().endswith(PROJECT_EXT):
+            self._show_editor_view()
+            self._record_recent_file(filepath)
             self.open_project_file(filepath)
             return
+        self._show_editor_view()
+        self._record_recent_file(filepath)
         self._proj_debounce.stop()
         self._pending_start_proj = False
         for w in list(self._active_workers):
@@ -4825,6 +5096,7 @@ class MainWindow(QMainWindow):
         self._set_status(f"Cargando {os.path.basename(filepath)}... (Esc para cancelar)")
         self.progress_bar.setRange(0, 0)  # Animated pulsing indeterminate bar
         self.progress_bar.show()
+        self.canvas.set_loading(True, f"Cargando {os.path.basename(filepath)}...", -1)
         self.btn_cancel_op.show()
         self.btn_open.setEnabled(False)
         self.btn_save.setEnabled(False)
@@ -5305,6 +5577,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(2)
         self.progress_bar.show()
+        self.canvas.set_loading(True, "Proyectando vistas técnicas...", 2)
         self.btn_cancel_op.show()
         self._set_status(f"Proyectando {n_jobs} vista(s) nueva(s)... (Esc para cancelar)")
 
@@ -5332,6 +5605,8 @@ class MainWindow(QMainWindow):
             return
         self.progress_bar.setRange(0, total)
         self.progress_bar.setValue(cur)
+        pct = int(round((cur / max(1, total)) * 100))
+        self.canvas.set_loading(True, label or "Proyectando vistas...", pct)
         self._set_status(label)
 
     def _on_projection_done(self, req_id: int, new_views: Dict[str, ProjectedView], dims: tuple):
@@ -5593,6 +5868,7 @@ class MainWindow(QMainWindow):
         self.current_layout = layout_data
         self.assembly_layout = asm_layout
         self._main_cfg = cfg_main
+        self._capture_recent_thumbnail(layout_data, cfg_main)
         self._assembly_cfg = cfg_asm
         if asm_layout is None:
             self.active_sheet_kind = "main"
@@ -5943,7 +6219,11 @@ def main():
     import i18n_pt_extra
     try:
         with open(CONFIG_PATH, encoding="utf-8") as fh:
-            i18n_pt_extra.ACTIVE = (json.load(fh).get("app_settings", {}).get("language") == "pt")
+            _raw_lang = json.load(fh).get("app_settings", {}).get("language", "auto")
+            from i18n import normalize_lang as _norm_l
+            _eff_l = _norm_l(_raw_lang, default="en")
+            i18n_pt_extra.ACTIVE = (_eff_l == "pt")
+            i18n_pt_extra.ACTIVE_LANG = _eff_l
     except Exception:
         pass
     i18n_pt_extra.install_pt_hooks()  # antes da janela: as dicas são criadas junto com ela

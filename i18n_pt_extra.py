@@ -567,12 +567,40 @@ def _pt_strict(text):
     return text
 
 
-# Idioma pt ativo? O app atualiza ao iniciar (config.json) e ao trocar de idioma.
+# Idioma ativo? O app atualiza ao iniciar (config.json) e ao trocar de idioma.
 ACTIVE = False
+ACTIVE_LANG = "es"
 
 _SUF_MID = "\nClic medio (rueda): restaurar valor de fábrica"
 _RX_HOTKEY = re.compile(r"(.*) (\((?:Ctrl|Shift|Alt|F\d|Esc|Del|Supr)[^()]*\))", re.S)
 _RX_RESTORE = re.compile(r"Restaurar «(.*)»", re.S)
+
+
+def ui_translate(text, lang: Optional[str] = None):
+    """Multi-language translator for dynamic tooltips & dialogs (all 8 languages)."""
+    if not isinstance(text, str) or not text:
+        return text
+    lk = lang or ("pt" if ACTIVE else ACTIVE_LANG)
+    if lk == "es":
+        return text
+    if lk == "pt":
+        res_pt = pt_ui(text)
+        if res_pt != text:
+            return res_pt
+    from i18n_ui_full import translate_text
+    if text.endswith(_SUF_MID) and text != _SUF_MID.lstrip("\n"):
+        base_tr = ui_translate(text[: -len(_SUF_MID)], lk)
+        suf_tr = translate_text(_SUF_MID.lstrip("\n"), lk)
+        return f"{base_tr}\n{suf_tr}"
+    tr = translate_text(text, lk)
+    if tr != text:
+        return tr
+    m = _RX_HOTKEY.fullmatch(text)
+    if m:
+        base = translate_text(m.group(1), lk)
+        if base != m.group(1):
+            return f"{base} {m.group(2)}"
+    return text
 
 
 def pt_ui(text):
@@ -594,14 +622,15 @@ def pt_ui(text):
 
 
 def install_pt_hooks() -> None:
-    """Quando ACTIVE: QMessageBox (título/texto) e setToolTip passam pela tradução pt-BR.
-    shortcut: dicas já criadas não voltam ao espanhol se o idioma mudar com o app aberto; reabrir resolve."""
+    """Routes QMessageBox and QWidget.setToolTip through the active non-Spanish language."""
     from PySide6.QtWidgets import QMessageBox, QWidget
 
     def wrap_box(orig):
         def f(parent, title, text, *args, **kwargs):
-            if ACTIVE:
-                title, text = _pt_strict(title), _pt_strict(text)
+            lk = "pt" if ACTIVE else ACTIVE_LANG
+            if lk != "es":
+                title = ui_translate(title, lk)
+                text = ui_translate(text, lk)
             return orig(parent, title, text, *args, **kwargs)
         return staticmethod(f)
 
@@ -611,6 +640,7 @@ def install_pt_hooks() -> None:
     orig_tip = QWidget.setToolTip
 
     def set_tip(self, text):
-        orig_tip(self, pt_ui(text) if ACTIVE else text)
+        lk = "pt" if ACTIVE else ACTIVE_LANG
+        orig_tip(self, ui_translate(text, lk) if lk != "es" else text)
 
     QWidget.setToolTip = set_tip

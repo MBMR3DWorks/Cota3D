@@ -96,6 +96,60 @@ _RAW_TABLE: Dict[str, tuple] = {
     "Encabezado superior de mosaico": ("Top mosaic header", "Cabeçalho superior do mosaico", "Obere Mosaik-Kopfzeile", "En-tête supérieur de mosaïque", "Intestazione superiore mosaico", "顶部拼接页眉", "上部モザイクヘッダー"),
     "Cruces de registro (+) en mosaico": ("Mosaic registration crosses (+)", "Cruzes de registro (+) no mosaico", "Mosaik-Passermarken (+)", "Croix de repère (+) mosaïque", "Croci di registro (+) mosaico", "拼接套准十字 (+)", "モザイク位置合わせ十字 (+)"),
     "Indicar grilla (2×1) en rótulo": ("Show tile grid (2×1) in title block", "Mostrar grade (2×1) na legenda", "Raster (2×1) im Schriftfeld zeigen", "Afficher grille (2×1) dans cartouche", "Mostra griglia (2×1) nel cartiglio", "在标题栏显示拼接网格 (2×1)", "表題欄にタイル格子 (2×1) を表示"),
+    # ---- v2.0.0 Start Page / Quick Menu / Quick Explode / Help / Hotkeys / Compare / BOM (all 8 langs) ----
+    "← Volver a Inicio": ("← Back to Start Page", "← Voltar ao Início", "← Zur Startseite", "← Retour à l'accueil", "← Torna alla Home", "← 返回主页", "← ホームに戻る"),
+    "Abrir archivo / proyecto...": ("Open file / project...", "Abrir arquivo / projeto...", "Datei / Projekt öffnen...", "Ouvrir fichier / projet...", "Apri file / progetto...", "打开文件 / 项目...", "ファイル / プロジェクトを開く..."),
+    "Imprimir 1:1...": ("Print 1:1...", "Imprimir 1:1...", "1:1 drucken...", "Imprimer 1:1...", "Stampa 1:1...", "1:1 打印...", "1:1 印刷..."),
+    "Ajustes...": ("Settings...", "Configurações...", "Einstellungen...", "Paramètres...", "Impostazioni...", "设置...", "設定..."),
+    "Acerca de...": ("About...", "Sobre...", "Über...", "À propos...", "Informazioni...", "关于...", "バージョン情報..."),
+    "Explotar ▾": ("Explode ▾", "Explodir ▾", "Explodieren ▾", "Éclater ▾", "Esplodi ▾", "爆炸视图 ▾", "分解 ▾"),
+    "Vista Explotada": ("Exploded View", "Vista Explodida", "Explosionsansicht", "Vue éclatée", "Vista esplosa", "爆炸视图", "分解図"),
+    "Restaurar (100%)": ("Reset (100%)", "Restaurar (100%)", "Zurücksetzen (100%)", "Réinitialiser (100%)", "Ripristina (100%)", "重置 (100%)", "リセット (100%)"),
+    "Menú principal / Volver a Inicio": ("Main menu / Back to Start Page", "Menu principal / Voltar ao Início", "Hauptmenü / Zur Startseite", "Menu principal / Retour à l'accueil", "Menu principale / Torna alla Home", "主菜单 / 返回主页", "メインメニュー / ホームに戻る"),
+    "Control flotante rápido de Vista Explotada (activar, separación % y reset)": ("Quick floating Exploded View control (toggle, separation % & reset)", "Controle flutuante rápido de Vista Explodida", "Schnelle Explosionsansicht-Steuerung", "Contrôle flottant rapide de Vue éclatée", "Controllo rapido Vista esplosa", "爆炸视图快速浮动控制", "分解図クイックコントロール"),
+    "Ayuda y Acerca de Cota3D": ("Help & About Cota3D", "Ajuda e Sobre o Cota3D", "Hilfe & Über Cota3D", "Aide et À propos de Cota3D", "Aiuto e Informazioni su Cota3D", "帮助与关于 Cota3D", "ヘルプと Cota3D について"),
+    "Guía completa": ("Complete Guide", "Guia completo", "Vollständige Anleitung", "Guide complet", "Guida completa", "完整指南", "完全ガイド"),
+    "Controles y Atajos": ("Controls & Shortcuts", "Controles e Atalhos", "Steuerung & Kürzel", "Contrôles et Raccourcis", "Controlli e Scorciatoie", "控制与快捷键", "操作とショートカット"),
+    "Acerca de": ("About", "Sobre", "Über", "À propos", "Informazioni", "关于", "バージョン情報"),
+    "Cerrar": ("Close", "Fechar", "Schließen", "Fermer", "Chiudi", "关闭", "閉じる"),
+    "Categoría": ("Category", "Categoria", "Kategorie", "Catégorie", "Categoria", "分类", "カテゴリ"),
+    "Acción": ("Action", "Ação", "Aktion", "Action", "Azione", "操作", "操作"),
+    "Atajo": ("Shortcut", "Atalho", "Kürzel", "Raccourci", "Scorciatoia", "快捷键", "ショートカット"),
+    "Atajo actual": ("Current shortcut", "Atalho atual", "Aktuelles Kürzel", "Raccourci actuel", "Scorciatoia attuale", "当前快捷键", "現在のショートカット"),
+    "Fábrica": ("Default", "Padrão", "Standard", "Par défaut", "Predefinito", "默认", "既定"),
+    "Archivo": ("File", "Arquivo", "Datei", "Fichier", "File", "文件", "ファイル"),
+    "Pestañas y Comparar": ("Tabs & Compare", "Abas e Comparação", "Tabs & Vergleichen", "Onglets et Comparer", "Schede e Confronta", "标签与对比", "タブと比較"),
+    "Vista y Lienzo": ("View & Canvas", "Visualização e Tela", "Ansicht & Zeichenfläche", "Vue et Canevas", "Vista e Area disegno", "视图与画布", "表示とキャンバス"),
+    "Acotación": ("Dimensioning", "Cotagem", "Bemaßung", "Cotation", "Quotatura", "尺寸标注", "寸法記入"),
+    "Edición": ("Editing", "Edição", "Bearbeitung", "Édition", "Modifica", "编辑", "編集"),
+    "Interfaz": ("Interface", "Interface", "Oberfläche", "Interface", "Interfaccia", "界面", "インターフェース"),
+    "Pieza / Descripción": ("Part / Description", "Peça / Descrição", "Teil / Beschreibung", "Pièce / Description", "Parte / Descrizione", "零件 / 描述", "部品 / 説明"),
+    "Cant.": ("Qty.", "Qtd.", "Menge", "Qté", "Qtà", "数量", "数量"),
+    "Medida / Propiedad": ("Measurement / Property", "Medida / Propriedade", "Maß / Eigenschaft", "Mesure / Propriété", "Misura / Proprietà", "测量 / 属性", "測定 / プロパティ"),
+    "Pestaña A (Activa)": ("Tab A (Active)", "Aba A (Ativa)", "Tab A (Aktiv)", "Onglet A (Actif)", "Scheda A (Attiva)", "标签 A（当前）", "タブ A（アクティブ）"),
+    "Pestaña B (Comparada)": ("Tab B (Compared)", "Aba B (Comparada)", "Tab B (Verglichen)", "Onglet B (Comparé)", "Scheda B (Confrontata)", "标签 B（对比）", "タブ B（比較）"),
+    "Diferencia (B − A)": ("Difference (B − A)", "Diferença (B − A)", "Differenz (B − A)", "Différence (B − A)", "Differenza (B − A)", "差值 (B − A)", "差分 (B − A)"),
+    "COMPARATIVA DE DIMENSIONES Y COTAS": ("DIMENSIONS & MEASUREMENTS COMPARISON", "COMPARATIVO DE DIMENSÕES E COTAS", "ABMESSUNGS- & MASSVERGLEICH", "COMPARAISON DES DIMENSIONS ET COTES", "CONFRONTO DIMENSIONI E QUOTE", "尺寸与标注对比", "寸法・測定値の比較"),
+    "Filtrar atajo o acción (ej: zoom, comparar, pdf, Ctrl+P, pestaña)...": ("Filter shortcut or action (e.g. zoom, compare, pdf, Ctrl+P, tab)...", "Filtrar atalho ou ação (ex.: zoom, comparar, pdf, Ctrl+P, aba)...", "Kürzel oder Aktion filtern (z. B. Zoom, PDF, Strg+P)...", "Filtrer raccourci ou action (ex. zoom, comparer, pdf, Ctrl+P)...", "Filtra scorciatoia o azione (es. zoom, confronta, pdf, Ctrl+P)...", "筛选快捷键或操作（如 zoom、pdf、Ctrl+P）...", "ショートカットや操作を検索（例: zoom, pdf, Ctrl+P）..."),
+    "Clic medio (rueda): restaurar valor de fábrica": ("Middle-click (wheel): reset to factory default", "Clique do meio (roda): restaurar padrão de fábrica", "Mittelklick (Mausrad): auf Werkseinstellung zurücksetzen", "Clic milieu (molette) : réinitialiser par défaut", "Clic centrale (rotella): ripristina predefinito", "中键（滚轮）：恢复出厂默认", "中クリック（ホイール）：既定値にリセット"),
+    "↻ Buscar actualizaciones": ("↻ Check for updates", "↻ Buscar atualizações", "↻ Nach Updates suchen", "↻ Rechercher des mises à jour", "↻ Controlla aggiornamenti", "↻ 检查更新", "↻ アップデートを確認"),
+    "⚙ Personalizar atajos en Ajustes...": ("⚙ Customize shortcuts in Settings...", "⚙ Personalizar atalhos nas Configurações...", "⚙ Kürzel in Einstellungen anpassen...", "⚙ Personnaliser les raccourcis dans Paramètres...", "⚙ Personalizza scorciatoie in Impostazioni...", "⚙ 在设置中自定义快捷键...", "⚙ 設定でショートカットをカスタマイズ..."),
+    "⚙ Diagnóstico, Logs y Respaldo en Ajustes...": ("⚙ Diagnostics, Logs & Backup in Settings...", "⚙ Diagnóstico, Logs e Backup nas Configurações...", "⚙ Diagnose, Logs & Backup in Einstellungen...", "⚙ Diagnostic, Journaux et Sauvegarde...", "⚙ Diagnostica, Log e Backup...", "⚙ 诊断、日志与备份...", "⚙ 診断・ログ・バックアップ..."),
+    "Abrir modelo 3D o proyecto (.cota3d)": ("Open 3D model or project (.cota3d)", "Abrir modelo 3D ou projeto (.cota3d)", "3D-Modell oder Projekt öffnen (.cota3d)", "Ouvrir modèle 3D ou projet (.cota3d)", "Apri modello 3D o progetto (.cota3d)", "打开 3D 模型或项目 (.cota3d)", "3D モデルまたはプロジェクトを開く (.cota3d)"),
+    "Guardar proyecto (.cota3d)": ("Save project (.cota3d)", "Salvar projeto (.cota3d)", "Projekt speichern (.cota3d)", "Enregistrer le projet (.cota3d)", "Salva progetto (.cota3d)", "保存项目 (.cota3d)", "プロジェクトを保存 (.cota3d)"),
+    "Guardar proyecto como...": ("Save project as...", "Salvar projeto como...", "Projekt speichern unter...", "Enregistrer le projet sous...", "Salva progetto come...", "项目另存为...", "名前を付けてプロジェクトを保存..."),
+    "Imprimir plano 1:1": ("Print 1:1 blueprint", "Imprimir desenho 1:1", "1:1 Zeichnung drucken", "Imprimer le plan 1:1", "Stampa tavola 1:1", "打印 1:1 工程图", "1:1 図面を印刷"),
+    "Exportar PDF vectorial 1:1": ("Export 1:1 Vector PDF", "Exportar PDF vetorial 1:1", "1:1 Vektor-PDF exportieren", "Exporter PDF vectoriel 1:1", "Esporta PDF vettoriale 1:1", "导出 1:1 矢量 PDF", "1:1 ベクター PDF を出力"),
+    "Exportar PNG 300 DPI": ("Export 300 DPI PNG", "Exportar PNG 300 DPI", "PNG 300 DPI exportieren", "Exporter PNG 300 DPI", "Esporta PNG 300 DPI", "导出 300 DPI PNG", "300 DPI PNG を出力"),
+    "Exportar SVG (hoja actual)": ("Export SVG (current sheet)", "Exportar SVG (folha atual)", "SVG exportieren (aktuelles Blatt)", "Exporter SVG (feuille actuelle)", "Esporta SVG (foglio corrente)", "导出 SVG（当前页）", "SVG を出力（現在のシート）"),
+    "Exportar DXF 1:1 con capas (CAD/CNC)": ("Export 1:1 Layered DXF (CAD/CNC)", "Exportar DXF 1:1 com camadas (CAD/CNC)", "1:1 Ebenen-DXF exportieren (CAD/CNC)", "Exporter DXF 1:1 avec calques (CAD/CNC)", "Esporta DXF 1:1 a layer (CAD/CNC)", "导出 1:1 分层 DXF (CAD/CNC)", "1:1 レイヤー DXF を出力 (CAD/CNC)"),
+    "Buscar propiedad en el panel (Ctrl+F)": ("Search property in panel (Ctrl+F)", "Buscar propriedade no painel (Ctrl+F)", "Eigenschaft im Panel suchen (Strg+F)", "Rechercher une propriété (Ctrl+F)", "Cerca proprietà nel pannello (Ctrl+F)", "搜索属性面板 (Ctrl+F)", "プロパティを検索 (Ctrl+F)"),
+    "Restaurar todos los parámetros a valores de fábrica": ("Reset all parameters to factory defaults", "Restaurar todos os parâmetros ao padrão", "Alle Parameter auf Werkseinstellungen zurücksetzen", "Réinitialiser tous les paramètres par défaut", "Ripristina tutti i parametri predefiniti", "将所有参数恢复为出厂默认值", "すべてのパラメータを既定値に戻す"),
+    "Ocultar panel lateral (Ctrl+B)": ("Hide sidebar panel (Ctrl+B)", "Ocultar painel lateral (Ctrl+B)", "Seitenleiste ausblenden (Strg+B)", "Masquer le panneau latéral (Ctrl+B)", "Nascondi pannello laterale (Ctrl+B)", "隐藏侧边栏 (Ctrl+B)", "サイドパネルを隠す (Ctrl+B)"),
+    "Alternar entre vista Mosaico completo y Hoja individual": ("Toggle between full Mosaic and Single-Sheet view", "Alternar entre Mosaico completo e Folha única", "Zwischen Mosaik- und Einzelblattansicht wechseln", "Basculer entre vue Mosaïque et Feuille unique", "Alterna tra vista Mosaico e Foglio singolo", "在完整拼接视图与单页视图间切换", "モザイク表示と単一シート表示を切り替え"),
+    "Mostrar u ocultar el panel derecho de cotas manuales": ("Show or hide right Manual Dimensions panel", "Mostrar ou ocultar painel direito de cotas manuais", "Rechtes Panel für manuelle Maße ein-/ausblenden", "Afficher ou masquer le panneau des cotes manuelles", "Mostra o nascondi pannello quote manuali", "显示或隐藏右侧手动标注面板", "右側の手動寸法パネルを表示/非表示"),
+    "Nueva pestaña vacía (Ctrl+T)": ("New empty tab (Ctrl+T)", "Nova aba vazia (Ctrl+T)", "Neuer leerer Tab (Strg+T)", "Nouvel onglet vide (Ctrl+T)", "Nuova scheda vuota (Ctrl+T)", "新建空白标签页 (Ctrl+T)", "新しい空のタブ (Ctrl+T)"),
+    "Archivo no encontrado": ("File not found", "Arquivo não encontrado", "Datei nicht gefunden", "Fichier introuvable", "File non trovato", "找不到文件", "ファイルが見つかりません"),
     "Milímetros (mm)": ("Millimeters (mm)", "Milímetros (mm)", "Millimeter (mm)", "Millimètres (mm)", "Millimetri (mm)", "毫米 (mm)", "ミリメートル (mm)"),
     "Centímetros (cm)": ("Centimeters (cm)", "Centímetros (cm)", "Zentimeter (cm)", "Centimètres (cm)", "Centimetri (cm)", "厘米 (cm)", "センチメートル (cm)"),
     "Metros (m)": ("Meters (m)", "Metros (m)", "Meter (m)", "Mètres (m)", "Metri (m)", "米 (m)", "メートル (m)"),
@@ -396,3 +450,16 @@ def translate_widget_tree(root: object, lang: object) -> None:
                     src = cur
             if src:
                 it.setText(translate_text(str(src), lk))
+
+    # Live tooltip re-translation across all 8 languages
+    from PySide6.QtWidgets import QWidget as _QW
+    for w in root.findChildren(_QW):
+        tt = w.toolTip()
+        if not tt:
+            continue
+        src_tt = w.property("_i18n_tip_src")
+        if src_tt is None and _known(tt):
+            w.setProperty("_i18n_tip_src", tt)
+            src_tt = tt
+        if src_tt:
+            w.setToolTip(translate_text(str(src_tt), lk))

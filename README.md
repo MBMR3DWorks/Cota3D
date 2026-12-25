@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <em>🙏 Huge thank you to everyone on Reddit (<code>r/3DPrintingTools</code>, <code>r/hobbycnc</code>, <code>r/lasercutting</code>, <code>r/Bazzite</code>) and GitHub — including <code>@lucasaz</code>, <code>u/Grimmsland</code>, and <code>u/CfaxAttax</code> — whose PRs, bug reports, and feedback directly shaped v1.9.0!</em>
+  <em>🙏 Huge thank you to everyone on Reddit (<code>r/3DPrintingTools</code>, <code>r/hobbycnc</code>, <code>r/lasercutting</code>, <code>r/Bazzite</code>) and GitHub — including <code>@lucasaz</code>, <code>u/Grimmsland</code>, and <code>u/CfaxAttax</code> — whose PRs, bug reports, and feedback directly shaped v2.0.0!</em>
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.9.0-2f6feb?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-2.0.0-2f6feb?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20iOS%20Web-2b7a5b?style=flat-square" alt="Platforms" />
   <img src="https://img.shields.io/badge/3D%20Input-STEP%20%7C%20STL%20%7C%203MF%20%7C%20OBJ%20%7C%20GLB%20%7C%20KN5-4b5563?style=flat-square" alt="3D Input" />
   <img src="https://img.shields.io/badge/2D%20Export-DXF%20%7C%20PDF%201%3A1%20%7C%20SVG%20%7C%20PNG%20300DPI-0ea5e9?style=flat-square" alt="2D Export" />
@@ -50,11 +50,11 @@
   <a href="docs/Xbox360_Slim_RF_Pico_Case_FullAssembly_Blueprint_1to1.pdf">📄 Xbox 360 RF Case (Full Assembly + BOM)</a>
 </p>
 
-> **📱 Cota3D Lite v1.2.1 (Browser PWA for Android, iOS & PC + Signed Android `.apk`):** Want to test 1:1 blueprints right now with **zero installation**? Open **[Cota3D Lite in your browser](https://mbmr3dworks.github.io/Cota3D/lite/)** (works on Android, iPhone/iPad Safari & desktop browsers) or install the signed **[Cota3D_Lite_v1.2.1.apk (2.5 MB)](https://github.com/MBMR3DWorks/Cota3D/releases/download/v1.9.0/Cota3D_Lite_v1.2.1.apk)** on Android.
+> **📱 Cota3D Lite v1.2.1 (Browser PWA for Android, iOS & PC + Signed Android `.apk`):** Want to test 1:1 blueprints right now with **zero installation**? Open **[Cota3D Lite in your browser](https://mbmr3dworks.github.io/Cota3D/lite/)** (works on Android, iPhone/iPad Safari & desktop browsers) or install the signed **[Cota3D_Lite_v1.2.1.apk (2.5 MB)](https://github.com/MBMR3DWorks/Cota3D/releases/download/v2.0.0/Cota3D_Lite_v1.2.1.apk)** on Android.
 
 ### Cota3D Desktop vs. Cota3D Lite
 
-| Capability | 💻 Cota3D Desktop (`v1.9.0`) | 📱 Cota3D Lite (`v1.2.1` Web / Android / iOS) |
+| Capability | 💻 Cota3D Desktop (`v2.0.0`) | 📱 Cota3D Lite (`v1.2.1` Web / Android / iOS) |
 | :--- | :--- | :--- |
 | **Engine & Capacity** | Native OpenCASCADE + NumPy (large STEP assemblies & 900k+ tri meshes) | 100% in-browser WASM/JS (best for quick lightweight parts; limited by mobile browser RAM) |
 | **Hidden Lines & Views** | Exact analytical CAD HLR, 6 ortho views, Section `A-A`, Cavalier 45°, Move Views | Z-buffer hidden lines, Top/Front/Right/Left/Isometric |
@@ -98,7 +98,7 @@
 
 ## Key Features
 
-- **1:1 Clean Layered & Laser/CAM `.DXF` Export (`ezdxf`) (v1.5.0–v1.9.0):**
+- **1:1 Clean Layered & Laser/CAM `.DXF` Export (`ezdxf`) (v1.5.0–v2.0.0):**
   - Exports **DXF R2010** in exact millimeters (`$MEASUREMENT=1`, `$INSUNITS=4`) organized into 5 CAD layers: **`CONTORNOS`** (visible outlines), **`OCULTAS`** (dashed hidden edges), **`EJES`** (centerlines & trails), **`COTAS`** (dimensions & notes), and **`ROTULO`** (border, title block, balloons & BOM).
   - **Laser / CAM Geometry Optimization:** Automatically deduplicates overlapping edges, merges collinear micro-segments, and chains connected edges into clean closed **`LWPOLYLINE`** loops — plus a dedicated **`Laser / CAM DXF (outlines only 1:1)`** export mode for LightBurn/RDWorks.
   - Emits **exact analytical `CIRCLE`/`ARC` entities** on `.STEP`/`.IGES` CAD models and **coplanar fitted circles** on triangulated `.STL`/`.OBJ` meshes (without duplicate segmented polylines).
@@ -130,16 +130,16 @@
 
 ## Quick Download (No Python Required)
 
-Go to **[Releases](../../releases)** and download the latest build (`v1.9.0`) for your OS:
+Go to **[Releases](../../releases)** and download the latest build (`v2.0.0`) for your OS:
 
 | Platform | Package | Notes |
 | :--- | :--- | :--- |
-| **Windows x64 (Installer)** | `Instalar_Cota3D_v1.9.0.exe` | Standard Windows installer (no admin required) |
-| **Windows x64 (Portable)** | `Cota3D_v1.9.0_Portable_Win64.zip` | Unzip and run `Cota3D.exe` |
-| **Linux x86_64 (Flatpak)** | `Cota3D_v1.9.0_x86_64.flatpak` | Single-file bundle (`flatpak install --user Cota3D_v1.9.0_x86_64.flatpak`), ideal for **Bazzite** / SteamOS / Fedora |
-| **Linux x86_64 (Portable)** | `Cota3D_v1.9.0_Linux_x64.tar.gz` | Works on Debian, Ubuntu, **Bazzite**, Fedora, Arch; run `./instalar_icono.sh` for menu shortcut |
-| **macOS Apple Silicon** | `Cota3D_v1.9.0_macOS_AppleSilicon.dmg` | M1 / M2 / M3 / M4 — drag `Cota3D.app` to Applications |
-| **macOS Intel (x86_64)** | `Cota3D_v1.9.0_macOS_Intel.dmg` | Drag `Cota3D.app` to Applications |
+| **Windows x64 (Installer)** | `Instalar_Cota3D_v2.0.0.exe` | Standard Windows installer (no admin required) |
+| **Windows x64 (Portable)** | `Cota3D_v2.0.0_Portable_Win64.zip` | Unzip and run `Cota3D.exe` |
+| **Linux x86_64 (Flatpak)** | `Cota3D_v2.0.0_x86_64.flatpak` | Single-file bundle (`flatpak install --user Cota3D_v2.0.0_x86_64.flatpak`), ideal for **Bazzite** / SteamOS / Fedora |
+| **Linux x86_64 (Portable)** | `Cota3D_v2.0.0_Linux_x64.tar.gz` | Works on Debian, Ubuntu, **Bazzite**, Fedora, Arch; run `./instalar_icono.sh` for menu shortcut |
+| **macOS Apple Silicon** | `Cota3D_v2.0.0_macOS_AppleSilicon.dmg` | M1 / M2 / M3 / M4 — drag `Cota3D.app` to Applications |
+| **macOS Intel (x86_64)** | `Cota3D_v2.0.0_macOS_Intel.dmg` | Drag `Cota3D.app` to Applications |
 | **Android & iOS (Cota3D Lite)** | `Cota3D_Lite_v1.2.1.apk` | Signed 2.5 MB native Android APK with live auto-update (or open the **[Web PWA](https://mbmr3dworks.github.io/Cota3D/lite/)** on Android, iPhone/iPad & PC) |
 
 > **macOS note:** Because the app is not notarized with a paid Apple Developer certificate, on first launch use **Right-click → Open → Open**, or run `xattr -cr /Applications/Cota3D.app` in Terminal.

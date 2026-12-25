@@ -4,6 +4,26 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [2.0.0] - 2026-12-25
+
+### Added
+- **CAD Exchanger-Style Start Page (`home_view.py`, `app.py`):**
+  - New 3-column landing workspace with **Recent files** (cached 3D isometric thumbnails + drag & drop), 6 illustrated **Quick tutorials**, **4 built-in `.STEP` sample models** (`assets/samples/` — L-Bracket, 6-Hole PCD Flange, 45° Chamfer Block, and 3-Part Assembly with BOM), **Settings**, **About**, an expandable bottom-left MBMR web button, and a right-hand **Latest news / Changelog** feed.
+  - Closing the last open blueprint tab automatically returns cleanly to the Start Page (with status bar hidden on Home).
+- **Modernized & Unified Workspace UI (`theme.py`, `app.py`, `canvas.py`):**
+  - Unified Editor `DARK_QSS` palette to match the Start Page's deep navy-slate aesthetic (`#11161f`, `#161b24`, `#1a2230`, `#283347`) with rounded controls and translucent blue active-tool pills.
+  - Added a clean unified **`MBMR ▾`** top-left menu button (*Back to Start Page*, *Open*, *Save*, *Print*, *Settings*, *About*) and a floating **`Explode ▾`** popover right below the canvas toolbar.
+  - Added a sleek centered **frosted-glass loading overlay** (rotating spinner, file/stage status, rounded progress bar, `Esc` hint) that blocks accidental clicks and hides the empty drop-zone prompt while loading heavy 3D models or projecting views.
+
+### Fixed
+- **Full Deep Localization Across All 8 Languages (`i18n_ui_full.py`, `i18n_pt_extra.py` — reported by `u/LeborgneRemarkable` on `r/hobbycnc`):**
+  - Generalized the dynamic tooltip, dialog, Help/About, Shortcuts, Compare table, and BOM translator hooks across **English, Spanish, Portuguese, German, French, Italian, Chinese, and Japanese**, eliminating mixed Spanish text when running non-Spanish locales.
+- **Mosaic Empty-Row/Column Auto-Pruning & Corner Cross Spacing (`layout.py`, `renderer.py`):**
+  - Automatically prunes completely empty trailing mosaic rows/columns after manual view compaction with `Move Views` (e.g. shrinking `2×2` down to `2×1` when views fit) while keeping the title block clear.
+  - Spaced edge registration crosshairs (`20 mm` from corners) so they no longer cluster next to interior corner intersections in `2×2+` mosaics.
+
+---
+
 ## [1.9.0] - 2026-12-23
 
 ### Added

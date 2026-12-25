@@ -1154,24 +1154,26 @@ def _draw_registration_marks(
     p.setPen(QPen(cut_col, 0.10, Qt.DashLine))
 
     half_ov = overlap * 0.5
+    edge_off_y = min(20.0, dh * 0.22)
+    edge_off_x = min(20.0, dw * 0.22)
     cross_pts: List[QPointF] = []
 
     if tile.has_left:
         cx = dx + half_ov
         p.drawLine(QPointF(cx, dy), QPointF(cx, dy + dh))
-        cross_pts.extend([QPointF(cx, dy + 8.0), QPointF(cx, dy + dh - 8.0)])
+        cross_pts.extend([QPointF(cx, dy + edge_off_y), QPointF(cx, dy + dh - edge_off_y)])
     if tile.has_right:
         cx = dx + dw - half_ov
         p.drawLine(QPointF(cx, dy), QPointF(cx, dy + dh))
-        cross_pts.extend([QPointF(cx, dy + 8.0), QPointF(cx, dy + dh - 8.0)])
+        cross_pts.extend([QPointF(cx, dy + edge_off_y), QPointF(cx, dy + dh - edge_off_y)])
     if tile.has_top:
         cy = dy + half_ov
         p.drawLine(QPointF(dx, cy), QPointF(dx + dw, cy))
-        cross_pts.extend([QPointF(dx + 8.0, cy), QPointF(dx + dw - 8.0, cy)])
+        cross_pts.extend([QPointF(dx + edge_off_x, cy), QPointF(dx + dw - edge_off_x, cy)])
     if tile.has_bottom:
         cy = dy + dh - half_ov
         p.drawLine(QPointF(dx, cy), QPointF(dx + dw, cy))
-        cross_pts.extend([QPointF(dx + 8.0, cy), QPointF(dx + dw - 8.0, cy)])
+        cross_pts.extend([QPointF(dx + edge_off_x, cy), QPointF(dx + dw - edge_off_x, cy)])
 
     if tile.has_left and tile.has_top:
         cross_pts.append(QPointF(dx + half_ov, dy + half_ov))

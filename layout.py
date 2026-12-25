@@ -1176,6 +1176,83 @@ def compute_layout(
                 else:
                     layout_obj.invalidated_offsets.append(ok_key)
 
+        # Auto-prune completely empty trailing mosaic rows/columns after manual view compaction
+        if layout_obj.is_mosaic and layout_obj.placed_views:
+            rects = [view_clearance_rect(pv, config, config.custom_dims) for pv in layout_obj.placed_views]
+            used_x = max(r[2] for r in rects)
+            used_y = max(r[3] for r in rects)
+            if bom_rect is not None:
+                used_x = max(used_x, bom_rect[2])
+                used_y = max(used_y, bom_rect[3])
+
+            new_cols = cols
+            while new_cols > 1:
+                cand_w = draw_w if (new_cols - 1) == 1 else (new_cols - 2) * step_x + draw_w
+                if used_x + 2.0 <= cand_w:
+                    new_cols -= 1
+                else:
+                    break
+
+            new_rows = rows
+            while new_rows > 1:
+                cand_h = draw_h if (new_rows - 1) == 1 else (new_rows - 2) * step_y + draw_h
+                if used_y + 2.0 <= cand_h:
+                    new_rows -= 1
+                else:
+                    break
+
+            if new_cols < cols or new_rows < rows:
+                cand_is_mosaic = (new_cols > 1 or new_rows > 1)
+                cand_dw = mosaic_w if cand_is_mosaic else single_w
+                cand_dh = mosaic_h if cand_is_mosaic else single_h
+                cand_cw = cand_dw if new_cols == 1 else (new_cols - 1) * (cand_dw - config.overlap_mm) + cand_dw
+                cand_ch = cand_dh if new_rows == 1 else (new_rows - 1) * (cand_dh - config.overlap_mm) + cand_dh
+
+                can_shrink = True
+                if not cand_is_mosaic:
+                    if used_x + 1.0 > cand_cw or used_y + 1.0 > cand_ch:
+                        can_shrink = False
+                else:
+                    # Ensure bottom-right mosaic title block stays clear of all views
+                    tb_w_chk = min(185.0, cand_dw - (config.overlap_mm * 0.5 + 3.0 if new_cols > 1 else 0.0))
+                    tb_x0 = cand_cw - tb_w_chk - 2.0
+                    tb_y0 = cand_ch - title_h - 2.0
+                    for r0, r1, r2, r3 in rects:
+                        if r2 > tb_x0 and r3 > tb_y0:
+                            can_shrink = False
+                            break
+
+                if can_shrink:
+                    sx_n = cand_dw - config.overlap_mm
+                    sy_n = cand_dh - config.overlap_mm
+                    new_tiles: List[SheetTile] = []
+                    t_idx = 1
+                    for rr in range(new_rows):
+                        rl = chr(ord("A") + rr) if rr < 26 else f"R{rr+1}"
+                        for cc in range(new_cols):
+                            new_tiles.append(
+                                SheetTile(
+                                    col=cc,
+                                    row=rr,
+                                    code=f"{rl}{cc + 1}",
+                                    index=t_idx,
+                                    origin_x=cc * sx_n,
+                                    origin_y=rr * sy_n,
+                                    has_left=(cc > 0),
+                                    has_right=(cc < new_cols - 1),
+                                    has_top=(rr > 0),
+                                    has_bottom=(rr < new_rows - 1),
+                                )
+                            )
+                            t_idx += 1
+                    layout_obj.cols = new_cols
+                    layout_obj.rows = new_rows
+                    layout_obj.draw_w = cand_dw
+                    layout_obj.draw_h = cand_dh
+                    layout_obj.canvas_w = cand_cw
+                    layout_obj.canvas_h = cand_ch
+                    layout_obj.tiles = new_tiles
+
     return layout_obj
 
 
