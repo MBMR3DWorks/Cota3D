@@ -295,6 +295,41 @@ class TitleBlockDialog(QDialog):
         self.ed_material.setPlaceholderText("Ej: PLA / PETG / Acero / Calif.")
         form.addRow("Material / Obs. / Calif.:", self.ed_material)
 
+        self.cmb_gen_tol = QComboBox()
+        self.cmb_gen_tol.setEditable(True)
+        self.cmb_gen_tol.addItems([
+            "",
+            "ISO 2768-m",
+            "ISO 2768-f",
+            "ISO 2768-c",
+            "IRAM 4513",
+            "ASME Y14.5",
+        ])
+        self.cmb_gen_tol.setCurrentText(getattr(tb, "general_tolerance", "") or "")
+        form.addRow("Tolerancia general:", self.cmb_gen_tol)
+
+        self._density_presets = [
+            ("No mostrar", 0.0),
+            ("PLA (1.24 g/cm³)", 1.24),
+            ("PETG (1.27 g/cm³)", 1.27),
+            ("ABS (1.04 g/cm³)", 1.04),
+            ("Aluminio 6061 (2.70 g/cm³)", 2.70),
+            ("Acero 1045 (7.85 g/cm³)", 7.85),
+            ("Acero Inox 304 (8.00 g/cm³)", 8.00),
+            ("Latón (8.50 g/cm³)", 8.50),
+        ]
+        self.cmb_density = QComboBox()
+        for lbl_d, _val_d in self._density_presets:
+            self.cmb_density.addItem(lbl_d)
+        cur_d = float(getattr(tb, "material_density", 0.0) or 0.0)
+        best_di = 0
+        for di, (_, vd) in enumerate(self._density_presets):
+            if abs(vd - cur_d) < 0.02:
+                best_di = di
+                break
+        self.cmb_density.setCurrentIndex(best_di)
+        form.addRow("Masa estimada (material):", self.cmb_density)
+
         date_row = QWidget()
         date_lay = QHBoxLayout(date_row)
         date_lay.setContentsMargins(0, 0, 0, 0)
@@ -354,6 +389,8 @@ class TitleBlockDialog(QDialog):
             reviewer=self.ed_reviewer.text(),
             material=self.ed_material.text(),
             date_str="" if self.chk_date_auto.isChecked() else self.dt_date.date().toString("dd/MM/yyyy"),
+            general_tolerance=self.cmb_gen_tol.currentText().strip(),
+            material_density=self._density_presets[max(0, self.cmb_density.currentIndex())][1],
         )
 
 

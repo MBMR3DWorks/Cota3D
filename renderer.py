@@ -1347,15 +1347,8 @@ def _draw_radial_dim(
         ty = my - math.cos(rad) * txt_off
         p.translate(tx, ty)
         p.rotate(angle_deg)
-        _draw_text_mm(
-            p, 0.0, 0.0, txt,
-            mm_height=cfg.dim_text_mm,
-            color=color,
-            bold=True,
-            align=Qt.AlignHCenter | Qt.AlignVCenter,
-            box_w=54.0,
-            box_h=cfg.dim_text_mm * 2.2,
-        )
+        tol = (getattr(cd, "tolerance", "") or "").strip()
+        _draw_dim_label_with_tol(p, 0.0, 0.0, txt, tol, cfg.dim_text_mm, color, box_w=54.0)
     else:
         ext_dist = max(dist_c, r + aw * 1.8)
         ex, ey = cx + ux * ext_dist, cy + uy * ext_dist
@@ -1367,22 +1360,16 @@ def _draw_radial_dim(
             p.drawLine(QPointF(rx1, ry1), QPointF(ex, ey))
             _draw_filled_arrow(p, rx1, ry1, ux, uy, aw, ah, color)
 
+        tol = (getattr(cd, "tolerance", "") or "").strip()
+        extra_chars = (max(len(s) for s in tol.split("/")) + 1) if "/" in tol else (len(tol) + 1 if tol else 0)
         h_dir = 1.0 if ux >= -0.05 else -1.0
-        shelf_len = max(9.0, len(txt) * cfg.dim_text_mm * 0.66 + 2.5)
+        shelf_len = max(9.0, (len(txt) + extra_chars * 0.85) * cfg.dim_text_mm * 0.66 + 3.0)
         sx_end = ex + h_dir * shelf_len
         p.drawLine(QPointF(ex, ey), QPointF(sx_end, ey))
 
         tx = (ex + sx_end) * 0.5
-        ty = ey - cfg.dim_text_mm * 0.78
-        _draw_text_mm(
-            p, tx, ty, txt,
-            mm_height=cfg.dim_text_mm,
-            color=color,
-            bold=True,
-            align=Qt.AlignHCenter | Qt.AlignVCenter,
-            box_w=shelf_len + 8.0,
-            box_h=cfg.dim_text_mm * 2.2,
-        )
+        ty = ey - cfg.dim_text_mm * 0.84
+        _draw_dim_label_with_tol(p, tx, ty, txt, tol, cfg.dim_text_mm, color, box_w=shelf_len + 8.0)
     p.restore()
 
 
@@ -1546,20 +1533,201 @@ def _draw_note_dim(
     p.restore()
 
 
-def _draw_custom_dim(
+def _draw_dim_label_with_tol(
+    p: QPainter,
+    x: float,
+    y: float,
+    base_txt: str,
+    tol_str: str,
+    mm_height: float,
+    color: QColor,
+    box_w: float = 64.0,
+) -> None:
+    """Draw dimension text with optional symmetric (±0.10), fit (H7), or stacked asymmetric (+0.05/-0.02) tolerance."""
+    tol = (tol_str or "").strip()
+    if not tol:
+        _draw_text_mm(p, x, y, base_txt, mm_height=mm_height, color=color, bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=box_w, box_h=mm_height * 2.2)
+        return
+    if "/" in tol:
+        parts = [s.strip() for s in tol.split("/", 1)]
+        up_t, lo_t = parts[0], parts[1]
+        sub_h = max(1.4, mm_height * 0.62)
+        est_base_w = len(base_txt) * mm_height * 0.56
+        est_tol_w = max(len(up_t), len(lo_t)) * sub_h * 0.62 + 1.2
+        bx = x - est_tol_w * 0.5
+        tx = bx + est_base_w * 0.5 + 0.8
+        _draw_text_mm(p, bx, y, base_txt, mm_height=mm_height, color=color, bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=box_w, box_h=mm_height * 2.0)
+        _draw_text_mm(p, tx, y - mm_height * 0.34, up_t, mm_height=sub_h, color=color, bold=True, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=24.0, box_h=sub_h * 1.5)
+        _draw_text_mm(p, tx, y + mm_height * 0.34, lo_t, mm_height=sub_h, color=color, bold=True, align=Qt.AlignLeft | Qt.AlignVCenter, box_w=24.0, box_h=sub_h * 1.5)
+    else:
+        full_txt = f"{base_txt} {tol}"
+        _draw_text_mm(p, x, y, full_txt, mm_height=mm_height, color=color, bold=True, align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=box_w + 18.0, box_h=mm_height * 2.2)
+
+
+def _draw_roughness_dim(
     p: QPainter,
     cd: CustomDimension,
     cfg: BlueprintConfig,
     color: QColor,
 ) -> None:
-    """Draw a CAD-style linear, diameter (Ø), radius (R), angular (∠), or leader note dimension."""
+    """Draw official ISO 1302 / IRAM 4517 surface roughness symbol (Ra checkmark-bar) at (x1,y1) -> (x2,y2)."""
+    tx, ty = float(cd.x1), float(cd.y1)
+    ex, ey = float(cd.x2), float(cd.y2)
+    txt = cd.label.strip() or "Ra 1.6"
+
+    p.save()
+    pen = QPen(color, max(0.20, cfg.dim_width_mm))
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+
+    # Leader from surface point (tx, ty) to elbow (ex, ey), then clean horizontal landing shelf
+    h_dir = 1.0 if (ex - tx) >= -0.05 else -1.0
+    dist_l = math.hypot(ex - tx, ey - ty)
+    if dist_l > 1.2:
+        p.drawLine(QPointF(tx, ty), QPointF(ex, ey))
+        _draw_filled_arrow(p, tx, ty, (ex - tx) / dist_l, (ey - ty) / dist_l, 1.8, 0.45, color)
+
+    # ISO 1302 checkmark (60° V: left short leg h1, right tall leg h2, horizontal top bar)
+    h1 = max(2.6, cfg.dim_text_mm * 1.12)
+    h2 = h1 * 1.95
+    dx1 = h1 * 0.577
+    dx2 = h2 * 0.577
+    top_bar = max(8.5, len(txt) * cfg.dim_text_mm * 0.62 + 2.5)
+    total_sym_w = dx1 + dx2 + top_bar + 2.5
+
+    # Horizontal landing shelf extending cleanly away from leader so arrow NEVER crosses symbol/text
+    shelf_end_x = ex + h_dir * total_sym_w
+    p.drawLine(QPointF(ex, ey), QPointF(shelf_end_x, ey))
+
+    # Seat checkmark tip cleanly on the landing shelf
+    sym_x = (ex + dx1 + 1.8) if h_dir > 0 else (shelf_end_x + dx1 + 1.2)
+    p_left = QPointF(sym_x - dx1, ey - h1)
+    p_tip = QPointF(sym_x, ey)
+    p_top = QPointF(sym_x + dx2, ey - h2)
+    p_end = QPointF(sym_x + dx2 + top_bar, ey - h2)
+
+    p.drawLine(p_left, p_tip)
+    p.drawLine(p_tip, p_top)
+    p.drawLine(p_left, QPointF(sym_x + dx1, ey - h1))
+    p.drawLine(p_top, p_end)
+
+    _draw_text_mm(
+        p,
+        sym_x + dx2 + top_bar * 0.5,
+        ey - h2 - cfg.dim_text_mm * 0.72,
+        txt,
+        mm_height=cfg.dim_text_mm * 0.92,
+        color=color,
+        bold=True,
+        align=Qt.AlignHCenter | Qt.AlignVCenter,
+        box_w=top_bar + 4.0,
+        box_h=cfg.dim_text_mm * 1.8,
+    )
+    p.restore()
+
+
+def _draw_detail_view(
+    p: QPainter,
+    cd: CustomDimension,
+    cfg: BlueprintConfig,
+    theme: Dict[str, QColor],
+    layout: Optional[BlueprintLayout],
+) -> None:
+    """Draw circular Detail View (DETALLE A (2:1)): source dashed circle + vector-clipped zoomed circle."""
+    if layout is None:
+        return
+    sx, sy = float(cd.x1), float(cd.y1)
+    dx, dy = float(cd.x2), float(cd.y2)
+    r_src = max(3.5, float(getattr(cd, "radius_mm", 0.0) or 10.0))
+    zoom_k = max(1.25, min(6.0, float(getattr(cd, "detail_scale", 2.0) or 2.0)))
+    r_dst = r_src * zoom_k
+    tag_letter = (cd.label.strip()[:3] or "A").upper()
+
+    p.save()
+    col = theme["dim"]
+    # 1) Source callout circle (thin dash-dot) + letter tag
+    pen_src = QPen(col, max(0.18, cfg.dim_width_mm * 0.85), Qt.DashDotLine)
+    p.setPen(pen_src)
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(QPointF(sx, sy), r_src, r_src)
+    _draw_text_mm(
+        p, sx + r_src * 0.85 + 2.5, sy - r_src * 0.85 - 1.5,
+        tag_letter, mm_height=cfg.dim_text_mm * 1.05, color=col, bold=True,
+        align=Qt.AlignCenter, box_w=12.0, box_h=cfg.dim_text_mm * 1.8,
+    )
+
+    # 2) Destination circular magnified viewport (exact vector re-render clipped to circle!)
+    clip_path = QPainterPath()
+    clip_path.addEllipse(QPointF(dx, dy), r_dst, r_dst)
+    p.save()
+    p.setBrush(theme["bg"])
+    p.setPen(Qt.NoPen)
+    p.drawPath(clip_path)
+    p.setClipPath(clip_path)
+
+    # Transform so source point (sx, sy) maps to (dx, dy) at zoom_k magnification
+    p.translate(dx, dy)
+    p.scale(zoom_k, zoom_k)
+    p.translate(-sx, -sy)
+    for pv in layout.placed_views:
+        # Only re-render views whose bounding box intersects the source circle
+        if (pv.x - r_src <= sx <= pv.x + pv.w + r_src) and (pv.y - r_src <= sy <= pv.y + pv.h + r_src):
+            v = pv.view
+            prebuild_view_paths(v)
+            p.save()
+            p.translate(pv.x, pv.y)
+            p.scale(pv.scale, pv.scale)
+            if cfg.show_hidden and v._cached_hid_path is not None:
+                hp = QPen(theme["hidden"], max(0.10, cfg.hid_width_mm / max(pv.scale * zoom_k, 1e-4)), Qt.DashLine)
+                hp.setCosmetic(False)
+                p.setPen(hp)
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(v._cached_hid_path)
+            if v._cached_vis_path is not None:
+                vp = QPen(theme["visible"], max(0.14, cfg.vis_width_mm / max(pv.scale * zoom_k, 1e-4)), Qt.SolidLine)
+                vp.setJoinStyle(Qt.RoundJoin)
+                vp.setCapStyle(Qt.RoundCap)
+                p.setPen(vp)
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(v._cached_vis_path)
+            p.restore()
+    p.restore()
+
+    # 3) Outer detail border circle + title
+    p.setPen(QPen(theme["border"], max(0.28, cfg.vis_width_mm * 0.85), Qt.DashLine))
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(QPointF(dx, dy), r_dst, r_dst)
+
+    lang = getattr(cfg, "lang", "es")
+    det_word = {"en": "DETAIL", "de": "DETAIL", "fr": "DÉTAIL", "it": "DETTAGLIO", "pt": "DETALHE", "zh": "局部放大", "ja": "詳細"}.get(lang, "DETALLE")
+    sc_lbl = f"{zoom_k:g}:1"
+    _draw_text_mm(
+        p, dx, dy + r_dst + cfg.dim_text_mm * 1.45,
+        f"{det_word} {tag_letter} ({sc_lbl})",
+        mm_height=cfg.dim_text_mm * 0.95, color=theme["text"], bold=True,
+        align=Qt.AlignHCenter | Qt.AlignVCenter, box_w=r_dst * 2.4 + 20.0, box_h=cfg.dim_text_mm * 2.0,
+    )
+    p.restore()
+
+
+def _draw_custom_dim(
+    p: QPainter,
+    cd: CustomDimension,
+    cfg: BlueprintConfig,
+    color: QColor,
+    theme: Optional[Dict[str, QColor]] = None,
+    layout: Optional[BlueprintLayout] = None,
+) -> None:
+    """Draw a CAD-style linear, Ø, R, ∠, PCD, leader note, Ra roughness, or Detail View annotation."""
     if not cd.visible:
         return
     global _ACTIVE_BLUEPRINT_FONT_PREF
     prev_fp = _ACTIVE_BLUEPRINT_FONT_PREF
     _ACTIVE_BLUEPRINT_FONT_PREF = getattr(cfg, "blueprint_font", "tecnico") or "tecnico"
     try:
-        _draw_custom_dim_inner(p, cd, cfg, color)
+        _draw_custom_dim_inner(p, cd, cfg, color, theme=theme, layout=layout)
     finally:
         _ACTIVE_BLUEPRINT_FONT_PREF = prev_fp
 
@@ -1613,21 +1781,13 @@ def _draw_pcd_dim(
         base_txt = format_dim_value(cd.dist_mm, u, "PCD Ø ", decimals=dec)
         txt = f"{base_txt} ({n_holes}×)" if n_holes >= 2 else base_txt
 
+    tol = (getattr(cd, "tolerance", "") or "").strip()
+    extra_chars = (max(len(s) for s in tol.split("/")) + 1) if "/" in tol else (len(tol) + 1 if tol else 0)
     h_dir = 1.0 if ux >= -0.05 else -1.0
-    shelf_len = max(12.0, len(txt) * cfg.dim_text_mm * 0.64 + 3.0)
+    shelf_len = max(12.0, (len(txt) + extra_chars * 0.85) * cfg.dim_text_mm * 0.64 + 3.5)
     sx, sy = ex + h_dir * shelf_len, ey
     p.drawLine(QPointF(ex, ey), QPointF(sx, sy))
-    _draw_text_mm(
-        p,
-        (ex + sx) * 0.5,
-        ey - cfg.dim_text_mm * 0.78,
-        txt,
-        mm_height=cfg.dim_text_mm,
-        color=color,
-        bold=True,
-        align=Qt.AlignHCenter | Qt.AlignVCenter,
-        box_w=shelf_len + 4.0,
-    )
+    _draw_dim_label_with_tol(p, (ex + sx) * 0.5, ey - cfg.dim_text_mm * 0.84, txt, tol, cfg.dim_text_mm, color, box_w=shelf_len + 4.0)
     p.restore()
 
 
@@ -1636,6 +1796,8 @@ def _draw_custom_dim_inner(
     cd: CustomDimension,
     cfg: BlueprintConfig,
     color: QColor,
+    theme: Optional[Dict[str, QColor]] = None,
+    layout: Optional[BlueprintLayout] = None,
 ) -> None:
     k = getattr(cd, "kind", "linear")
     if k in ("diameter", "radius"):
@@ -1649,6 +1811,12 @@ def _draw_custom_dim_inner(
         return
     if k == "note":
         _draw_note_dim(p, cd, cfg, color)
+        return
+    if k == "roughness":
+        _draw_roughness_dim(p, cd, cfg, color)
+        return
+    if k == "detail":
+        _draw_detail_view(p, cd, cfg, theme or THEMES["white"], layout)
         return
     dx = cd.x2 - cd.x1
     dy = cd.y2 - cd.y1
@@ -1716,18 +1884,8 @@ def _draw_custom_dim_inner(
     p.rotate(angle_deg)
     u = getattr(cd, "unit", "") or cfg.dim_unit
     txt = cd.label.strip() if cd.label.strip() else format_dim_value(cd.dist_mm, u, decimals=getattr(cfg, "dim_decimals", 2))
-    _draw_text_mm(
-        p,
-        0.0,
-        0.0,
-        txt,
-        mm_height=cfg.dim_text_mm,
-        color=color,
-        bold=True,
-        align=Qt.AlignHCenter | Qt.AlignVCenter,
-        box_w=64.0,
-        box_h=cfg.dim_text_mm * 2.2,
-    )
+    tol = getattr(cd, "tolerance", "") or ""
+    _draw_dim_label_with_tol(p, 0.0, 0.0, txt, tol, cfg.dim_text_mm, color, box_w=64.0)
     p.restore()
 
 
@@ -1909,7 +2067,19 @@ def _draw_title_block_iram(
     lam_col = theme["cal"] if (total_sheets > 1 and show_grid_in_title) else theme["text"]
     _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 0.5, lam_txt, 2.1, lam_col, bold=True, box_w=r_w)
     _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 1.5, f"{tr['reviewer']}: {tb.reviewer.strip()}", 2.0, theme["text"], box_w=r_w)
-    _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 2.5, f"{tr['material']}: {tb.material.strip()}", 2.0, theme["text"], box_w=r_w)
+    mat_str = tb.material.strip()
+    gen_tol = getattr(tb, "general_tolerance", "").strip()
+    dens = float(getattr(tb, "material_density", 0.0) or 0.0)
+    vol_cm3 = float(getattr(cfg, "model_volume_cm3", 0.0) or 0.0)
+    extras = []
+    if mat_str:
+        extras.append(mat_str)
+    if gen_tol:
+        extras.append(gen_tol)
+    if dens > 0.0 and vol_cm3 > 0.0:
+        mass_g = vol_cm3 * dens
+        extras.append(f"~{mass_g:.1f} g" if mass_g < 1000.0 else f"~{mass_g / 1000.0:.2f} kg")
+    _draw_text_mm(p, c2 + 2.0, y_mid + row_h * 2.5, f"{tr['material']}: {' • '.join(extras)}", 2.0, theme["text"], box_w=r_w)
 
 
 def _draw_title_block_rect(
@@ -1995,7 +2165,7 @@ def _render_sheet_inner(
     for pv in layout.placed_views:
         _draw_placed_view(p, pv, cfg, theme, layout=layout)
     for cd in cfg.custom_dims:
-        _draw_custom_dim(p, cd, cfg, theme["dim"])
+        _draw_custom_dim(p, cd, cfg, theme["dim"], theme=theme, layout=layout)
     p.restore()
 
     # 2c) Calibration bar & BOM table: ONLY ONCE, top-left of A1
@@ -2028,7 +2198,53 @@ def _render_sheet_inner(
 
     p.restore()
 
-    # 3) Technical Frame
+    # 3) Technical Frame (+ optional ISO 5457 / IRAM 4504 5 mm reference zones, centering marks & orientation arrow)
+    if getattr(cfg, "show_iso_frame", False) and not is_mosaic:
+        band = 5.0
+        fx, fy = dx - band, dy - band
+        fw, fh = dw + 2.0 * band, dh + layout.title_h + 2.0 * band
+        p.setPen(QPen(theme["border"], 0.25))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(QRectF(fx, fy, fw, fh))
+
+        # Horizontal & vertical zone divisions (even count: 2, 4, 6, 8 based on sheet size)
+        n_cols_z = max(2, min(8, 2 * max(1, int(round(dw / 110.0)))))
+        n_rows_z = max(2, min(8, 2 * max(1, int(round((dh + layout.title_h) / 110.0)))))
+        z_cw = dw / n_cols_z
+        z_rh = (dh + layout.title_h) / n_rows_z
+        for i in range(n_cols_z):
+            x0 = dx + i * z_cw
+            if i > 0:
+                p.drawLine(QPointF(x0, fy), QPointF(x0, dy))
+                p.drawLine(QPointF(x0, dy + dh + layout.title_h), QPointF(x0, fy + fh))
+            lbl_num = str(i + 1)
+            _draw_text_mm(p, x0 + z_cw * 0.5, fy + band * 0.5, lbl_num, 2.2, theme["text"], bold=True, align=Qt.AlignCenter, box_w=z_cw, box_h=band)
+            _draw_text_mm(p, x0 + z_cw * 0.5, fy + fh - band * 0.5, lbl_num, 2.2, theme["text"], bold=True, align=Qt.AlignCenter, box_w=z_cw, box_h=band)
+        for j in range(n_rows_z):
+            y0 = dy + j * z_rh
+            if j > 0:
+                p.drawLine(QPointF(fx, y0), QPointF(dx, y0))
+                p.drawLine(QPointF(dx + dw, y0), QPointF(fx + fw, y0))
+            lbl_let = chr(ord("A") + j)
+            _draw_text_mm(p, fx + band * 0.5, y0 + z_rh * 0.5, lbl_let, 2.2, theme["text"], bold=True, align=Qt.AlignCenter, box_w=band, box_h=z_rh)
+            _draw_text_mm(p, fx + fw - band * 0.5, y0 + z_rh * 0.5, lbl_let, 2.2, theme["text"], bold=True, align=Qt.AlignCenter, box_w=band, box_h=z_rh)
+
+        # 4 official IRAM 4504 / ISO 5457 centering marks (0.5 mm wide, +5 mm inward)
+        mid_x = dx + dw * 0.5
+        mid_y = dy + (dh + layout.title_h) * 0.5
+        p.setPen(QPen(theme["border"], 0.50))
+        p.drawLine(QPointF(mid_x, fy), QPointF(mid_x, dy + 5.0))
+        p.drawLine(QPointF(mid_x, fy + fh), QPointF(mid_x, dy + dh + layout.title_h - 5.0))
+        p.drawLine(QPointF(fx, mid_y), QPointF(dx + 5.0, mid_y))
+        p.drawLine(QPointF(fx + fw, mid_y), QPointF(dx + dw - 5.0, mid_y))
+
+        # Bottom orientation arrow (▼ 6 mm equilateral triangle pointing down/toward draftsman)
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme["border"])
+        ay = dy + dh + layout.title_h
+        tri = QPolygonF([QPointF(mid_x - 3.0, ay), QPointF(mid_x + 3.0, ay), QPointF(mid_x, ay + 4.5)])
+        p.drawPolygon(tri)
+
     p.setPen(QPen(theme["border"], 0.45))
     p.setBrush(Qt.NoBrush)
     if not is_mosaic:

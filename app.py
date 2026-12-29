@@ -944,6 +944,8 @@ class MainWindow(QMainWindow):
             "show_mosaic_header": self.chk_mosaic_header.isChecked(),
             "show_mosaic_crosses": self.chk_mosaic_crosses.isChecked(),
             "show_mosaic_grid_in_title": self.chk_mosaic_grid_title.isChecked(),
+            "show_iso_frame": self.chk_iso_frame.isChecked(),
+            "binding_margin": self.chk_binding_margin.isChecked(),
             "overlap": float(self.spn_overlap.value()),
             "gap": float(self.spn_gap.value()),
             "cal_x": float(self.spn_cal_x.value()),
@@ -986,6 +988,7 @@ class MainWindow(QMainWindow):
             *self.chk_views.values(),
             self.cmb_standard, self.cmb_scale, self.cmb_paper, self.cmb_orient,
             self.chk_autotile, self.chk_mosaic_header, self.chk_mosaic_crosses, self.chk_mosaic_grid_title,
+            self.chk_iso_frame, self.chk_binding_margin,
             self.spn_overlap, self.spn_gap,
             self.chk_section, self.cmb_sec_axis, self.sld_sec_pos, self.spn_sec_pct, self.spn_sec_mm,
             self.chk_exploded, self.chk_exp_separate, self.cmb_exp_mode, self.cmb_exp_view, self.spn_exp_pct, self.sld_exp_pct,
@@ -1015,6 +1018,8 @@ class MainWindow(QMainWindow):
             self.chk_mosaic_header.setChecked(bool(prefs.get("show_mosaic_header", True)))
             self.chk_mosaic_crosses.setChecked(bool(prefs.get("show_mosaic_crosses", True)))
             self.chk_mosaic_grid_title.setChecked(bool(prefs.get("show_mosaic_grid_in_title", True)))
+            self.chk_iso_frame.setChecked(bool(prefs.get("show_iso_frame", False)))
+            self.chk_binding_margin.setChecked(bool(prefs.get("binding_margin", False)))
             self.spn_overlap.setValue(float(prefs.get("overlap", 10.0)))
             self.spn_gap.setValue(float(prefs.get("gap", 18.0)))
             self.chk_section.setChecked(bool(prefs.get("sec_active", False)))
@@ -1810,6 +1815,24 @@ class MainWindow(QMainWindow):
             "page", lay_page, 11, 0, 2, self.chk_mosaic_grid_title,
             "show_mosaic_grid_in_title", "Indicar grilla (2×1) en rótulo", FACTORY_PREFS["show_mosaic_grid_in_title"],
         )
+
+        self.chk_iso_frame = QCheckBox("Marco con coordenadas (ISO 5457 / IRAM 4504)")
+        self.chk_iso_frame.setChecked(False)
+        self.chk_iso_frame.setToolTip("Dibuja la banda perimetral de 5 mm con zonas alfanuméricas (A–D / 1–6), 4 señales de centrado y flecha de orientación.")
+        self.chk_iso_frame.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_check_param(
+            "page", lay_page, 12, 0, 2, self.chk_iso_frame,
+            "show_iso_frame", "Marco con coordenadas (ISO 5457)", FACTORY_PREFS["show_iso_frame"],
+        )
+
+        self.chk_binding_margin = QCheckBox("Margen de archivado (25 mm izq.)")
+        self.chk_binding_margin.setChecked(False)
+        self.chk_binding_margin.setToolTip("Aplica el margen izquierdo oficial de 25 mm (IRAM 4504) para perforar y encarpetar el plano.")
+        self.chk_binding_margin.stateChanged.connect(lambda _=0: self._rebuild_layout_only())
+        self._bind_check_param(
+            "page", lay_page, 13, 0, 2, self.chk_binding_margin,
+            "binding_margin", "Margen de archivado (25 mm izq.)", FACTORY_PREFS["binding_margin"],
+        )
         sec_page.content_layout.addLayout(lay_page)
 
         # 6) Title Block IRAM 4508 (Collapsible)
@@ -2207,6 +2230,22 @@ class MainWindow(QMainWindow):
         self.btn_note.toggled.connect(self._on_note_toggled)
         nav_bar.addWidget(self.btn_note)
 
+        self.btn_roughness = QPushButton("Ra")
+        self.btn_roughness.setObjectName("flatBtn")
+        self.btn_roughness.setCheckable(True)
+        self.btn_roughness.setChecked(False)
+        self.btn_roughness.setToolTip("Símbolo de rugosidad superficial (ISO 1302 / IRAM 4517): Clic 1 = superficie, Clic 2 = ubicar símbolo Ra")
+        self.btn_roughness.toggled.connect(self._on_roughness_toggled)
+        nav_bar.addWidget(self.btn_roughness)
+
+        self.btn_detail = QPushButton("Detalle")
+        self.btn_detail.setObjectName("flatBtn")
+        self.btn_detail.setCheckable(True)
+        self.btn_detail.setChecked(False)
+        self.btn_detail.setToolTip("Vista de Detalle circular (2:1): Clic 1 = centro, Clic 2 = radio de zona, Clic 3 = ubicar círculo ampliado")
+        self.btn_detail.toggled.connect(self._on_detail_toggled)
+        nav_bar.addWidget(self.btn_detail)
+
         self.btn_move_views = QPushButton("Mover vistas")
         self.btn_move_views.setObjectName("flatBtn")
         self.btn_move_views.setCheckable(True)
@@ -2429,12 +2468,16 @@ class MainWindow(QMainWindow):
         row_cbtns = QHBoxLayout()
         btn_edit_c = QPushButton("Editar texto")
         btn_edit_c.clicked.connect(self._on_edit_selected_cota)
+        btn_tol_c = QPushButton("Tolerancia (±)...")
+        btn_tol_c.setToolTip("Agregar tolerancia (±0.10, +0.05/-0.02, H7) o escala de Detalle (2:1, 3:1)")
+        btn_tol_c.clicked.connect(self._on_edit_selected_cota_tolerance)
         btn_del_c = QPushButton("Borrar")
         btn_del_c.setToolTip("Borrar cota seleccionada (Supr)")
         btn_del_c.clicked.connect(self._on_delete_selected_cota)
         row_cbtns.addWidget(btn_edit_c)
         row_cbtns.addWidget(btn_del_c)
         cotas_inner.addLayout(row_cbtns)
+        cotas_inner.addWidget(btn_tol_c)
 
         btn_clear_all_c = QPushButton("Limpiar todas")
         btn_clear_all_c.clicked.connect(self._on_clear_measurements)
@@ -2784,6 +2827,9 @@ class MainWindow(QMainWindow):
             show_mosaic_header=bool(p.get("show_mosaic_header", True)),
             show_mosaic_crosses=bool(p.get("show_mosaic_crosses", True)),
             show_mosaic_grid_in_title=bool(p.get("show_mosaic_grid_in_title", True)),
+            show_iso_frame=bool(p.get("show_iso_frame", False)),
+            binding_margin=bool(p.get("binding_margin", False)),
+            model_volume_cm3=(tab.model.volume_cm3(unit_scale=1.0) if tab.model is not None else 0.0),
             theme=theme,
             blueprint_font=["tecnico", "tecnico_italic", "tecnico_bold", "tecnico_bold_italic", "mono"][max(0, min(4, int(p.get("blueprint_font", 0))))],
             vis_width_mm=float(p.get("vis_w", 0.35)),
@@ -4132,9 +4178,9 @@ class MainWindow(QMainWindow):
             return
         import hashlib
         from PySide6.QtCore import QPointF
-        from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
+        from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF
 
-        key = hashlib.md5(os.path.normcase(os.path.abspath(src_path)).encode("utf-8", errors="ignore")).hexdigest()[:12]
+        key = "v2_" + hashlib.md5(os.path.normcase(os.path.abspath(src_path)).encode("utf-8", errors="ignore")).hexdigest()[:12]
         if getattr(self, "_last_thumb_key", "") == key:
             return
         self._last_thumb_key = key
@@ -4142,7 +4188,7 @@ class MainWindow(QMainWindow):
             os.makedirs(THUMB_DIR, exist_ok=True)
             out_png = os.path.join(THUMB_DIR, f"{key}.png")
 
-            # Render crisp 3D isometric preview (just like built-in Samples!)
+            # Render crisp 3D isometric preview (full polylines for CAD/STEP + segments for Mesh)
             v = (
                 self.projected_views.get("iso")
                 or self.projected_views.get("exploded")
@@ -4175,11 +4221,15 @@ class MainWindow(QMainWindow):
                             painter.drawPolygon(poly)
                     edge_col = QColor(186, 214, 255) if not self.ui_light_mode else QColor(24, 42, 72)
                     painter.setPen(QPen(edge_col, 1.35))
+                    painter.setBrush(Qt.NoBrush)
+                    vp = QPainterPath()
                     for seg in v.visible_lines:
-                        painter.drawLine(
-                            QPointF(ox + (seg[0][0] - v.xmin) * sc, oy + (v.ymax - seg[0][1]) * sc),
-                            QPointF(ox + (seg[1][0] - v.xmin) * sc, oy + (v.ymax - seg[1][1]) * sc),
-                        )
+                        if len(seg) < 2:
+                            continue
+                        vp.moveTo(ox + (float(seg[0][0]) - v.xmin) * sc, oy + (v.ymax - float(seg[0][1])) * sc)
+                        for pt in seg[1:]:
+                            vp.lineTo(ox + (float(pt[0]) - v.xmin) * sc, oy + (v.ymax - float(pt[1])) * sc)
+                    painter.drawPath(vp)
                 else:
                     tile = layout_data.tiles[0]
                     sc = min(W / max(layout_data.paper_w, 1.0), H / max(layout_data.paper_h, 1.0))
@@ -4341,6 +4391,12 @@ class MainWindow(QMainWindow):
             return f"∠ {cd.dist_mm:.1f}°"
         if k == "note":
             return cd.label.strip() or "Nota"
+        if k == "roughness":
+            return cd.label.strip() or "Ra 1.6"
+        if k == "detail":
+            tag = (cd.label.strip() or "A").upper()
+            zk = float(getattr(cd, "detail_scale", 2.0) or 2.0)
+            return f"DETALLE {tag} ({zk:g}:1)"
         if k == "pcd":
             u = getattr(cd, "unit", "") or self._current_dim_unit()
             prec = int(self.app_settings.get("dim_decimals", 2))
@@ -4350,7 +4406,9 @@ class MainWindow(QMainWindow):
         u = getattr(cd, "unit", "") or self._current_dim_unit()
         pref = "Ø " if k == "diameter" else ("R " if k == "radius" else "")
         prec = int(self.app_settings.get("dim_decimals", 2))
-        return format_dim_value(cd.dist_mm, u, pref, decimals=prec)
+        base_v = format_dim_value(cd.dist_mm, u, pref, decimals=prec)
+        tol = (getattr(cd, "tolerance", "") or "").strip()
+        return f"{base_v} {tol}" if tol else base_v
 
     def _refresh_cotas_list(self):
         self.list_cotas.blockSignals(True)
@@ -4562,6 +4620,49 @@ class MainWindow(QMainWindow):
                 self.custom_dims[idx].visible = new_vis
                 self._rebuild_layout_only(reset_view=False, undo_label="Visibilidad de cota", undo_coalesce="")
 
+    def _on_edit_selected_cota_tolerance(self):
+        row = self.list_cotas.currentRow()
+        if not (0 <= row < len(self.custom_dims)):
+            return
+        cd = self.custom_dims[row]
+        if getattr(cd, "kind", "linear") == "detail":
+            scales = ["1.5", "2", "3", "4", "5"]
+            cur = f"{float(getattr(cd, 'detail_scale', 2.0) or 2.0):g}"
+            idx = scales.index(cur) if cur in scales else 1
+            val, ok = QInputDialog.getItem(
+                self, "Escala de Vista de Detalle", "Factor de ampliación (ej. 2 → 2:1):", scales, idx, True
+            )
+            if not ok:
+                return
+            try:
+                zk = max(1.25, min(6.0, float(val.replace(":1", "").strip())))
+            except Exception:
+                return
+            self._push_dims_undo()
+            cd.detail_scale = zk
+            self._refresh_cotas_list()
+            self._rebuild_layout_only(reset_view=False, undo_label="Escala de detalle", undo_coalesce="")
+            return
+        presets = ["", "±0.10", "±0.05", "±0.20", "+0.05/-0.02", "+0.02/-0.00", "H7", "g6", "H7/g6"]
+        cur_tol = getattr(cd, "tolerance", "") or ""
+        if cur_tol and cur_tol not in presets:
+            presets.insert(1, cur_tol)
+        idx = presets.index(cur_tol) if cur_tol in presets else 0
+        txt, ok = QInputDialog.getItem(
+            self,
+            "Tolerancia dimensional (IRAM 4513 / ISO 286)",
+            "Elegí o escribí la tolerancia (vacío para quitar; usá «+0.05/-0.02» para apilar):",
+            presets,
+            idx,
+            True,
+        )
+        if not ok:
+            return
+        self._push_dims_undo()
+        cd.tolerance = txt.strip()
+        self._refresh_cotas_list()
+        self._rebuild_layout_only(reset_view=False, undo_label="Tolerancia de cota", undo_coalesce="")
+
     def _on_edit_selected_cota(self):
         row = self.list_cotas.currentRow()
         if not (0 <= row < len(self.custom_dims)):
@@ -4588,7 +4689,7 @@ class MainWindow(QMainWindow):
         self._set_status("Cota eliminada (Ctrl+Z para deshacer).")
 
     def _uncheck_other_canvas_tools(self, keep: QPushButton):
-        for btn in (self.btn_measure, self.btn_radial, self.btn_angle, self.btn_pcd, self.btn_note, self.btn_move_views):
+        for btn in (self.btn_measure, self.btn_radial, self.btn_angle, self.btn_pcd, self.btn_note, self.btn_roughness, self.btn_detail, self.btn_move_views):
             if btn is not keep and btn.isChecked():
                 btn.blockSignals(True)
                 btn.setChecked(False)
@@ -4638,6 +4739,24 @@ class MainWindow(QMainWindow):
             self._set_status("Nota con flecha: Clic 1 (punta sobre pieza) → Clic 2 (ubicación del texto). Ctrl=imán, Shift=0°/90°, Esc=cancelar.")
         else:
             self._set_status("Herramienta de nota desactivada.")
+
+    def _on_roughness_toggled(self, checked: bool):
+        if checked:
+            self._uncheck_other_canvas_tools(self.btn_roughness)
+        self.canvas.set_roughness_mode(checked)
+        if checked:
+            self._set_status("Rugosidad (ISO 1302): Clic 1 (superficie) → Clic 2 (ubicar símbolo Ra). Ctrl=imán, Esc=cancelar.")
+        else:
+            self._set_status("Herramienta de rugosidad desactivada.")
+
+    def _on_detail_toggled(self, checked: bool):
+        if checked:
+            self._uncheck_other_canvas_tools(self.btn_detail)
+        self.canvas.set_detail_mode(checked)
+        if checked:
+            self._set_status("Vista de Detalle (2:1): Clic 1 (centro de zona) → Clic 2 (radio) → Clic 3 (ubicar círculo ampliado). Esc=cancelar.")
+        else:
+            self._set_status("Herramienta Vista de Detalle desactivada.")
 
     def _on_move_views_toggled(self, checked: bool):
         if checked:
@@ -4738,6 +4857,23 @@ class MainWindow(QMainWindow):
             if not ok or not txt.strip():
                 return
             cd.label = txt.strip()
+        elif getattr(cd, "kind", "linear") == "roughness" and not cd.label.strip():
+            presets = ["Ra 1.6", "Ra 3.2", "Ra 0.8", "Ra 6.3", "Ra 0.4", "Ra 12.5"]
+            txt, ok = QInputDialog.getItem(
+                self,
+                "Rugosidad superficial (ISO 1302)",
+                "Valor de rugosidad (Ra):",
+                presets,
+                0,
+                True,
+            )
+            if not ok or not txt.strip():
+                return
+            cd.label = txt.strip()
+        elif getattr(cd, "kind", "linear") == "detail" and not cd.label.strip():
+            used = {d.label.strip().upper() for d in self.custom_dims if getattr(d, "kind", "") == "detail"}
+            letter = next((chr(c) for c in range(ord("A"), ord("Z") + 1) if chr(c) not in used), "A")
+            cd.label = letter
         self._push_dims_undo()
         self.custom_dims.append(cd)
         self._refresh_cotas_list()
@@ -5730,6 +5866,12 @@ class MainWindow(QMainWindow):
             show_mosaic_header=self.chk_mosaic_header.isChecked(),
             show_mosaic_crosses=self.chk_mosaic_crosses.isChecked(),
             show_mosaic_grid_in_title=self.chk_mosaic_grid_title.isChecked(),
+            show_iso_frame=self.chk_iso_frame.isChecked(),
+            binding_margin=self.chk_binding_margin.isChecked(),
+            model_volume_cm3=(
+                self.model.volume_cm3(unit_scale=[1.0, 10.0, 1000.0, 25.4][max(0, min(3, self.cmb_units.currentIndex()))])
+                if self.model is not None else 0.0
+            ),
             theme=theme,
             blueprint_font=["tecnico", "tecnico_italic", "tecnico_bold", "tecnico_bold_italic", "mono"][max(0, min(4, self.cmb_font.currentIndex()))],
             vis_width_mm=float(self.spn_vis_w.value()),

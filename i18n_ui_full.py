@@ -150,6 +150,13 @@ _RAW_TABLE: Dict[str, tuple] = {
     "Mostrar u ocultar el panel derecho de cotas manuales": ("Show or hide right Manual Dimensions panel", "Mostrar ou ocultar painel direito de cotas manuais", "Rechtes Panel für manuelle Maße ein-/ausblenden", "Afficher ou masquer le panneau des cotes manuelles", "Mostra o nascondi pannello quote manuali", "显示或隐藏右侧手动标注面板", "右側の手動寸法パネルを表示/非表示"),
     "Nueva pestaña vacía (Ctrl+T)": ("New empty tab (Ctrl+T)", "Nova aba vazia (Ctrl+T)", "Neuer leerer Tab (Strg+T)", "Nouvel onglet vide (Ctrl+T)", "Nuova scheda vuota (Ctrl+T)", "新建空白标签页 (Ctrl+T)", "新しい空のタブ (Ctrl+T)"),
     "Archivo no encontrado": ("File not found", "Arquivo não encontrado", "Datei nicht gefunden", "Fichier introuvable", "File non trovato", "找不到文件", "ファイルが見つかりません"),
+    # ---- v2.1.0 Drafting Office (ISO 5457 / Tolerances / Ra / Detail View / Mass) ----
+    "Marco con coordenadas (ISO 5457 / IRAM 4504)": ("Reference grid frame (ISO 5457 / IRAM 4504)", "Moldura com coordenadas (ISO 5457)", "Referenzraster-Rahmen (ISO 5457)", "Cadre à coordonnées (ISO 5457)", "Riquadro con coordinate (ISO 5457)", "参考坐标边框 (ISO 5457)", "基準グリッド枠 (ISO 5457)"),
+    "Margen de archivado (25 mm izq.)": ("Binding margin (25 mm left)", "Margem de encadernação (25 mm esq.)", "Heftrand (25 mm links)", "Marge de reliure (25 mm gauche)", "Margine di rilegatura (25 mm sx)", "装订边距（左 25 mm）", "綴じ代マージン（左 25 mm）"),
+    "Tolerancia general:": ("General tolerance:", "Tolerância geral:", "Allgemeintoleranz:", "Tolérance générale :", "Tolleranza generale:", "一般公差：", "一般公差："),
+    "Masa estimada (material):": ("Estimated mass (material):", "Massa estimada (material):", "Geschätzte Masse (Material):", "Masse estimée (matériau) :", "Massa stimata (materiale):", "估算质量（材料）：", "推定質量（材質）："),
+    "Detalle": ("Detail", "Detalhe", "Detail", "Détail", "Dettaglio", "局部放大", "詳細図"),
+    "Tolerancia (±)...": ("Tolerance (±)...", "Tolerância (±)...", "Toleranz (±)...", "Tolérance (±)...", "Tolleranza (±)...", "公差 (±)...", "公差 (±)..."),
     "Milímetros (mm)": ("Millimeters (mm)", "Milímetros (mm)", "Millimeter (mm)", "Millimètres (mm)", "Millimetri (mm)", "毫米 (mm)", "ミリメートル (mm)"),
     "Centímetros (cm)": ("Centimeters (cm)", "Centímetros (cm)", "Zentimeter (cm)", "Centimètres (cm)", "Centimetri (cm)", "厘米 (cm)", "センチメートル (cm)"),
     "Metros (m)": ("Meters (m)", "Metros (m)", "Meter (m)", "Mètres (m)", "Metri (m)", "米 (m)", "メートル (m)"),

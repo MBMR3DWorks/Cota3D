@@ -4,6 +4,27 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [2.1.0] - 2026-12-29
+
+### Added
+- **ISO 5457 / IRAM 4504 Reference Grid Frame & 25 mm Binding Margin (`layout.py`, `renderer.py`, `app.py`):**
+  - Optional 5 mm perimeter reference zone frame (`A–D` / `1–6`), 4 official `0.5 mm` centering marks (`+5 mm` inward), and bottom orientation triangle (`▼`) across screen, PDF, SVG, and PNG exports.
+  - Optional **25 mm left binding margin** toggle per IRAM 4504 for punched/bound shop binders.
+- **Dimensional Tolerances (`±`, Stacked `+a/-b`, ISO Fits `H7`/`g6`) (`layout.py`, `renderer.py`, `dxf_exporter.py`, `app.py`):**
+  - Add symmetric (`±0.10`), ISO fit (`H7`, `g6`), or stacked superscript/subscript asymmetric (`+0.05/-0.02`) tolerances to linear, `Ø`, `R`, and `◎ PCD` dimensions via the Manual Dimensions panel, exported to PDF/SVG/PNG/DXF.
+- **Surface Roughness Symbol (`Ra` — ISO 1302 / IRAM 4517) & Circular Detail View (`DETALLE A (2:1)`) (`canvas.py`, `renderer.py`, `dxf_exporter.py`, `app.py`):**
+  - New 2-click **`Ra`** tool drawing the official machined-surface checkmark symbol on a clean horizontal landing shelf (left or right, never crossed by the leader).
+  - New 3-click **`Detail`** tool (`Click 1 = center → Click 2 = source radius → Click 3 = zoomed circle position`) rendering crisp vector-clipped `2:1`–`5:1` detail magnifications.
+- **3D Volume / Estimated Mass & General Tolerance in Title Block (`engine.py`, `dialogs.py`, `renderer.py`):**
+  - Computes exact 3D volume (`cm³`) from OpenCASCADE B-Rep solids and triangulated meshes, displaying estimated mass (`~XX.X g` / `kg`) for common materials (PLA, PETG, ABS, Aluminum 6061, Steel 1045, Stainless 304, Brass) alongside optional general tolerance (`ISO 2768-m`, `IRAM 4513`, `ASME Y14.5`).
+- Full 8-language UI translations (`en`, `es`, `pt`, `de`, `fr`, `it`, `zh`, `ja`) for all new Drafting Office controls.
+
+### Fixed
+- **`.STEP` Recent-File Thumbnails on Start Page (`app.py`):**
+  - Fixed `_capture_recent_thumbnail()` to render complete CAD HLR polylines via `QPainterPath` instead of only the first segment of each curve, and added cache prefix `v2_` to automatically refresh old `.STEP` thumbnails.
+
+---
+
 ## [2.0.0] - 2026-12-25
 
 ### Added

@@ -96,11 +96,16 @@ class BlueprintCanvas(QWidget):
         self.angle_mode: bool = False
         self.note_mode: bool = False
         self.pcd_mode: bool = False
+        self.roughness_mode: bool = False
+        self.detail_mode: bool = False
         self.move_views_mode: bool = False
         self._pcd_c_canvas: Optional[Tuple[float, float]] = None
         self._pcd_r_canvas: float = 0.0
         self._pcd_n_holes: int = 0
         self._pcd_cur_canvas: Optional[Tuple[float, float]] = None
+        self._rough_p1_canvas: Optional[Tuple[float, float]] = None
+        self._detail_c_canvas: Optional[Tuple[float, float]] = None
+        self._detail_r_canvas: float = 0.0
 
         # Sims-style interactive view repositioning + multi-select + auto-reflow state
         self._hover_move_key: str = ""
@@ -207,9 +212,15 @@ class BlueprintCanvas(QWidget):
         self._pcd_r_canvas = 0.0
         self._pcd_n_holes = 0
         self._pcd_cur_canvas = None
+        self._rough_p1_canvas = None
+        self._detail_c_canvas = None
+        self._detail_r_canvas = 0.0
 
     def _any_draw_mode(self) -> bool:
-        return self.measure_mode or self.radial_mode or self.angle_mode or self.note_mode or self.pcd_mode
+        return (
+            self.measure_mode or self.radial_mode or self.angle_mode
+            or self.note_mode or self.pcd_mode or self.roughness_mode or self.detail_mode
+        )
 
     def _clear_balloon_hover_drag(self):
         self._hover_balloon_item = None
@@ -329,6 +340,50 @@ class BlueprintCanvas(QWidget):
             self.radial_mode = False
             self.angle_mode = False
             self.note_mode = False
+            self.roughness_mode = False
+            self.detail_mode = False
+            self._clear_move_selection()
+            self._radial_active = None
+            self._hover_circle = None
+            self._hover_arc = None
+            self._clear_balloon_hover_drag()
+            self._ensure_snap_cache()
+        self._reset_measure_clicks()
+        self._active_snap_screen = None
+        self._active_snap_kind = ""
+        self.setCursor(Qt.CrossCursor if self._any_draw_mode() else Qt.ArrowCursor)
+        self.update()
+
+    def set_roughness_mode(self, enabled: bool):
+        self.roughness_mode = enabled
+        if enabled:
+            self.measure_mode = False
+            self.radial_mode = False
+            self.angle_mode = False
+            self.note_mode = False
+            self.pcd_mode = False
+            self.detail_mode = False
+            self._clear_move_selection()
+            self._radial_active = None
+            self._hover_circle = None
+            self._hover_arc = None
+            self._clear_balloon_hover_drag()
+            self._ensure_snap_cache()
+        self._reset_measure_clicks()
+        self._active_snap_screen = None
+        self._active_snap_kind = ""
+        self.setCursor(Qt.CrossCursor if self._any_draw_mode() else Qt.ArrowCursor)
+        self.update()
+
+    def set_detail_mode(self, enabled: bool):
+        self.detail_mode = enabled
+        if enabled:
+            self.measure_mode = False
+            self.radial_mode = False
+            self.angle_mode = False
+            self.note_mode = False
+            self.pcd_mode = False
+            self.roughness_mode = False
             self._clear_move_selection()
             self._radial_active = None
             self._hover_circle = None
@@ -976,7 +1031,7 @@ class BlueprintCanvas(QWidget):
         p1, p2, pmid = self._dim_handle_points_canvas(cd)
         if k in ("diameter", "radius", "pcd"):
             return (("off", pmid),)
-        if k == "note":
+        if k in ("note", "roughness", "detail"):
             return (("p1", p1), ("p2", p2))
         if k == "angle":
             return (("p1", p1), ("p2", p2), ("p3", (cd.x3, cd.y3)), ("off", pmid))
@@ -1374,6 +1429,68 @@ class BlueprintCanvas(QWidget):
                     )
                 return
 
+        if self.roughness_mode and self.layout_data is not None:
+            if event.button() == Qt.RightButton:
+                self._reset_measure_clicks()
+                self.update()
+                return
+            if event.button() == Qt.LeftButton:
+                pt = self._screen_to_canvas_mm(event.position())
+                if pt is None:
+                    return
+                ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
+                if self._rough_p1_canvas is None:
+                    sx, sy, _ = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                    self._rough_p1_canvas = (sx, sy)
+                    self.update()
+                else:
+                    tx, ty = self._rough_p1_canvas
+                    ex, ey = pt[0], pt[1]
+                    vname = _find_view_for_point(self.layout_data, tx, ty)
+                    self._reset_measure_clicks()
+                    self.update()
+                    self.measurement_added.emit(
+                        CustomDimension(
+                            x1=tx, y1=ty, x2=ex, y2=ey,
+                            dist_mm=0.0, kind="roughness", view_name=vname,
+                        )
+                    )
+                return
+
+        if self.detail_mode and self.layout_data is not None:
+            if event.button() == Qt.RightButton:
+                self._reset_measure_clicks()
+                self.update()
+                return
+            if event.button() == Qt.LeftButton:
+                pt = self._screen_to_canvas_mm(event.position())
+                if pt is None:
+                    return
+                if self._detail_c_canvas is None:
+                    self._detail_c_canvas = (pt[0], pt[1])
+                    self._detail_r_canvas = 0.0
+                    self.update()
+                elif self._detail_r_canvas <= 0.0:
+                    cx, cy = self._detail_c_canvas
+                    r = max(3.5, math.hypot(pt[0] - cx, pt[1] - cy))
+                    self._detail_r_canvas = r
+                    self.update()
+                else:
+                    cx, cy = self._detail_c_canvas
+                    r = self._detail_r_canvas
+                    dx_d, dy_d = pt[0], pt[1]
+                    vname = _find_view_for_point(self.layout_data, cx, cy)
+                    self._reset_measure_clicks()
+                    self.update()
+                    self.measurement_added.emit(
+                        CustomDimension(
+                            x1=cx, y1=cy, x2=dx_d, y2=dy_d,
+                            dist_mm=0.0, kind="detail", radius_mm=r,
+                            detail_scale=2.0, view_name=vname,
+                        )
+                    )
+                return
+
         pan_btns = (
             (Qt.MiddleButton,)
             if self.pan_button == "middle_only"
@@ -1603,7 +1720,7 @@ class BlueprintCanvas(QWidget):
                 k = getattr(cd, "kind", "linear")
                 if k in ("diameter", "radius", "pcd"):
                     cd.x2, cd.y2 = pt[0], pt[1]
-                elif k == "note":
+                elif k in ("note", "roughness", "detail"):
                     if kind == "p1":
                         sx, sy, snap_k = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
                         self._active_snap_kind = snap_k

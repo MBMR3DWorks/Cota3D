@@ -780,6 +780,9 @@ def _emit_custom_dim(
         else:
             base_txt = format_dim_value(cd.dist_mm, u, "PCD Ø ", decimals=dec)
             txt = f"{base_txt} ({n_holes}x)" if n_holes >= 2 else base_txt
+        tol = (getattr(cd, "tolerance", "") or "").strip()
+        if tol:
+            txt = f"{txt} {tol}"
         h_dir = 1.0 if ux >= -0.05 else -1.0
         shelf_len = max(12.0, len(txt) * cfg.dim_text_mm * 0.66 + 3.0)
         p_s = _canvas_to_dxf(ex + h_dir * shelf_len, ey, layout, tile)
@@ -814,6 +817,9 @@ def _emit_custom_dim(
 
         prefix = "Ø " if is_diam else "R "
         txt = cd.label.strip() if cd.label.strip() else format_dim_value(cd.dist_mm, u, prefix, decimals=dec)
+        tol = (getattr(cd, "tolerance", "") or "").strip()
+        if tol:
+            txt = f"{txt} {tol}"
         h_dir = 1.0 if ux >= -0.05 else -1.0
         shelf_len = max(9.0, len(txt) * cfg.dim_text_mm * 0.66 + 2.5)
         p_s = _canvas_to_dxf(ex + h_dir * shelf_len, ey, layout, tile)
@@ -903,6 +909,49 @@ def _emit_custom_dim(
         _add_text(msp, tpt[0], tpt[1], txt, cfg.dim_text_mm, LAYER_COTAS)
         return
 
+    if k == "roughness":
+        tx, ty = float(cd.x1), float(cd.y1)
+        ex, ey = float(cd.x2), float(cd.y2)
+        txt = cd.label.strip() or "Ra 1.6"
+        h_dir = 1.0 if (ex - tx) >= -0.05 else -1.0
+        if math.hypot(ex - tx, ey - ty) > 1.2:
+            msp.add_line(_canvas_to_dxf(tx, ty, layout, tile), _canvas_to_dxf(ex, ey, layout, tile), dxfattribs={"layer": LAYER_COTAS})
+        h1 = max(2.6, cfg.dim_text_mm * 1.12)
+        h2 = h1 * 1.95
+        dx1, dx2 = h1 * 0.577, h2 * 0.577
+        top_bar = max(8.5, len(txt) * cfg.dim_text_mm * 0.62 + 2.5)
+        total_sym_w = dx1 + dx2 + top_bar + 2.5
+        shelf_end_x = ex + h_dir * total_sym_w
+        msp.add_line(_canvas_to_dxf(ex, ey, layout, tile), _canvas_to_dxf(shelf_end_x, ey, layout, tile), dxfattribs={"layer": LAYER_COTAS})
+        sym_x = (ex + dx1 + 1.8) if h_dir > 0 else (shelf_end_x + dx1 + 1.2)
+        p_l = _canvas_to_dxf(sym_x - dx1, ey - h1, layout, tile)
+        p_r = _canvas_to_dxf(sym_x + dx1, ey - h1, layout, tile)
+        p_t = _canvas_to_dxf(sym_x, ey, layout, tile)
+        p_top = _canvas_to_dxf(sym_x + dx2, ey - h2, layout, tile)
+        p_end = _canvas_to_dxf(sym_x + dx2 + top_bar, ey - h2, layout, tile)
+        msp.add_line(p_l, p_t, dxfattribs={"layer": LAYER_COTAS})
+        msp.add_line(p_t, p_top, dxfattribs={"layer": LAYER_COTAS})
+        msp.add_line(p_l, p_r, dxfattribs={"layer": LAYER_COTAS})
+        msp.add_line(p_top, p_end, dxfattribs={"layer": LAYER_COTAS})
+        tpt = _canvas_to_dxf(sym_x + dx2 + top_bar * 0.5, ey - h2 - cfg.dim_text_mm * 0.72, layout, tile)
+        _add_text(msp, tpt[0], tpt[1], txt, cfg.dim_text_mm * 0.92, LAYER_COTAS)
+        return
+
+    if k == "detail":
+        sx, sy = float(cd.x1), float(cd.y1)
+        dx_d, dy_d = float(cd.x2), float(cd.y2)
+        r_src = max(3.5, float(getattr(cd, "radius_mm", 0.0) or 10.0))
+        zk = max(1.25, min(6.0, float(getattr(cd, "detail_scale", 2.0) or 2.0)))
+        r_dst = r_src * zk
+        tag = (cd.label.strip()[:3] or "A").upper()
+        msp.add_circle(_canvas_to_dxf(sx, sy, layout, tile), radius=r_src, dxfattribs={"layer": LAYER_EJES})
+        msp.add_circle(_canvas_to_dxf(dx_d, dy_d, layout, tile), radius=r_dst, dxfattribs={"layer": LAYER_COTAS})
+        t_src = _canvas_to_dxf(sx + r_src * 0.85 + 2.5, sy - r_src * 0.85 - 1.5, layout, tile)
+        _add_text(msp, t_src[0], t_src[1], tag, cfg.dim_text_mm, LAYER_COTAS)
+        t_dst = _canvas_to_dxf(dx_d, dy_d + r_dst + cfg.dim_text_mm * 1.45, layout, tile)
+        _add_text(msp, t_dst[0], t_dst[1], f"DETALLE {tag} ({zk:g}:1)", cfg.dim_text_mm, LAYER_COTAS)
+        return
+
     # Linear dimension
     dx, dy = cd.x2 - cd.x1, cd.y2 - cd.y1
     length = math.hypot(dx, dy)
@@ -942,6 +991,9 @@ def _emit_custom_dim(
     lx, ly = mx + math.sin(rad) * txt_off, my - math.cos(rad) * txt_off
     tpt = _canvas_to_dxf(lx, ly, layout, tile)
     txt = cd.label.strip() if cd.label.strip() else format_dim_value(cd.dist_mm, u, decimals=dec)
+    tol = (getattr(cd, "tolerance", "") or "").strip()
+    if tol:
+        txt = f"{txt} {tol}"
     _add_text(msp, tpt[0], tpt[1], txt, cfg.dim_text_mm, LAYER_COTAS, rotation=-angle_deg)
 
 

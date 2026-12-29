@@ -54,12 +54,14 @@ class CustomDimension:
     offset_mm: float = 0.0   # Perpendicular offset in canvas mm (pulls linear dim outside the part)
     label: str = ""          # Optional custom text override
     visible: bool = True
-    kind: str = "linear"     # "linear", "diameter", "radius", "angle", or "note"
-    radius_mm: float = 0.0   # Circle/arc radius in canvas mm (for "diameter"/"radius"/"angle")
+    kind: str = "linear"     # "linear", "diameter", "radius", "angle", "note", "pcd", "roughness", or "detail"
+    radius_mm: float = 0.0   # Circle/arc radius in canvas mm (for "diameter"/"radius"/"angle"/"pcd"/"detail")
     unit: str = ""           # "" = inherit global dim_unit, or "mm"/"cm"/"m"/"in"
     view_name: str = ""      # Parent orthographic view name ("front", "top", etc.) so dims reflow with view
-    x3: float = 0.0          # 2nd arm point X in canvas mm (used by kind == "angle")
+    x3: float = 0.0          # 2nd arm point X in canvas mm (used by kind == "angle", or hole count for "pcd")
     y3: float = 0.0          # 2nd arm point Y in canvas mm (used by kind == "angle")
+    tolerance: str = ""      # Optional dimensional tolerance ("±0.10", "+0.05/-0.02", "H7")
+    detail_scale: float = 2.0  # Zoom factor for kind == "detail" (e.g. 2.0 -> 2:1)
 
 
 @dataclass
@@ -73,6 +75,8 @@ class TitleBlockData:
     reviewer: str = ""
     material: str = ""
     date_str: str = ""             # Empty = auto-use today's date
+    general_tolerance: str = ""    # Optional general tolerance note (e.g. "ISO 2768-m")
+    material_density: float = 0.0  # Optional material density in g/cm³ for estimated mass display
 
 
 @dataclass
@@ -95,6 +99,9 @@ class BlueprintConfig:
     show_mosaic_header: bool = True
     show_mosaic_crosses: bool = True
     show_mosaic_grid_in_title: bool = True
+    show_iso_frame: bool = False   # ISO 5457 / IRAM 4504 5 mm alphanumeric reference zones + centering marks
+    binding_margin: bool = False   # IRAM 4504 25 mm left binding margin
+    model_volume_cm3: float = 0.0  # Optional 3D volume in cm³ for estimated mass in title block
     theme: str = "white"           # "white", "blueprint", "dark", "ink"
     blueprint_font: str = "tecnico"  # "tecnico" (IRAM 4503) or "mono" (Consolas/DejaVu)
     # IRAM 4502 line weights (exact mm)
@@ -615,14 +622,17 @@ def _sheet_metrics(
     orientation: str,
     margin_mm: float,
     reserve_title_h: float,
+    left_margin_mm: Optional[float] = None,
+    frame_band_mm: float = 0.0,
 ) -> Tuple[float, float, float, float]:
     pw, ph = PAPER_SIZES_MM.get(paper_size, (210.0, 297.0))
     if orientation == "Landscape":
         pw, ph = max(pw, ph), min(pw, ph)
     else:
         pw, ph = min(pw, ph), max(pw, ph)
-    draw_w = pw - 2.0 * margin_mm
-    draw_h = ph - 2.0 * margin_mm - reserve_title_h
+    lm = margin_mm if left_margin_mm is None else float(left_margin_mm)
+    draw_w = max(40.0, pw - lm - margin_mm - 2.0 * frame_band_mm)
+    draw_h = max(40.0, ph - 2.0 * margin_mm - 2.0 * frame_band_mm - reserve_title_h)
     return pw, ph, draw_w, draw_h
 
 
@@ -742,8 +752,10 @@ def _pick_best_placement(
     best_score = (999999, 999999.0, 999999.0)
 
     for ori in orientations:
-        _, _, sw, sh = _sheet_metrics(config.paper_size, ori, config.margin_mm, title_h)
-        _, _, mw, mh = _sheet_metrics(config.paper_size, ori, config.margin_mm, 0.0)
+        lm = 25.0 if getattr(config, "binding_margin", False) else config.margin_mm
+        fb = 5.0 if getattr(config, "show_iso_frame", False) else 0.0
+        _, _, sw, sh = _sheet_metrics(config.paper_size, ori, config.margin_mm, title_h, left_margin_mm=lm, frame_band_mm=fb)
+        _, _, mw, mh = _sheet_metrics(config.paper_size, ori, config.margin_mm, 0.0, left_margin_mm=lm, frame_band_mm=fb)
         bom_rect_s = bom_table_rect_mm(config, sw, has_exploded=has_exp, draw_h=sh)
         for slot_idx, iso_slot in enumerate(iso_cands):
             placed_cand, tw, th = _place_views_at_scale(
@@ -951,6 +963,8 @@ def compute_layout(
 ) -> BlueprintLayout:
     title_h = 22.0 if config.title_block.style == "iram" else 14.0
     margin = config.margin_mm
+    left_margin = 25.0 if getattr(config, "binding_margin", False) else margin
+    frame_band = 5.0 if getattr(config, "show_iso_frame", False) else 0.0
     orientations = ["Portrait", "Landscape"] if config.orientation == "Auto" else [config.orientation]
     extra_pads = _exploded_balloon_extra_pads(views, config)
     has_exp = ("exploded" in views)
@@ -967,7 +981,7 @@ def compute_layout(
         best_scale = 0.001
         best_area = 1e18
         for ori in orientations:
-            _, _, dw, dh = _sheet_metrics(config.paper_size, ori, margin, title_h)
+            _, _, dw, dh = _sheet_metrics(config.paper_size, ori, margin, title_h, left_margin_mm=left_margin, frame_band_mm=frame_band)
             bom_rect_ori = bom_table_rect_mm(config, dw, has_exploded=has_exp, draw_h=dh)
             zones = ("full", "right", "below") if bom_rect_ori is not None else ("full",)
             for iso_slot in iso_cands:
@@ -1008,7 +1022,7 @@ def compute_layout(
         # Round slightly down to 2 decimals (or 3 if < 0.2) and verify non-overflow & BOM clearance
         step_round = 0.01 if best_scale >= 0.2 else 0.001
         eff_scale = max(0.001, math.floor(best_scale / step_round) * step_round)
-        _, _, best_dw, best_dh = _sheet_metrics(config.paper_size, best_ori, margin, title_h)
+        _, _, best_dw, best_dh = _sheet_metrics(config.paper_size, best_ori, margin, title_h, left_margin_mm=left_margin, frame_band_mm=frame_band)
         best_bom = bom_table_rect_mm(config, best_dw, has_exploded=has_exp, draw_h=best_dh)
         for _ in range(6):
             pl_chk, tw_chk, th_chk = _place_views_at_scale(
@@ -1025,8 +1039,8 @@ def compute_layout(
         eff_scale = max(0.05, config.scale)
         orient_used, chosen_iso, cols, rows = _pick_best_placement(views, eff_scale, config, title_h, orientations)
 
-    pw, ph, single_w, single_h = _sheet_metrics(config.paper_size, orient_used, margin, title_h)
-    _, _, mosaic_w, mosaic_h = _sheet_metrics(config.paper_size, orient_used, margin, 0.0)
+    pw, ph, single_w, single_h = _sheet_metrics(config.paper_size, orient_used, margin, title_h, left_margin_mm=left_margin, frame_band_mm=frame_band)
+    _, _, mosaic_w, mosaic_h = _sheet_metrics(config.paper_size, orient_used, margin, 0.0, left_margin_mm=left_margin, frame_band_mm=frame_band)
     placed, total_w, total_h = _place_views_at_scale(
         views, eff_scale, config.standard, config.view_gap_mm, iso_slot=chosen_iso, extra_pads=extra_pads
     )
@@ -1127,8 +1141,8 @@ def compute_layout(
         orientation_used=orient_used,
         cols=cols,
         rows=rows,
-        draw_x=margin,
-        draw_y=margin,
+        draw_x=left_margin + frame_band,
+        draw_y=margin + frame_band,
         draw_w=draw_w,
         draw_h=draw_h,
         title_h=title_h,

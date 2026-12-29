@@ -249,6 +249,40 @@ class LoadedModel:
     def is_assembly(self) -> bool:
         return len(self.parts) > 1
 
+    def volume_cm3(self, unit_scale: float = 1.0, only_enabled: bool = True) -> float:
+        """Estimate total 3D volume in cm³ (exact B-Rep for CAD, signed tetrahedra for Mesh)."""
+        total_mm3 = 0.0
+        for part in self.parts:
+            if only_enabled and not part.enabled:
+                continue
+            cached = getattr(part, "_cached_vol_raw", None)
+            if cached is None:
+                v_raw = 0.0
+                if self.kind == "cad" and getattr(part, "shape", None) is not None:
+                    try:
+                        from OCP.BRepGProp import BRepGProp
+                        from OCP.GProp import GProp_GProps
+                        props = GProp_GProps()
+                        BRepGProp.VolumeProperties_s(part.shape, props)
+                        v_raw = abs(float(props.Mass()))
+                    except Exception:
+                        v_raw = 0.0
+                elif part.vertices is not None and part.faces is not None and len(part.faces) > 0:
+                    try:
+                        verts = np.asarray(part.vertices, dtype=np.float64)
+                        faces = np.asarray(part.faces, dtype=np.int64)
+                        v0 = verts[faces[:, 0]]
+                        v1 = verts[faces[:, 1]]
+                        v2 = verts[faces[:, 2]]
+                        v_raw = abs(float(np.sum(np.einsum("ij,ij->i", v0, np.cross(v1, v2))))) / 6.0
+                    except Exception:
+                        v_raw = 0.0
+                setattr(part, "_cached_vol_raw", v_raw)
+                cached = v_raw
+            total_mm3 += float(cached)
+        s = float(unit_scale or 1.0)
+        return (total_mm3 * (s ** 3)) / 1000.0
+
     def build_bom(self, only_enabled: bool = True) -> List[BomEntry]:
         """Group model parts into numbered BOM entries and stamp item_no onto parts."""
         by_key: Dict[str, BomEntry] = {}
