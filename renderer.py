@@ -1640,9 +1640,10 @@ def _draw_detail_view(
         return
     sx, sy = float(cd.x1), float(cd.y1)
     dx, dy = float(cd.x2), float(cd.y2)
-    r_src = max(3.5, float(getattr(cd, "radius_mm", 0.0) or 10.0))
+    r_src = max(3.5, min(35.0, float(getattr(cd, "radius_mm", 0.0) or 10.0)))
     zoom_k = max(1.25, min(6.0, float(getattr(cd, "detail_scale", 2.0) or 2.0)))
-    r_dst = r_src * zoom_k
+    max_r_dst = max(18.0, min(layout.draw_w, layout.draw_h) * 0.36)
+    r_dst = min(r_src * zoom_k, max_r_dst)
     tag_letter = (cd.label.strip()[:3] or "A").upper()
 
     p.save()
@@ -1658,14 +1659,14 @@ def _draw_detail_view(
         align=Qt.AlignCenter, box_w=12.0, box_h=cfg.dim_text_mm * 1.8,
     )
 
-    # 2) Destination circular magnified viewport (exact vector re-render clipped to circle!)
+    # 2) Destination circular magnified viewport (intersect clip with sheet viewport so it NEVER overflows title block!)
     clip_path = QPainterPath()
     clip_path.addEllipse(QPointF(dx, dy), r_dst, r_dst)
     p.save()
+    p.setClipPath(clip_path, Qt.IntersectClip)
     p.setBrush(theme["bg"])
     p.setPen(Qt.NoPen)
     p.drawPath(clip_path)
-    p.setClipPath(clip_path)
 
     # Transform so source point (sx, sy) maps to (dx, dy) at zoom_k magnification
     p.translate(dx, dy)

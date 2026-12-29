@@ -106,6 +106,7 @@ class BlueprintCanvas(QWidget):
         self._rough_p1_canvas: Optional[Tuple[float, float]] = None
         self._detail_c_canvas: Optional[Tuple[float, float]] = None
         self._detail_r_canvas: float = 0.0
+        self._detail_cur_canvas: Optional[Tuple[float, float]] = None
 
         # Sims-style interactive view repositioning + multi-select + auto-reflow state
         self._hover_move_key: str = ""
@@ -215,6 +216,7 @@ class BlueprintCanvas(QWidget):
         self._rough_p1_canvas = None
         self._detail_c_canvas = None
         self._detail_r_canvas = 0.0
+        self._detail_cur_canvas = None
 
     def _any_draw_mode(self) -> bool:
         return (
@@ -374,6 +376,27 @@ class BlueprintCanvas(QWidget):
         self._active_snap_kind = ""
         self.setCursor(Qt.CrossCursor if self._any_draw_mode() else Qt.ArrowCursor)
         self.update()
+
+    def _validate_detail_destination(self, dx: float, dy: float, r_dst: float) -> Tuple[bool, str]:
+        """Sims-style validator for Detail View circle placement: keeps clear of margins, 50mm bar, and all views."""
+        lay = self.layout_data
+        if lay is None:
+            return False, "Sin plano activo"
+        usable_h = (lay.canvas_h - lay.title_h) if lay.is_mosaic else lay.canvas_h
+        if dx - r_dst < 1.5 or dx + r_dst > lay.canvas_w - 1.5 or dy - r_dst < 1.5 or dy + r_dst + 5.5 > usable_h - 1.0:
+            return False, "Fuera de los márgenes o invade el rótulo"
+        if self.config.show_calibration:
+            cx = max(2.5, min(dx, 125.0))
+            cy = max(2.0, min(dy, 7.6))
+            if math.hypot(dx - cx, dy - cy) < r_dst + 1.0:
+                return False, "Pisa la barra de calibración (50 mm)"
+        for pv in lay.placed_views:
+            rx0, ry0, rx1, ry1 = view_clearance_rect(pv, self.config, self.config.custom_dims)
+            cx = max(rx0, min(dx, rx1))
+            cy = max(ry0, min(dy, ry1))
+            if math.hypot(dx - cx, dy - cy) < r_dst + 1.5:
+                return False, f"Se superpone con {pv.view.label}"
+        return True, ""
 
     def set_detail_mode(self, enabled: bool):
         self.detail_mode = enabled
@@ -1031,8 +1054,11 @@ class BlueprintCanvas(QWidget):
         p1, p2, pmid = self._dim_handle_points_canvas(cd)
         if k in ("diameter", "radius", "pcd"):
             return (("off", pmid),)
-        if k in ("note", "roughness", "detail"):
+        if k in ("note", "roughness"):
             return (("p1", p1), ("p2", p2))
+        if k == "detail":
+            r_s = max(3.5, min(35.0, float(getattr(cd, "radius_mm", 0.0) or 10.0)))
+            return (("p1", p1), ("p2", p2), ("off", (cd.x1 + r_s, cd.y1)))
         if k == "angle":
             return (("p1", p1), ("p2", p2), ("p3", (cd.x3, cd.y3)), ("off", pmid))
         return (("off", pmid), ("p1", p1), ("p2", p2))
@@ -1469,16 +1495,24 @@ class BlueprintCanvas(QWidget):
                 if self._detail_c_canvas is None:
                     self._detail_c_canvas = (pt[0], pt[1])
                     self._detail_r_canvas = 0.0
+                    self._detail_cur_canvas = (pt[0], pt[1])
                     self.update()
                 elif self._detail_r_canvas <= 0.0:
                     cx, cy = self._detail_c_canvas
-                    r = max(3.5, math.hypot(pt[0] - cx, pt[1] - cy))
+                    r = min(35.0, max(3.5, math.hypot(pt[0] - cx, pt[1] - cy)))
                     self._detail_r_canvas = r
+                    self._detail_cur_canvas = (pt[0], pt[1])
                     self.update()
                 else:
                     cx, cy = self._detail_c_canvas
                     r = self._detail_r_canvas
                     dx_d, dy_d = pt[0], pt[1]
+                    max_r_dst = max(18.0, min(self.layout_data.draw_w, self.layout_data.draw_h) * 0.36)
+                    r_dst = min(r * 2.0, max_r_dst)
+                    ok_det, reason_det = self._validate_detail_destination(dx_d, dy_d, r_dst)
+                    if not ok_det:
+                        self.move_rejected.emit(reason_det)
+                        return
                     vname = _find_view_for_point(self.layout_data, cx, cy)
                     self._reset_measure_clicks()
                     self.update()
@@ -1694,11 +1728,11 @@ class BlueprintCanvas(QWidget):
                             else self.layout_data.canvas_h
                         )
                         target_cy = usable_h * 0.5
-                        snap_tol = 3.5
-                        if abs(gcx - target_cx) <= snap_tol:
+                        snap_tol = 2.0
+                        if abs(ddx) > 2.5 and abs(gcx - target_cx) <= snap_tol:
                             ddx = round((ddx + (target_cx - gcx)) * 2.0) * 0.5
                             snap_guides.append(("v", target_cx))
-                        if abs(gcy - target_cy) <= snap_tol:
+                        if abs(ddy) > 2.5 and abs(gcy - target_cy) <= snap_tol:
                             ddy = round((ddy + (target_cy - gcy)) * 2.0) * 0.5
                             snap_guides.append(("h", target_cy))
                 self._move_snap_guides = snap_guides
@@ -1720,7 +1754,7 @@ class BlueprintCanvas(QWidget):
                 k = getattr(cd, "kind", "linear")
                 if k in ("diameter", "radius", "pcd"):
                     cd.x2, cd.y2 = pt[0], pt[1]
-                elif k in ("note", "roughness", "detail"):
+                elif k in ("note", "roughness"):
                     if kind == "p1":
                         sx, sy, snap_k = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
                         self._active_snap_kind = snap_k
@@ -1728,6 +1762,24 @@ class BlueprintCanvas(QWidget):
                         cd.x1, cd.y1 = sx, sy
                     else:
                         cd.x2, cd.y2 = pt[0], pt[1]
+                elif k == "detail":
+                    if kind == "p1":
+                        cd.x1, cd.y1 = pt[0], pt[1]
+                    elif kind == "off":
+                        new_r = max(3.5, min(35.0, math.hypot(pt[0] - cd.x1, pt[1] - cd.y1)))
+                        zk = max(1.25, min(6.0, float(getattr(cd, "detail_scale", 2.0) or 2.0)))
+                        max_r_dst = max(18.0, min(self.layout_data.draw_w, self.layout_data.draw_h) * 0.36)
+                        r_dst = min(new_r * zk, max_r_dst)
+                        ok_d, _ = self._validate_detail_destination(cd.x2, cd.y2, r_dst)
+                        if ok_d or new_r < float(getattr(cd, "radius_mm", 10.0)):
+                            cd.radius_mm = new_r
+                    else:
+                        zk = max(1.25, min(6.0, float(getattr(cd, "detail_scale", 2.0) or 2.0)))
+                        max_r_dst = max(18.0, min(self.layout_data.draw_w, self.layout_data.draw_h) * 0.36)
+                        r_dst = min(max(3.5, min(35.0, float(getattr(cd, "radius_mm", 10.0)))) * zk, max_r_dst)
+                        ok_d, _ = self._validate_detail_destination(pt[0], pt[1], r_dst)
+                        if ok_d:
+                            cd.x2, cd.y2 = pt[0], pt[1]
                 elif k == "angle":
                     if kind == "off":
                         cd.radius_mm = max(4.0, math.hypot(pt[0] - cd.x1, pt[1] - cd.y1))
@@ -1858,6 +1910,11 @@ class BlueprintCanvas(QWidget):
             elif self._active_snap_screen is not None:
                 self._active_snap_screen = None
                 self._active_snap_kind = ""
+                need_upd = True
+        if self.detail_mode and self._detail_c_canvas is not None and self.layout_data is not None:
+            pt = self._screen_to_canvas_mm(pos)
+            if pt is not None:
+                self._detail_cur_canvas = pt
                 need_upd = True
         if self.pcd_mode and self.layout_data is not None:
             pt = self._screen_to_canvas_mm(pos)
@@ -2317,6 +2374,49 @@ class BlueprintCanvas(QWidget):
                 p.drawLine(st, se)
                 h_dir = 1.0 if se.x() >= st.x() else -1.0
                 p.drawLine(se, QPointF(se.x() + h_dir * 38.0, se.y()))
+                p.restore()
+
+        # Live interactive 3-click Detail View (2:1) preview
+        if self.detail_mode and self._detail_c_canvas is not None and self._detail_cur_canvas is not None and self.layout_data is not None:
+            cx, cy = self._detail_c_canvas
+            sc_c = self._canvas_mm_to_screen(cx, cy)
+            sc_cur = self._canvas_mm_to_screen(*self._detail_cur_canvas)
+            if sc_c and sc_cur:
+                r_src = self._detail_r_canvas if self._detail_r_canvas > 0.0 else min(35.0, max(3.5, math.hypot(self._detail_cur_canvas[0] - cx, self._detail_cur_canvas[1] - cy)))
+                sc_e = self._canvas_mm_to_screen(cx + r_src, cy)
+                r_src_px = abs(sc_e.x() - sc_c.x()) if sc_e else 0.0
+                p.save()
+                p.setRenderHint(QPainter.Antialiasing, True)
+                p.setPen(QPen(QColor(59, 130, 246), 1.8, Qt.DashDotLine))
+                p.setBrush(QColor(59, 130, 246, 22))
+                p.drawEllipse(sc_c, r_src_px, r_src_px)
+                if self._detail_r_canvas > 0.0:
+                    # Step 3: preview zoomed destination circle following cursor (green=valid, red=blocked!)
+                    max_r_dst = max(18.0, min(self.layout_data.draw_w, self.layout_data.draw_h) * 0.36)
+                    r_dst = min(r_src * 2.0, max_r_dst)
+                    sc_d = self._canvas_mm_to_screen(self._detail_cur_canvas[0] + r_dst, self._detail_cur_canvas[1])
+                    r_dst_px = abs(sc_d.x() - sc_cur.x()) if sc_d else r_src_px * 2.0
+                    ok_det, reason_det = self._validate_detail_destination(
+                        self._detail_cur_canvas[0], self._detail_cur_canvas[1], r_dst
+                    )
+                    if ok_det:
+                        p.setPen(QPen(QColor(16, 185, 129), 1.8, Qt.DashLine))
+                        p.setBrush(QColor(16, 185, 129, 26))
+                        lbl = "Clic 3: ubicar DETALLE (2:1)"
+                    else:
+                        p.setPen(QPen(QColor(239, 68, 68), 2.0, Qt.SolidLine))
+                        p.setBrush(QColor(239, 68, 68, 36))
+                        lbl = f"✕ {reason_det}"
+                    p.drawEllipse(sc_cur, r_dst_px, r_dst_px)
+                else:
+                    lbl = f"Clic 2: radio zona ({r_src:.1f} mm)"
+                badge = QRectF(sc_cur.x() + 10.0, sc_cur.y() - 24.0, max(165.0, len(lbl) * 7.2), 20.0)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(15, 23, 42, 230))
+                p.drawRoundedRect(badge, 4, 4)
+                p.setPen(QColor(255, 255, 255))
+                p.setFont(QFont("Consolas", 9, QFont.Bold))
+                p.drawText(badge, Qt.AlignCenter, lbl)
                 p.restore()
 
         # Live interactive 3-click PCD / Bolt Circle preview

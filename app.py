@@ -5992,8 +5992,9 @@ class MainWindow(QMainWindow):
                     if abs(npv.x - opv.x) > 1e-6 or abs(npv.y - opv.y) > 1e-6 or abs(ratio - 1.0) > 1e-6:
                         cd.x1 = npv.x + (cd.x1 - opv.x) * ratio
                         cd.y1 = npv.y + (cd.y1 - opv.y) * ratio
-                        cd.x2 = npv.x + (cd.x2 - opv.x) * ratio
-                        cd.y2 = npv.y + (cd.y2 - opv.y) * ratio
+                        if getattr(cd, "kind", "linear") != "detail":
+                            cd.x2 = npv.x + (cd.x2 - opv.x) * ratio
+                            cd.y2 = npv.y + (cd.y2 - opv.y) * ratio
                         if getattr(cd, "kind", "linear") == "angle":
                             cd.x3 = npv.x + (cd.x3 - opv.x) * ratio
                             cd.y3 = npv.y + (cd.y3 - opv.y) * ratio

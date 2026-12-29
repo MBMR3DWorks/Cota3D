@@ -1375,6 +1375,9 @@ def view_clearance_rect(
         for cd in custom_dims:
             if not getattr(cd, "visible", True) or getattr(cd, "view_name", "") != vname:
                 continue
+            if getattr(cd, "kind", "linear") == "detail":
+                # Detail callout & magnified circle are positioned freely by the user; never distort ortho block bounds
+                continue
             x0 = min(x0, cd.x1 - 4.0, cd.x2 - 4.0)
             x1 = max(x1, cd.x1 + 4.0, cd.x2 + 4.0)
             y0 = min(y0, cd.y1 - 4.0, cd.y2 - 4.0)
