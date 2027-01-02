@@ -15,7 +15,7 @@ from layout import PAPER_SIZES_MM
 from i18n import I18N_UI, LANGUAGE_CHOICES, SUPPORTED_LANGUAGES, normalize_lang, tr_ui
 from i18n_ui_full import detect_os_lang
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "3.0.0"
 PROJECT_EXT = ".cota3d"
 PROJECT_SCHEMA_VERSION = 1
 HOTKEY_DEFS: List[Tuple[str, str, str, str]] = [
@@ -445,9 +445,37 @@ QPushButton#exportDropBtn::menu-indicator {
     width: 0px;
 }
 QFrame#previewNavBar {
-    background-color: #161b24;
+    background-color: #11161f;
     border: none;
-    border-bottom: 1px solid #283347;
+    border-bottom: 1px solid #1e2738;
+}
+QFrame#cadPillDock {
+    background-color: #161b24;
+    border: 1px solid #283347;
+    border-radius: 10px;
+}
+QFrame#cadToolSep {
+    background-color: #283347;
+    margin: 0 3px;
+}
+QPushButton#drawerTogglePill {
+    background-color: #161b24;
+    border: 1px solid #283347;
+    border-radius: 8px;
+    padding: 4px 11px;
+    color: #9fb0ca;
+    font-weight: 600;
+    font-size: 11px;
+}
+QPushButton#drawerTogglePill:hover {
+    background-color: #1d2636;
+    border-color: #3b82f6;
+    color: #f3f6fc;
+}
+QPushButton#drawerTogglePill:checked {
+    background-color: rgba(59, 130, 246, 0.18);
+    border-color: #3b82f6;
+    color: #60a5fa;
 }
 QMenu {
     background-color: #1a2230;
@@ -625,26 +653,24 @@ QTabBar#workspaceTabBar {
     border: none;
 }
 QTabBar#workspaceTabBar::tab {
-    background-color: #1a2230;
+    background-color: #161b24;
     border: 1px solid #283347;
-    border-bottom: none;
-    border-top-left-radius: 6px;
-    border-top-right-radius: 6px;
-    padding: 5px 12px;
-    margin-right: 3px;
+    border-radius: 7px;
+    padding: 4px 11px;
+    margin-right: 4px;
     color: #8ea0bc;
     font-weight: 500;
-    max-width: 210px;
+    max-width: 200px;
 }
 QTabBar#workspaceTabBar::tab:hover {
-    background-color: #222d40;
+    background-color: #1e2738;
     color: #f3f6fc;
 }
 QTabBar#workspaceTabBar::tab:selected {
-    background-color: #11161f;
-    color: #60a5fa;
+    background-color: rgba(59, 130, 246, 0.18);
+    border-color: #3b82f6;
+    color: #f3f6fc;
     font-weight: 700;
-    border-top: 2px solid #3b82f6;
 }
 QFrame#compareHeaderBar {
     background-color: #161b24;
@@ -866,9 +892,37 @@ QPushButton#exportDropBtn::menu-indicator {
     width: 0px;
 }
 QFrame#previewNavBar {
-    background-color: #f4f5f7;
+    background-color: #eef2f7;
     border: none;
-    border-bottom: 1px solid #dfe3e8;
+    border-bottom: 1px solid #d8dee6;
+}
+QFrame#cadPillDock {
+    background-color: #ffffff;
+    border: 1px solid #d0d7de;
+    border-radius: 10px;
+}
+QFrame#cadToolSep {
+    background-color: #d8dee6;
+    margin: 0 3px;
+}
+QPushButton#drawerTogglePill {
+    background-color: #ffffff;
+    border: 1px solid #d0d7de;
+    border-radius: 8px;
+    padding: 4px 11px;
+    color: #475569;
+    font-weight: 600;
+    font-size: 11px;
+}
+QPushButton#drawerTogglePill:hover {
+    background-color: #f8fafc;
+    border-color: #2563eb;
+    color: #1e293b;
+}
+QPushButton#drawerTogglePill:checked {
+    background-color: rgba(37, 99, 235, 0.10);
+    border-color: #2563eb;
+    color: #2563eb;
 }
 QMenu {
     background-color: #ffffff;
@@ -1045,26 +1099,24 @@ QTabBar#workspaceTabBar {
     border: none;
 }
 QTabBar#workspaceTabBar::tab {
-    background-color: #e2e6ec;
+    background-color: #eef2f7;
     border: 1px solid #d0d7de;
-    border-bottom: none;
-    border-top-left-radius: 5px;
-    border-top-right-radius: 5px;
-    padding: 5px 12px;
-    margin-right: 3px;
+    border-radius: 7px;
+    padding: 4px 11px;
+    margin-right: 4px;
     color: #57606a;
     font-weight: 500;
-    max-width: 210px;
+    max-width: 200px;
 }
 QTabBar#workspaceTabBar::tab:hover {
-    background-color: #f8fafc;
+    background-color: #ffffff;
     color: #1f2328;
 }
 QTabBar#workspaceTabBar::tab:selected {
-    background-color: #ffffff;
+    background-color: rgba(37, 99, 235, 0.10);
+    border-color: #2563eb;
     color: #2563eb;
     font-weight: 700;
-    border-top: 2px solid #2563eb;
 }
 QFrame#compareHeaderBar {
     background-color: #f8fafc;

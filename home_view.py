@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
@@ -316,6 +316,20 @@ _RELEASE_NEWS = [
 ]
 
 
+def _make_close_x_icon(color_hex: str = "#94a3b8") -> QIcon:
+    """Draw a pixel-perfect centered vector X icon (avoids font baseline drift on Windows/Linux)."""
+    pm = QPixmap(12, 12)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    pen = QPen(QColor(color_hex), 1.6, Qt.SolidLine, Qt.RoundCap)
+    p.setPen(pen)
+    p.drawLine(QPointF(3.0, 3.0), QPointF(9.0, 9.0))
+    p.drawLine(QPointF(9.0, 3.0), QPointF(3.0, 9.0))
+    p.end()
+    return QIcon(pm)
+
+
 def _tr_home(lang: str, key: str) -> str:
     d = _HOME_I18N.get(lang) or _HOME_I18N["en"]
     return d.get(key) or _HOME_I18N["en"].get(key, key)
@@ -429,30 +443,52 @@ class _ClickableCard(QFrame):
 
 
 class _ExpandableBrandButton(QPushButton):
-    """Bottom-left MBMR brand button that expands on hover with tagline & opens website."""
+    """Bottom-left MBMR brand button that smoothly animates open on hover & opens website."""
 
     def __init__(self, icon: QIcon, hover_text: str, parent=None):
         super().__init__(parent)
         self._hover_text = hover_text
+        self._collapsed_w = 44
+        self._expanded_w = 192
         self.setIcon(icon)
         self.setIconSize(QSize(26, 26))
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedHeight(40)
+        self.setMinimumWidth(self._collapsed_w)
+        self.setMaximumWidth(self._collapsed_w)
         self.setText("")
         self.setToolTip("https://mbmr3dworks.github.io/Cota3D/")
         self.setObjectName("homeBrandBtn")
-        self.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self._anim = QPropertyAnimation(self, b"maximumWidth", self)
+        self._anim.setDuration(190)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.finished.connect(self._on_anim_done)
+        self._expanding = False
         self.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://mbmr3dworks.github.io/Cota3D/")))
 
     def set_hover_text(self, text: str):
         self._hover_text = text
 
+    def _on_anim_done(self):
+        if not self._expanding:
+            self.setText("")
+
     def enterEvent(self, event):
+        self._expanding = True
         self.setText("  " + self._hover_text)
+        self._anim.stop()
+        self._anim.setStartValue(self.width())
+        self._anim.setEndValue(self._expanded_w)
+        self._anim.start()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        self.setText("")
+        self._expanding = False
+        self._anim.stop()
+        self._anim.setStartValue(self.width())
+        self._anim.setEndValue(self._collapsed_w)
+        self._anim.start()
         super().leaveEvent(event)
 
 
@@ -855,15 +891,17 @@ class HomeView(QWidget):
                 padding: 2px 6px;
             }}
             QPushButton#homeRemoveBtn {{
-                border: none;
+                border: 1px solid {border};
                 border-radius: 10px;
                 color: {sub};
-                background: transparent;
+                background: {bg_rail};
                 font-size: 13px;
                 font-weight: 700;
+                padding: 0px;
             }}
             QPushButton#homeRemoveBtn:hover {{
-                background: rgba(239, 68, 68, 0.22);
+                border-color: #ef4444;
+                background: rgba(239, 68, 68, 0.25);
                 color: #ef4444;
             }}
         """)
@@ -925,9 +963,13 @@ class HomeView(QWidget):
             badge.setObjectName("homeBadge")
             top_bar.addWidget(badge)
             top_bar.addStretch()
-            btn_rm = QPushButton("×")
+            btn_rm = QPushButton("")
             btn_rm.setObjectName("homeRemoveBtn")
-            btn_rm.setFixedSize(20, 20)
+            btn_rm.setIcon(_make_close_x_icon("#cbd5e1" if self._is_dark else "#475569"))
+            btn_rm.setIconSize(QSize(11, 11))
+            btn_rm.setFixedSize(22, 22)
+            btn_rm.setCursor(Qt.PointingHandCursor)
+            btn_rm.setToolTip("Quitar de recientes")
             btn_rm.clicked.connect(lambda _=False, p=path: self.remove_recent_requested.emit(p))
             top_bar.addWidget(btn_rm)
             cl.addLayout(top_bar)

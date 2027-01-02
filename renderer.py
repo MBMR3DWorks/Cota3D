@@ -2002,11 +2002,11 @@ def _draw_title_block_iram(
         box_h=banner_h,
     )
 
-    # Lower section split into 3 columns
+    # Lower section split into 3 symmetric columns (exact 50% center alignment on A5..A0!)
     rem_h = h - banner_h
     row_h = rem_h / 3.0
-    c1 = x + w * 0.36
-    c2 = x + w * 0.70
+    c1 = x + w * 0.33
+    c2 = x + w * 0.67
 
     p.setPen(QPen(theme["border"], 0.42))
     p.drawLine(QPointF(c1, y_mid), QPointF(c1, y + h))

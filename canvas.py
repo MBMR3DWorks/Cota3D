@@ -194,6 +194,15 @@ class BlueprintCanvas(QWidget):
         self._hover_sheet_info: str = "Hoja: —"
         self._hover_global_info: str = "Global: —"
         self._hover_rel_info: str = "Relativa: —"
+        # v2.2.0 precision helpers: Alt 5x fine movement + Acotar infinite crosshair + Detalle Ctrl override
+        self._alt_fine_anchor_raw: Optional[Tuple[float, float]] = None
+        self._alt_fine_anchor_out: Optional[Tuple[float, float]] = None
+        self._last_fine_out: Optional[Tuple[float, float]] = None
+        self._alt_fine_active: bool = False
+        self._meas_hover_screen: Optional[QPointF] = None
+        self._bound_snap_v: Optional[Tuple[float, str]] = None
+        self._bound_snap_h: Optional[Tuple[float, str]] = None
+        self._detail_ctrl_held: bool = False
 
     def _reset_measure_clicks(self):
         self._meas_p1_canvas = None
@@ -217,6 +226,77 @@ class BlueprintCanvas(QWidget):
         self._detail_c_canvas = None
         self._detail_r_canvas = 0.0
         self._detail_cur_canvas = None
+        self._alt_fine_anchor_raw = None
+        self._alt_fine_anchor_out = None
+        self._alt_fine_active = False
+        self._meas_hover_screen = None
+        self._bound_snap_v = None
+        self._bound_snap_h = None
+        self._detail_ctrl_held = False
+
+    def _apply_bound_snap(
+        self,
+        gx: float,
+        gy: float,
+        shift_held: bool = False,
+        alt_held: bool = False,
+        osnap_kind: str = "",
+    ) -> Tuple[float, float, Optional[Tuple[float, str]], Optional[Tuple[float, str]]]:
+        """Magnetically snap Acotar crosshair to any view's exact outer model bounds (X/Y)."""
+        if alt_held or osnap_kind or self.layout_data is None or not self.layout_data.placed_views:
+            return gx, gy, None, None
+
+        lock_axis = ""
+        if shift_held and self._meas_p1_canvas is not None:
+            x1, y1 = self._meas_p1_canvas
+            lock_axis = "h" if abs(gx - x1) >= abs(gy - y1) else "v"
+
+        tol_mm = max(1.0, 9.0 / max(self.zoom, 0.25))
+        best_v: Optional[Tuple[float, float, str]] = None  # (dist, x_mm, label)
+        best_h: Optional[Tuple[float, float, str]] = None  # (dist, y_mm, label)
+
+        for pv in self.layout_data.placed_views:
+            if lock_axis != "v":
+                for bx, lbl in ((pv.x, "Límite izq."), (pv.x + pv.w, "Límite der.")):
+                    d = abs(gx - bx)
+                    if d <= tol_mm and (best_v is None or d < best_v[0]):
+                        best_v = (d, float(bx), lbl)
+            if lock_axis != "h":
+                for by, lbl in ((pv.y, "Límite sup."), (pv.y + pv.h, "Límite inf.")):
+                    d = abs(gy - by)
+                    if d <= tol_mm and (best_h is None or d < best_h[0]):
+                        best_h = (d, float(by), lbl)
+
+        out_x = best_v[1] if best_v is not None else gx
+        out_y = best_h[1] if best_h is not None else gy
+        bv = (best_v[1], best_v[2]) if best_v is not None else None
+        bh = (best_h[1], best_h[2]) if best_h is not None else None
+        return out_x, out_y, bv, bh
+
+    def _apply_alt_fine(
+        self,
+        pt: Tuple[float, float],
+        alt_held: bool,
+        factor: float = 0.20,
+    ) -> Tuple[float, float]:
+        """Hold Alt for 5x slower micro-precision cursor movement (zero jump on engage)."""
+        if alt_held:
+            if not self._alt_fine_active or self._alt_fine_anchor_raw is None or self._alt_fine_anchor_out is None:
+                self._alt_fine_anchor_raw = (float(pt[0]), float(pt[1]))
+                self._alt_fine_anchor_out = (
+                    self._last_fine_out if self._last_fine_out is not None else (float(pt[0]), float(pt[1]))
+                )
+                self._alt_fine_active = True
+            rx, ry = self._alt_fine_anchor_raw
+            ox, oy = self._alt_fine_anchor_out
+            out = (ox + (pt[0] - rx) * factor, oy + (pt[1] - ry) * factor)
+            self._last_fine_out = out
+            return out
+        self._alt_fine_active = False
+        self._alt_fine_anchor_raw = None
+        self._alt_fine_anchor_out = None
+        self._last_fine_out = (float(pt[0]), float(pt[1]))
+        return pt
 
     def _any_draw_mode(self) -> bool:
         return (
@@ -1165,9 +1245,11 @@ class BlueprintCanvas(QWidget):
                 self.update()
                 return
 
-        # Allow dragging existing dimension grips directly when not mid-creation!
+        # Allow dragging existing dimension grips directly when NOT in a drawing tool
+        # (so clicking an existing hole center/point while Acotar is active starts a new dim!).
         if (
             event.button() == Qt.LeftButton
+            and not self._any_draw_mode()
             and self._meas_p1_canvas is None
             and self._radial_active is None
             and self._ang_v_canvas is None
@@ -1269,12 +1351,15 @@ class BlueprintCanvas(QWidget):
                 pt = self._screen_to_canvas_mm(event.position())
                 if pt is None:
                     return
+                alt_held = bool(event.modifiers() & Qt.AltModifier)
+                pt = self._apply_alt_fine(pt, alt_held)
                 shift_held = bool(event.modifiers() & Qt.ShiftModifier)
                 ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
 
                 if self._meas_p1_canvas is None:
                     # Click 1: pick P1
-                    sx, sy, _ = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                    sx, sy, sk = self._apply_osnap(pt[0], pt[1], shift_held=False, ctrl_held=ctrl_held)
+                    sx, sy, _bv, _bh = self._apply_bound_snap(sx, sy, shift_held=False, alt_held=alt_held, osnap_kind=sk)
                     s_scr = self._canvas_mm_to_screen(sx, sy) or event.position()
                     self._meas_p1_canvas = (sx, sy)
                     self._meas_p1_screen = s_scr
@@ -1283,7 +1368,8 @@ class BlueprintCanvas(QWidget):
                     self.update()
                 elif self._meas_p2_canvas is None:
                     # Click 2: pick P2 (then drag outward for Click 3!)
-                    sx, sy, _ = self._apply_osnap(pt[0], pt[1], shift_held=shift_held, ctrl_held=ctrl_held)
+                    sx, sy, sk = self._apply_osnap(pt[0], pt[1], shift_held=shift_held, ctrl_held=ctrl_held)
+                    sx, sy, _bv, _bh = self._apply_bound_snap(sx, sy, shift_held=shift_held, alt_held=alt_held, osnap_kind=sk)
                     x1, y1 = self._meas_p1_canvas
                     if math.hypot(sx - x1, sy - y1) < 0.05:
                         return
@@ -1367,6 +1453,8 @@ class BlueprintCanvas(QWidget):
                 pt = self._screen_to_canvas_mm(event.position())
                 if pt is None:
                     return
+                alt_held = bool(event.modifiers() & Qt.AltModifier)
+                pt = self._apply_alt_fine(pt, alt_held)
                 shift_held = bool(event.modifiers() & Qt.ShiftModifier)
                 ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
                 if self._ang_v_canvas is None:
@@ -1427,6 +1515,8 @@ class BlueprintCanvas(QWidget):
                 pt = self._screen_to_canvas_mm(event.position())
                 if pt is None:
                     return
+                alt_held = bool(event.modifiers() & Qt.AltModifier)
+                pt = self._apply_alt_fine(pt, alt_held)
                 shift_held = bool(event.modifiers() & Qt.ShiftModifier)
                 ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
                 if self._note_p1_canvas is None:
@@ -1507,12 +1597,14 @@ class BlueprintCanvas(QWidget):
                     cx, cy = self._detail_c_canvas
                     r = self._detail_r_canvas
                     dx_d, dy_d = pt[0], pt[1]
+                    ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
                     max_r_dst = max(18.0, min(self.layout_data.draw_w, self.layout_data.draw_h) * 0.36)
                     r_dst = min(r * 2.0, max_r_dst)
-                    ok_det, reason_det = self._validate_detail_destination(dx_d, dy_d, r_dst)
-                    if not ok_det:
-                        self.move_rejected.emit(reason_det)
-                        return
+                    if not ctrl_held:
+                        ok_det, reason_det = self._validate_detail_destination(dx_d, dy_d, r_dst)
+                        if not ok_det:
+                            self.move_rejected.emit(reason_det)
+                            return
                     vname = _find_view_for_point(self.layout_data, cx, cy)
                     self._reset_measure_clicks()
                     self.update()
@@ -1695,6 +1787,8 @@ class BlueprintCanvas(QWidget):
         if self._drag_move_keys and self.layout_data is not None and self._drag_move_start_canvas is not None:
             pt = self._screen_to_canvas_mm_any(pos)
             if pt is not None:
+                alt_held = bool(event.modifiers() & Qt.AltModifier)
+                pt = self._apply_alt_fine(pt, alt_held)
                 ddx = pt[0] - self._drag_move_start_canvas[0]
                 ddy = pt[1] - self._drag_move_start_canvas[1]
                 if event.modifiers() & Qt.ShiftModifier:
@@ -1702,8 +1796,12 @@ class BlueprintCanvas(QWidget):
                         ddy = 0.0
                     else:
                         ddx = 0.0
-                ddx = round(ddx * 2.0) * 0.5
-                ddy = round(ddy * 2.0) * 0.5
+                if alt_held:
+                    ddx = round(ddx, 1)
+                    ddy = round(ddy, 1)
+                else:
+                    ddx = round(ddx * 2.0) * 0.5
+                    ddy = round(ddy * 2.0) * 0.5
                 # Photoshop-style magnetic centering guides (hold Ctrl to bypass snap)
                 snap_guides: List[Tuple[str, float]] = []
                 if not (event.modifiers() & Qt.ControlModifier):
@@ -1749,6 +1847,8 @@ class BlueprintCanvas(QWidget):
             idx, kind = self._drag_dim_handle
             pt = self._screen_to_canvas_mm(pos)
             if pt is not None and 0 <= idx < len(self.config.custom_dims):
+                alt_held = bool(event.modifiers() & Qt.AltModifier)
+                pt = self._apply_alt_fine(pt, alt_held)
                 cd = self.config.custom_dims[idx]
                 ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
                 k = getattr(cd, "kind", "linear")
@@ -1770,14 +1870,14 @@ class BlueprintCanvas(QWidget):
                         zk = max(1.25, min(6.0, float(getattr(cd, "detail_scale", 2.0) or 2.0)))
                         max_r_dst = max(18.0, min(self.layout_data.draw_w, self.layout_data.draw_h) * 0.36)
                         r_dst = min(new_r * zk, max_r_dst)
-                        ok_d, _ = self._validate_detail_destination(cd.x2, cd.y2, r_dst)
+                        ok_d = True if ctrl_held else self._validate_detail_destination(cd.x2, cd.y2, r_dst)[0]
                         if ok_d or new_r < float(getattr(cd, "radius_mm", 10.0)):
                             cd.radius_mm = new_r
                     else:
                         zk = max(1.25, min(6.0, float(getattr(cd, "detail_scale", 2.0) or 2.0)))
                         max_r_dst = max(18.0, min(self.layout_data.draw_w, self.layout_data.draw_h) * 0.36)
                         r_dst = min(max(3.5, min(35.0, float(getattr(cd, "radius_mm", 10.0)))) * zk, max_r_dst)
-                        ok_d, _ = self._validate_detail_destination(pt[0], pt[1], r_dst)
+                        ok_d = True if ctrl_held else self._validate_detail_destination(pt[0], pt[1], r_dst)[0]
                         if ok_d:
                             cd.x2, cd.y2 = pt[0], pt[1]
                 elif k == "angle":
@@ -1814,6 +1914,7 @@ class BlueprintCanvas(QWidget):
         if self._drag_balloon_item is not None and self.layout_data is not None and self._drag_balloon_start_canvas is not None:
             pt = self._screen_to_canvas_mm_any(pos)
             if pt is not None:
+                pt = self._apply_alt_fine(pt, bool(event.modifiers() & Qt.AltModifier))
                 ddx = pt[0] - self._drag_balloon_start_canvas[0]
                 ddy = pt[1] - self._drag_balloon_start_canvas[1]
                 if event.modifiers() & Qt.ShiftModifier:
@@ -1850,7 +1951,8 @@ class BlueprintCanvas(QWidget):
                 self.setCursor(Qt.OpenHandCursor if hk else Qt.ArrowCursor)
                 need_upd = True
         if (
-            self._meas_p1_canvas is None
+            not self._any_draw_mode()
+            and self._meas_p1_canvas is None
             and self._radial_active is None
             and self._ang_v_canvas is None
             and self._note_p1_canvas is None
@@ -1888,6 +1990,8 @@ class BlueprintCanvas(QWidget):
         if self.measure_mode and self.layout_data is not None:
             pt = self._screen_to_canvas_mm(pos)
             if pt is not None:
+                alt_held = bool(event.modifiers() & Qt.AltModifier)
+                pt = self._apply_alt_fine(pt, alt_held)
                 if self._meas_p2_canvas is not None and self._meas_p1_canvas is not None:
                     # Step 3: dragging outward to place offset dimension line
                     x1, y1 = self._meas_p1_canvas
@@ -1895,26 +1999,37 @@ class BlueprintCanvas(QWidget):
                     self._meas_offset_mm = self._compute_perp_offset(x1, y1, x2, y2, pt[0], pt[1])
                     self._active_snap_screen = None
                     self._active_snap_kind = ""
+                    self._meas_hover_screen = None
+                    self._bound_snap_v = None
+                    self._bound_snap_h = None
                     need_upd = True
                 else:
                     shift_held = bool(event.modifiers() & Qt.ShiftModifier)
                     ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
                     sx, sy, kind = self._apply_osnap(pt[0], pt[1], shift_held=shift_held, ctrl_held=ctrl_held)
+                    sx, sy, bv, bh = self._apply_bound_snap(sx, sy, shift_held=shift_held, alt_held=alt_held, osnap_kind=kind)
+                    self._bound_snap_v = bv
+                    self._bound_snap_h = bh
                     s_scr = self._canvas_mm_to_screen(sx, sy) or pos
                     self._active_snap_kind = kind
                     self._active_snap_screen = s_scr if kind else None
+                    self._meas_hover_screen = s_scr
                     if self._meas_p1_canvas is not None:
                         self._meas_cur_canvas = (sx, sy)
                         self._meas_cur_screen = s_scr
                     need_upd = True
-            elif self._active_snap_screen is not None:
+            elif self._active_snap_screen is not None or self._meas_hover_screen is not None:
                 self._active_snap_screen = None
                 self._active_snap_kind = ""
+                self._meas_hover_screen = None
+                self._bound_snap_v = None
+                self._bound_snap_h = None
                 need_upd = True
         if self.detail_mode and self._detail_c_canvas is not None and self.layout_data is not None:
             pt = self._screen_to_canvas_mm(pos)
             if pt is not None:
                 self._detail_cur_canvas = pt
+                self._detail_ctrl_held = bool(event.modifiers() & Qt.ControlModifier)
                 need_upd = True
         if self.pcd_mode and self.layout_data is not None:
             pt = self._screen_to_canvas_mm(pos)
@@ -2017,6 +2132,9 @@ class BlueprintCanvas(QWidget):
             self.update()
             return
         if self._drag_move_keys:
+            self._alt_fine_active = False
+            self._alt_fine_anchor_raw = None
+            self._alt_fine_anchor_out = None
             sol = dict(self._drag_move_solution)
             valid = self._drag_move_valid
             reason = self._drag_move_reason
@@ -2040,6 +2158,9 @@ class BlueprintCanvas(QWidget):
                 self.move_rejected.emit(reason)
             return
         if self._drag_dim_handle is not None:
+            self._alt_fine_active = False
+            self._alt_fine_anchor_raw = None
+            self._alt_fine_anchor_out = None
             moved = self._drag_dim_moved
             self._drag_dim_handle = None
             self._drag_dim_moved = False
@@ -2271,20 +2392,23 @@ class BlueprintCanvas(QWidget):
                     p.setPen(QColor(255, 255, 255))
                     p.setFont(QFont("Consolas", 9, QFont.Bold))
                     p.drawText(badge, Qt.AlignCenter, format_dim_value(dist_mm, self.config.dim_unit))
-            elif self._meas_p1_screen is not None and self._meas_cur_screen is not None and self._meas_cur_canvas is not None:
-                p.setPen(QPen(QColor(239, 68, 68), 1.8, Qt.DashLine))
-                p.drawLine(self._meas_p1_screen, self._meas_cur_screen)
-                x1, y1 = self._meas_p1_canvas
-                x2, y2 = self._meas_cur_canvas
-                dist_mm = math.hypot(x2 - x1, y2 - y1) / max(self.layout_data.effective_scale, 1e-6)
-                mid = (self._meas_p1_screen + self._meas_cur_screen) * 0.5
-                badge = QRectF(mid.x() - 44, mid.y() - 24, 88, 20)
-                p.setBrush(QColor(220, 38, 38, 230))
-                p.setPen(Qt.NoPen)
-                p.drawRoundedRect(badge, 4, 4)
-                p.setPen(QColor(255, 255, 255))
-                p.setFont(QFont("Consolas", 9, QFont.Bold))
-                p.drawText(badge, Qt.AlignCenter, format_dim_value(dist_mm, self.config.dim_unit))
+            elif self._meas_p1_canvas is not None and self._meas_cur_canvas is not None:
+                sp1 = self._canvas_mm_to_screen(*self._meas_p1_canvas)
+                scur = self._canvas_mm_to_screen(*self._meas_cur_canvas)
+                if sp1 is not None and scur is not None:
+                    p.setPen(QPen(QColor(239, 68, 68), 1.8, Qt.DashLine))
+                    p.drawLine(sp1, scur)
+                    x1, y1 = self._meas_p1_canvas
+                    x2, y2 = self._meas_cur_canvas
+                    dist_mm = math.hypot(x2 - x1, y2 - y1) / max(self.layout_data.effective_scale, 1e-6)
+                    mid = (sp1 + scur) * 0.5
+                    badge = QRectF(mid.x() - 44, mid.y() - 24, 88, 20)
+                    p.setBrush(QColor(220, 38, 38, 230))
+                    p.setPen(Qt.NoPen)
+                    p.drawRoundedRect(badge, 4, 4)
+                    p.setPen(QColor(255, 255, 255))
+                    p.setFont(QFont("Consolas", 9, QFont.Bold))
+                    p.drawText(badge, Qt.AlignCenter, format_dim_value(dist_mm, self.config.dim_unit))
             p.restore()
 
         # Live interactive 4-click angular preview
@@ -2396,17 +2520,21 @@ class BlueprintCanvas(QWidget):
                     r_dst = min(r_src * 2.0, max_r_dst)
                     sc_d = self._canvas_mm_to_screen(self._detail_cur_canvas[0] + r_dst, self._detail_cur_canvas[1])
                     r_dst_px = abs(sc_d.x() - sc_cur.x()) if sc_d else r_src_px * 2.0
-                    ok_det, reason_det = self._validate_detail_destination(
-                        self._detail_cur_canvas[0], self._detail_cur_canvas[1], r_dst
+                    ok_det, reason_det = (
+                        (True, "")
+                        if self._detail_ctrl_held
+                        else self._validate_detail_destination(
+                            self._detail_cur_canvas[0], self._detail_cur_canvas[1], r_dst
+                        )
                     )
                     if ok_det:
                         p.setPen(QPen(QColor(16, 185, 129), 1.8, Qt.DashLine))
                         p.setBrush(QColor(16, 185, 129, 26))
-                        lbl = "Clic 3: ubicar DETALLE (2:1)"
+                        lbl = "Clic 3: ubicar libre (Ctrl)" if self._detail_ctrl_held else "Clic 3: ubicar DETALLE (2:1)"
                     else:
                         p.setPen(QPen(QColor(239, 68, 68), 2.0, Qt.SolidLine))
                         p.setBrush(QColor(239, 68, 68, 36))
-                        lbl = f"✕ {reason_det}"
+                        lbl = f"✕ {reason_det} (Ctrl = libre)"
                     p.drawEllipse(sc_cur, r_dst_px, r_dst_px)
                 else:
                     lbl = f"Clic 2: radio zona ({r_src:.1f} mm)"
@@ -2446,6 +2574,48 @@ class BlueprintCanvas(QWidget):
                     p.setFont(QFont("Consolas", 9, QFont.Bold))
                     p.drawText(badge, Qt.AlignCenter, lbl)
                 p.restore()
+
+        # Infinite alignment crosshair guides while Acotar is active (P1 / P2)
+        if (
+            self.measure_mode
+            and self._meas_p2_canvas is None
+            and self._meas_hover_screen is not None
+            and self.layout_data is not None
+        ):
+            p.save()
+            sp_g = self._active_snap_screen if self._active_snap_screen is not None else self._meas_hover_screen
+            # Horizontal line (emerald if magnetically snapped to top/bottom model bound, cyan otherwise)
+            if self._bound_snap_h is not None:
+                p.setPen(QPen(QColor(16, 185, 129, 220), 1.6, Qt.DashLine))
+            else:
+                p.setPen(QPen(QColor(6, 182, 212, 130), 1.0, Qt.DashLine))
+            p.drawLine(QPointF(0.0, sp_g.y()), QPointF(float(self.width()), sp_g.y()))
+            # Vertical line (emerald if magnetically snapped to left/right model bound, cyan otherwise)
+            if self._bound_snap_v is not None:
+                p.setPen(QPen(QColor(16, 185, 129, 220), 1.6, Qt.DashLine))
+            else:
+                p.setPen(QPen(QColor(6, 182, 212, 130), 1.0, Qt.DashLine))
+            p.drawLine(QPointF(sp_g.x(), 0.0), QPointF(sp_g.x(), float(self.height())))
+
+            # Optional compact pill for magnetic bound snap or Alt fine mode
+            tags: List[str] = []
+            if self._bound_snap_v is not None:
+                tags.append(self._bound_snap_v[1])
+            if self._bound_snap_h is not None:
+                tags.append(self._bound_snap_h[1])
+            if self._alt_fine_active:
+                tags.append("ALT · Fino 5×")
+            if tags:
+                lbl_tag = " · ".join(tags)
+                pw_t = max(86.0, len(lbl_tag) * 6.8 + 14.0)
+                pill = QRectF(sp_g.x() + 12.0, sp_g.y() + 12.0, pw_t, 18.0)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(5, 150, 105, 230) if (self._bound_snap_v or self._bound_snap_h) else QColor(14, 116, 144, 225))
+                p.drawRoundedRect(pill, 4, 4)
+                p.setPen(QColor(255, 255, 255))
+                p.setFont(QFont("Consolas", 8, QFont.Bold))
+                p.drawText(pill, Qt.AlignCenter, lbl_tag)
+            p.restore()
 
         # CAD OSNAP reticle (green circle = hole center, amber square = vertex/edge)
         if (self.measure_mode or self.angle_mode or self.note_mode or self.pcd_mode) and self._active_snap_screen is not None:

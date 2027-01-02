@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from PySide6.QtCore import QDate, QEvent, QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, QtMsgType, Signal, qInstallMessageHandler
+from PySide6.QtCore import QDate, QEasingCurve, QEvent, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QThread, QTimer, QUrl, QtMsgType, Signal, qInstallMessageHandler
 from PySide6.QtGui import (
     QAction,
     QBrush,
@@ -1124,7 +1124,48 @@ class MainWindow(QMainWindow):
             return
         self._apply_prefs_dict(prefs, include_ui_flags=True)
 
+    def _confirm_save_dirty_tab(self, tab: WorkspaceTab) -> bool:
+        """Prompt Save / Discard / Cancel when closing a tab with unsaved changes. Returns True if safe to close."""
+        if not tab or tab.model is None or not tab.project_dirty:
+            return True
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
+            return True
+        name = tab.title or (tab.model.filename if tab.model else "Plano")
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Cambios sin guardar")
+        box.setText(f"¿Querés guardar los cambios en «{name}» antes de cerrar?")
+        btn_save = box.addButton("Guardar", QMessageBox.AcceptRole)
+        btn_discard = box.addButton("No guardar", QMessageBox.DestructiveRole)
+        btn_cancel = box.addButton("Cancelar", QMessageBox.RejectRole)
+        box.setDefaultButton(btn_save)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is btn_cancel:
+            return False
+        if clicked is btn_save:
+            # Make sure this tab is active before saving
+            if tab in self._tabs:
+                tidx = self._tabs.index(tab)
+                if tidx != self._active_tab_idx:
+                    self.tab_bar.setCurrentIndex(tidx)
+            if tab.project_path:
+                self._on_save_project()
+            else:
+                self._on_save_project_as()
+            # If user cancelled the Save As dialog, abort close
+            if tab.project_dirty:
+                return False
+        return True
+
     def closeEvent(self, event):
+        if not self._updating_now and self.isVisible():
+            self._save_active_tab_state()
+            for t in list(self._tabs):
+                if t.model is not None and t.project_dirty:
+                    if not self._confirm_save_dirty_tab(t):
+                        event.ignore()
+                        return
         if (
             not self._updating_now
             and self.app_settings.get("confirm_close_with_dims", False)
@@ -1192,12 +1233,12 @@ class MainWindow(QMainWindow):
         root_lay.setContentsMargins(0, 0, 0, 0)
         root_lay.setSpacing(0)
 
-        # --- Friendly Option A Top Bar (☰ Home Menu + Logo + Abrir + File Pill/Badge | Imprimir + Exportar | Tema + ?) ---
+        # --- v3.0.0 Unified CAD Exchanger Top Bar (MBMR + Abrir + Integrated Tabs | Badge + Guardar + Imprimir + Exportar | Tema + Ajustes + ?) ---
         toolbar_frame = QFrame()
         toolbar_frame.setObjectName("topToolbar")
         top_bar = QHBoxLayout(toolbar_frame)
-        top_bar.setContentsMargins(12, 7, 12, 7)
-        top_bar.setSpacing(8)
+        top_bar.setContentsMargins(10, 5, 10, 5)
+        top_bar.setSpacing(6)
 
         self.btn_home_menu = QPushButton("☰")
         self.btn_home_menu.setObjectName("flatBtn")
@@ -1240,20 +1281,57 @@ class MainWindow(QMainWindow):
         self.btn_open.clicked.connect(self._on_open_dialog)
         top_bar.addWidget(self.btn_open)
 
+        sep_tabs = QFrame()
+        sep_tabs.setObjectName("topSep")
+        sep_tabs.setFixedSize(1, 20)
+        top_bar.addWidget(sep_tabs)
+
+        # Integrated document tabs right inside the top bar (CAD Exchanger / Fusion 360 style)
+        self.tab_bar = _CompactTabBar()
+        self.tab_bar.setObjectName("workspaceTabBar")
+        self.tab_bar.setTabsClosable(True)
+        self.tab_bar.setMovable(True)
+        self.tab_bar.setExpanding(False)
+        self.tab_bar.setUsesScrollButtons(True)
+        self.tab_bar.setElideMode(Qt.ElideRight)
+        self.tab_bar.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        self.tab_bar.setDocumentMode(True)
+        self.tab_bar.setDrawBase(False)
+        self.tab_bar.setToolTip("Pestañas de proyecto (doble clic para renombrar, ＋ para agregar, ⧉ para duplicar)")
+        self.tab_bar.currentChanged.connect(self._on_tab_changed)
+        self.tab_bar.tabCloseRequested.connect(self._on_close_tab)
+        self.tab_bar.tabBarDoubleClicked.connect(self._on_rename_tab)
+        self.tab_bar.tabMoved.connect(self._on_tab_moved)
+        top_bar.addWidget(self.tab_bar, 0, Qt.AlignVCenter)
+
+        self.btn_new_tab = QPushButton("")
+        self.btn_new_tab.setObjectName("tabAddBtn")
+        self.btn_new_tab.setFixedSize(28, 26)
+        self.btn_new_tab.setIconSize(QSize(13, 13))
+        self.btn_new_tab.setCursor(Qt.PointingHandCursor)
+        self.btn_new_tab.setToolTip("Nueva pestaña vacía (Ctrl+T)")
+        self.btn_new_tab.clicked.connect(self._on_new_tab)
+        top_bar.addWidget(self.btn_new_tab, 0, Qt.AlignVCenter)
+
+        self.btn_dup_tab = QPushButton("⧉")
+        self.btn_dup_tab.setObjectName("iconTopBtn")
+        self.btn_dup_tab.setFixedSize(28, 26)
+        self.btn_dup_tab.setCursor(Qt.PointingHandCursor)
+        self.btn_dup_tab.setToolTip("Duplicar la pestaña actual para probar otra variante (Ctrl+Shift+T)")
+        self.btn_dup_tab.clicked.connect(lambda: self._on_duplicate_tab(switch_to_new=True))
+        top_bar.addWidget(self.btn_dup_tab, 0, Qt.AlignVCenter)
+
+        # Backwards-compat hidden file pill (active tab now displays filename cleanly)
         self.btn_file_pill = QPushButton("Ningún modelo cargado")
         self.btn_file_pill.setObjectName("filePillBtn")
-        self.btn_file_pill.setCursor(Qt.PointingHandCursor)
-        self.btn_file_pill.setMaximumWidth(420)
-        self.btn_file_pill.setToolTip("Hacé clic para abrir o cambiar de modelo 3D")
-        self.btn_file_pill.clicked.connect(self._on_open_dialog)
-        top_bar.addWidget(self.btn_file_pill)
+        self.btn_file_pill.hide()
+
+        top_bar.addStretch(1)
 
         self.lbl_file_badge = QLabel("")
         self.lbl_file_badge.setObjectName("fileKindBadge")
         self.lbl_file_badge.hide()
         top_bar.addWidget(self.lbl_file_badge)
-
-        top_bar.addStretch(1)
 
         # Save Per-Tab Project Button (.cota3d)
         self.btn_save = QPushButton("Guardar  ▾")
@@ -1344,22 +1422,214 @@ class MainWindow(QMainWindow):
 
         root_lay.addWidget(toolbar_frame)
 
-        # --- Main Workspace: [Edge Expand Strip] | [Collapsible Sidebar] | [Preview] ---
+        # --- v3.0.0 Floating-Style CAD Exchanger Tool Ribbon (Unified Centered Pill Dock + Compact Page Pill) ---
+        nav_frame = QFrame()
+        nav_frame.setObjectName("previewNavBar")
+        nav_bar = QHBoxLayout(nav_frame)
+        nav_bar.setContentsMargins(10, 6, 10, 6)
+        nav_bar.setSpacing(8)
+
+        nav_bar.addStretch(1)
+
+        # Centered rounded CAD Tool Pill Dock (includes Propiedades & Cotas integrated!)
+        self.cad_pill_dock = QFrame()
+        self.cad_pill_dock.setObjectName("cadPillDock")
+        dock_lay = QHBoxLayout(self.cad_pill_dock)
+        dock_lay.setContentsMargins(6, 3, 6, 3)
+        dock_lay.setSpacing(3)
+
+        def _add_dock_sep():
+            s = QFrame()
+            s.setObjectName("cadToolSep")
+            s.setFixedSize(1, 18)
+            dock_lay.addWidget(s)
+
+        self.btn_props_pill = QPushButton("☰ Propiedades")
+        self.btn_props_pill.setObjectName("flatBtn")
+        self.btn_props_pill.setCheckable(True)
+        self.btn_props_pill.setChecked(True)
+        self.btn_props_pill.setCursor(Qt.PointingHandCursor)
+        self.btn_props_pill.setToolTip("Mostrar u ocultar panel de Propiedades (Ctrl+B)")
+        self.btn_props_pill.clicked.connect(self._toggle_sidebar)
+        dock_lay.addWidget(self.btn_props_pill)
+
+        _add_dock_sep()
+
+        self.btn_fit = QPushButton("Ajustar")
+        self.btn_fit.setObjectName("flatBtn")
+        self.btn_fit.setToolTip("Ajustar plano a la ventana (Ctrl+0)")
+        self.btn_fit.clicked.connect(lambda: self.canvas.fit_view())
+        dock_lay.addWidget(self.btn_fit)
+
+        self.btn_mode_mosaic = QPushButton("Vista: Mosaico")
+        self.btn_mode_mosaic.setObjectName("flatBtn")
+        self.btn_mode_mosaic.setCheckable(True)
+        self.btn_mode_mosaic.setChecked(True)
+        self.btn_mode_mosaic.setToolTip("Alternar entre vista Mosaico completo y Hoja individual")
+        self.btn_mode_mosaic.toggled.connect(self._on_mosaic_toggled)
+        dock_lay.addWidget(self.btn_mode_mosaic)
+
+        self.btn_hud = QPushButton("Coords")
+        self.btn_hud.setObjectName("flatBtn")
+        self.btn_hud.setCheckable(True)
+        self.btn_hud.setChecked(False)
+        self.btn_hud.setToolTip("Mostrar metadatos del archivo y coordenadas globales/relativas flotantes (Ctrl+I)")
+        self.btn_hud.toggled.connect(self._on_hud_toggled)
+        dock_lay.addWidget(self.btn_hud)
+
+        _add_dock_sep()
+
+        self.btn_measure = QPushButton("Acotar")
+        self.btn_measure.setObjectName("flatBtn")
+        self.btn_measure.setCheckable(True)
+        self.btn_measure.setChecked(False)
+        self.btn_measure.setToolTip("Acotar (3 clics): Ctrl=imán, Shift=0°/90°, Alt=movimiento fino 5×")
+        self.btn_measure.toggled.connect(self._on_measure_toggled)
+        dock_lay.addWidget(self.btn_measure)
+
+        self.btn_radial = QPushButton("Ø / R")
+        self.btn_radial.setObjectName("flatBtn")
+        self.btn_radial.setCheckable(True)
+        self.btn_radial.setChecked(False)
+        self.btn_radial.setToolTip("Acotar Diámetro (Ø) o Radio (R) IRAM 4513: Clic 1 = círculo/arco, Clic 2 = ubicar (Clic der. = Ø/R)")
+        self.btn_radial.toggled.connect(self._on_radial_toggled)
+        dock_lay.addWidget(self.btn_radial)
+
+        self.btn_angle = QPushButton("∠ Ángulo")
+        self.btn_angle.setObjectName("flatBtn")
+        self.btn_angle.setCheckable(True)
+        self.btn_angle.setChecked(False)
+        self.btn_angle.setToolTip("Acotar ángulo (∠): Clic 1 = Vértice, Clic 2 = Brazo 1, Clic 3 = Brazo 2")
+        self.btn_angle.toggled.connect(self._on_angle_toggled)
+        dock_lay.addWidget(self.btn_angle)
+
+        self.btn_pcd = QPushButton("◎ PCD")
+        self.btn_pcd.setObjectName("flatBtn")
+        self.btn_pcd.setCheckable(True)
+        self.btn_pcd.setChecked(False)
+        self.btn_pcd.setToolTip("Círculo de centros / PCD (Bolt Circle): Clic 1 = Centro, Clic 2 = Agujero, Clic 3 = Ubicar")
+        self.btn_pcd.toggled.connect(self._on_pcd_toggled)
+        dock_lay.addWidget(self.btn_pcd)
+
+        self.btn_note = QPushButton("Nota")
+        self.btn_note.setObjectName("flatBtn")
+        self.btn_note.setCheckable(True)
+        self.btn_note.setChecked(False)
+        self.btn_note.setToolTip("Nota con flecha: Clic 1 = punta sobre pieza, Clic 2 = ubicación del texto")
+        self.btn_note.toggled.connect(self._on_note_toggled)
+        dock_lay.addWidget(self.btn_note)
+
+        self.btn_roughness = QPushButton("Ra")
+        self.btn_roughness.setObjectName("flatBtn")
+        self.btn_roughness.setCheckable(True)
+        self.btn_roughness.setChecked(False)
+        self.btn_roughness.setToolTip("Símbolo de rugosidad superficial (ISO 1302 / IRAM 4517)")
+        self.btn_roughness.toggled.connect(self._on_roughness_toggled)
+        dock_lay.addWidget(self.btn_roughness)
+
+        self.btn_detail = QPushButton("Detalle")
+        self.btn_detail.setObjectName("flatBtn")
+        self.btn_detail.setCheckable(True)
+        self.btn_detail.setChecked(False)
+        self.btn_detail.setToolTip("Vista de Detalle circular (2:1): Clic 1 = centro, Clic 2 = radio, Clic 3 = ubicar (Ctrl = libre)")
+        self.btn_detail.toggled.connect(self._on_detail_toggled)
+        dock_lay.addWidget(self.btn_detail)
+
+        _add_dock_sep()
+
+        self.btn_move_views = QPushButton("Mover vistas")
+        self.btn_move_views.setObjectName("flatBtn")
+        self.btn_move_views.setCheckable(True)
+        self.btn_move_views.setChecked(False)
+        self.btn_move_views.setToolTip("Reubicar vistas estilo Sims (Shift=eje, Alt=fino 0.1 mm, 2× clic=auto)")
+        self.btn_move_views.toggled.connect(self._on_move_views_toggled)
+        dock_lay.addWidget(self.btn_move_views)
+
+        self.btn_quick_explode = QPushButton("Explotar ▾")
+        self.btn_quick_explode.setObjectName("flatBtn")
+        self.btn_quick_explode.setToolTip("Control flotante rápido de Vista Explotada")
+        self.btn_quick_explode.clicked.connect(self._on_open_quick_explode_popover)
+        dock_lay.addWidget(self.btn_quick_explode)
+
+        self.btn_compare = QPushButton("Comparar")
+        self.btn_compare.setObjectName("flatBtn")
+        self.btn_compare.setCheckable(True)
+        self.btn_compare.setChecked(False)
+        self.btn_compare.setToolTip("Comparar lado a lado gráficos y mediciones con otra pestaña")
+        self.btn_compare.toggled.connect(self._on_toggle_compare)
+        dock_lay.addWidget(self.btn_compare)
+
+        _add_dock_sep()
+
+        self.btn_cotas_panel = QPushButton("Cotas (0)")
+        self.btn_cotas_panel.setObjectName("flatBtn")
+        self.btn_cotas_panel.setCheckable(True)
+        self.btn_cotas_panel.setChecked(False)
+        self.btn_cotas_panel.setCursor(Qt.PointingHandCursor)
+        self.btn_cotas_panel.setToolTip("Mostrar u ocultar el panel derecho de cotas manuales (Ctrl+L)")
+        self.btn_cotas_panel.toggled.connect(self._on_toggle_cotas_panel)
+        dock_lay.addWidget(self.btn_cotas_panel)
+
+        nav_bar.addWidget(self.cad_pill_dock)
+        nav_bar.addStretch(1)
+
+        self.btn_sheet_main = QPushButton("Hoja 1: Plano")
+        self.btn_sheet_main.setObjectName("flatBtn")
+        self.btn_sheet_main.setCheckable(True)
+        self.btn_sheet_main.setChecked(True)
+        self.btn_sheet_main.setToolTip("Ver Hoja 1 (Plano técnico con vistas ortográficas y cortes)")
+        self.btn_sheet_main.clicked.connect(lambda: self._switch_active_sheet("main"))
+        self.btn_sheet_main.hide()
+        nav_bar.addWidget(self.btn_sheet_main)
+
+        self.btn_sheet_asm = QPushButton("Hoja 2: Ensamble")
+        self.btn_sheet_asm.setObjectName("flatBtn")
+        self.btn_sheet_asm.setCheckable(True)
+        self.btn_sheet_asm.setChecked(False)
+        self.btn_sheet_asm.setToolTip("Ver Hoja 2 independiente (Vista explosionada + globos + tabla BOM)")
+        self.btn_sheet_asm.clicked.connect(lambda: self._switch_active_sheet("assembly"))
+        self.btn_sheet_asm.hide()
+        nav_bar.addWidget(self.btn_sheet_asm)
+
+        page_pill = QFrame()
+        page_pill.setObjectName("cadPillDock")
+        page_lay = QHBoxLayout(page_pill)
+        page_lay.setContentsMargins(4, 2, 4, 2)
+        page_lay.setSpacing(2)
+
+        self.btn_prev_page = QPushButton("‹")
+        self.btn_prev_page.setObjectName("flatBtn")
+        self.btn_prev_page.setFixedWidth(24)
+        self.btn_prev_page.setEnabled(False)
+        self.btn_prev_page.setToolTip("Hoja anterior (PgUp)")
+        self.btn_prev_page.clicked.connect(self._on_prev_page)
+        page_lay.addWidget(self.btn_prev_page)
+
+        self.lbl_page = _LxLabel("Hoja 1 / 1", self)
+        self.lbl_page.setStyleSheet("padding: 0 6px; font-weight: 600; font-size: 11px;")
+        page_lay.addWidget(self.lbl_page)
+
+        self.btn_next_page = QPushButton("›")
+        self.btn_next_page.setObjectName("flatBtn")
+        self.btn_next_page.setFixedWidth(24)
+        self.btn_next_page.setEnabled(False)
+        self.btn_next_page.setToolTip("Hoja siguiente (PgDown)")
+        self.btn_next_page.clicked.connect(self._on_next_page)
+        page_lay.addWidget(self.btn_next_page)
+        nav_bar.addWidget(page_pill)
+
+        root_lay.addWidget(nav_frame)
+
+        # --- Main Workspace: [Collapsible Properties Drawer] | [Full-Bleed Canvas] | [Collapsible Cotas Drawer] ---
         body_row = QHBoxLayout()
         body_row.setContentsMargins(0, 0, 0, 0)
         body_row.setSpacing(0)
         root_lay.addLayout(body_row, 1)
 
-        # Slim edge handle built into left border (visible when sidebar is collapsed)
+        # Backwards-compat hidden edge button (replaced by sleek btn_props_pill in CAD ribbon)
         self.btn_edge_expand = QPushButton("")
         self.btn_edge_expand.setObjectName("edgeExpandBtn")
-        self.btn_edge_expand.setFixedWidth(18)
-        self.btn_edge_expand.setIconSize(QSize(13, 13))
-        self.btn_edge_expand.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
-        self.btn_edge_expand.setToolTip("Mostrar panel lateral (Ctrl+B)")
-        self.btn_edge_expand.setCursor(Qt.PointingHandCursor)
-        self.btn_edge_expand.clicked.connect(self._toggle_sidebar)
-        body_row.addWidget(self.btn_edge_expand)
+        self.btn_edge_expand.hide()
 
         splitter = QSplitter(Qt.Horizontal)
         splitter.setHandleWidth(1)
@@ -1367,8 +1637,8 @@ class MainWindow(QMainWindow):
 
         # Left Sidebar Wrapper (Header with built-in collapse button + Scrollable flat sections)
         self.sidebar_panel = QWidget()
-        self.sidebar_panel.setMinimumWidth(295)
-        self.sidebar_panel.setMaximumWidth(370)
+        self.sidebar_panel.setMinimumWidth(276)
+        self.sidebar_panel.setMaximumWidth(356)
         sb_outer = QVBoxLayout(self.sidebar_panel)
         sb_outer.setContentsMargins(0, 0, 0, 0)
         sb_outer.setSpacing(0)
@@ -2116,203 +2386,11 @@ class MainWindow(QMainWindow):
         scroll.setWidget(ctrl_container)
         splitter.addWidget(self.sidebar_panel)
 
-        # --- Right Preview Panel (Tab Strip + Nav Bar + Canvas / Compare Split + Compare Table) ---
+        # --- Right Preview Panel (Full-Bleed Canvas / Compare Split + Compare Table) ---
         right_widget = QWidget()
         right_lay = QVBoxLayout(right_widget)
         right_lay.setContentsMargins(0, 0, 0, 0)
         right_lay.setSpacing(0)
-
-        tab_strip = QFrame()
-        tab_strip.setObjectName("tabStripBar")
-        tab_strip_lay = QHBoxLayout(tab_strip)
-        tab_strip_lay.setContentsMargins(8, 4, 8, 0)
-        tab_strip_lay.setSpacing(0)
-
-        self.tab_bar = _CompactTabBar()
-        self.tab_bar.setObjectName("workspaceTabBar")
-        self.tab_bar.setTabsClosable(True)
-        self.tab_bar.setMovable(True)
-        self.tab_bar.setExpanding(False)
-        self.tab_bar.setUsesScrollButtons(True)
-        self.tab_bar.setElideMode(Qt.ElideRight)
-        self.tab_bar.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
-        self.tab_bar.setDocumentMode(True)
-        self.tab_bar.setDrawBase(False)
-        self.tab_bar.setToolTip("Pestañas de proyecto (doble clic para renombrar, ＋ para agregar, ⧉ para duplicar)")
-        self.tab_bar.currentChanged.connect(self._on_tab_changed)
-        self.tab_bar.tabCloseRequested.connect(self._on_close_tab)
-        self.tab_bar.tabBarDoubleClicked.connect(self._on_rename_tab)
-        self.tab_bar.tabMoved.connect(self._on_tab_moved)
-        tab_strip_lay.addWidget(self.tab_bar, 0, Qt.AlignBottom)
-
-        self.btn_new_tab = QPushButton("")
-        self.btn_new_tab.setObjectName("tabAddBtn")
-        self.btn_new_tab.setFixedSize(30, 26)
-        self.btn_new_tab.setIconSize(QSize(13, 13))
-        self.btn_new_tab.setCursor(Qt.PointingHandCursor)
-        self.btn_new_tab.setToolTip("Nueva pestaña vacía (Ctrl+T)")
-        self.btn_new_tab.clicked.connect(self._on_new_tab)
-        tab_strip_lay.addWidget(self.btn_new_tab, 0, Qt.AlignBottom)
-
-        tab_strip_lay.addStretch(1)
-
-        self.btn_dup_tab = QPushButton("⧉ Duplicar")
-        self.btn_dup_tab.setObjectName("flatBtn")
-        self.btn_dup_tab.setToolTip("Duplicar la pestaña actual para probar otra variante (comparte el modelo 3D sin consumir más RAM)")
-        self.btn_dup_tab.clicked.connect(lambda: self._on_duplicate_tab(switch_to_new=True))
-        tab_strip_lay.addWidget(self.btn_dup_tab, 0, Qt.AlignVCenter)
-        right_lay.addWidget(tab_strip)
-
-        nav_frame = QFrame()
-        nav_frame.setObjectName("previewNavBar")
-        nav_bar = QHBoxLayout(nav_frame)
-        nav_bar.setContentsMargins(10, 5, 10, 5)
-        nav_bar.setSpacing(6)
-
-        self.btn_fit = QPushButton("Ajustar vista")
-        self.btn_fit.setObjectName("flatBtn")
-        self.btn_fit.clicked.connect(lambda: self.canvas.fit_view())
-        nav_bar.addWidget(self.btn_fit)
-
-        self.btn_mode_mosaic = QPushButton("Vista: Mosaico")
-        self.btn_mode_mosaic.setObjectName("flatBtn")
-        self.btn_mode_mosaic.setCheckable(True)
-        self.btn_mode_mosaic.setChecked(True)
-        self.btn_mode_mosaic.setToolTip("Alternar entre vista Mosaico completo y Hoja individual")
-        self.btn_mode_mosaic.toggled.connect(self._on_mosaic_toggled)
-        nav_bar.addWidget(self.btn_mode_mosaic)
-
-        self.btn_hud = QPushButton("Info / Coords")
-        self.btn_hud.setObjectName("flatBtn")
-        self.btn_hud.setCheckable(True)
-        self.btn_hud.setChecked(False)
-        self.btn_hud.setToolTip("Mostrar metadatos del archivo y coordenadas globales/relativas flotantes")
-        self.btn_hud.toggled.connect(self._on_hud_toggled)
-        nav_bar.addWidget(self.btn_hud)
-
-        self.btn_measure = QPushButton("Acotar (3 clics)")
-        self.btn_measure.setObjectName("flatBtn")
-        self.btn_measure.setCheckable(True)
-        self.btn_measure.setChecked(False)
-        self.btn_measure.setToolTip("Clic 1 = P1, Clic 2 = P2, Clic 3 = ubicar cota afuera con líneas auxiliares (Ctrl=imán, Shift=0°/90°)")
-        self.btn_measure.toggled.connect(self._on_measure_toggled)
-        nav_bar.addWidget(self.btn_measure)
-
-        self.btn_radial = QPushButton("Ø / R")
-        self.btn_radial.setObjectName("flatBtn")
-        self.btn_radial.setCheckable(True)
-        self.btn_radial.setChecked(False)
-        self.btn_radial.setToolTip("Acotar Diámetro (Ø) o Radio (R) IRAM 4513: Clic 1 = círculo/arco, Clic 2 = ubicar cota (Clic der. = alternar Ø/R)")
-        self.btn_radial.toggled.connect(self._on_radial_toggled)
-        nav_bar.addWidget(self.btn_radial)
-
-        self.btn_angle = QPushButton("∠ Ángulo")
-        self.btn_angle.setObjectName("flatBtn")
-        self.btn_angle.setCheckable(True)
-        self.btn_angle.setChecked(False)
-        self.btn_angle.setToolTip("Acotar ángulo (∠): Clic 1 = Vértice, Clic 2 = Brazo 1, Clic 3 = Brazo 2 (Ctrl=imán, Shift=0°/90°)")
-        self.btn_angle.toggled.connect(self._on_angle_toggled)
-        nav_bar.addWidget(self.btn_angle)
-
-        self.btn_pcd = QPushButton("◎ PCD")
-        self.btn_pcd.setObjectName("flatBtn")
-        self.btn_pcd.setCheckable(True)
-        self.btn_pcd.setChecked(False)
-        self.btn_pcd.setToolTip("Círculo de centros / PCD (Bolt Circle): Clic 1 = Centro de pieza, Clic 2 = Centro de un agujero, Clic 3 = Ubicar cota")
-        self.btn_pcd.toggled.connect(self._on_pcd_toggled)
-        nav_bar.addWidget(self.btn_pcd)
-
-        self.btn_note = QPushButton("Nota")
-        self.btn_note.setObjectName("flatBtn")
-        self.btn_note.setCheckable(True)
-        self.btn_note.setChecked(False)
-        self.btn_note.setToolTip("Nota con flecha: Clic 1 = punta sobre pieza, Clic 2 = ubicación del texto (Ctrl=imán)")
-        self.btn_note.toggled.connect(self._on_note_toggled)
-        nav_bar.addWidget(self.btn_note)
-
-        self.btn_roughness = QPushButton("Ra")
-        self.btn_roughness.setObjectName("flatBtn")
-        self.btn_roughness.setCheckable(True)
-        self.btn_roughness.setChecked(False)
-        self.btn_roughness.setToolTip("Símbolo de rugosidad superficial (ISO 1302 / IRAM 4517): Clic 1 = superficie, Clic 2 = ubicar símbolo Ra")
-        self.btn_roughness.toggled.connect(self._on_roughness_toggled)
-        nav_bar.addWidget(self.btn_roughness)
-
-        self.btn_detail = QPushButton("Detalle")
-        self.btn_detail.setObjectName("flatBtn")
-        self.btn_detail.setCheckable(True)
-        self.btn_detail.setChecked(False)
-        self.btn_detail.setToolTip("Vista de Detalle circular (2:1): Clic 1 = centro, Clic 2 = radio de zona, Clic 3 = ubicar círculo ampliado")
-        self.btn_detail.toggled.connect(self._on_detail_toggled)
-        nav_bar.addWidget(self.btn_detail)
-
-        self.btn_move_views = QPushButton("Mover vistas")
-        self.btn_move_views.setObjectName("flatBtn")
-        self.btn_move_views.setCheckable(True)
-        self.btn_move_views.setChecked(False)
-        self.btn_move_views.setToolTip("Reubicar libremente Isométrica/Caballera/Corte A-A o el Bloque Ortográfico en grupo estilo Sims (2× clic = auto)")
-        self.btn_move_views.toggled.connect(self._on_move_views_toggled)
-        nav_bar.addWidget(self.btn_move_views)
-
-        self.btn_quick_explode = QPushButton("Explotar ▾")
-        self.btn_quick_explode.setObjectName("flatBtn")
-        self.btn_quick_explode.setToolTip("Control flotante rápido de Vista Explotada (activar, separación % y reset)")
-        self.btn_quick_explode.clicked.connect(self._on_open_quick_explode_popover)
-        nav_bar.addWidget(self.btn_quick_explode)
-
-        self.btn_cotas_panel = QPushButton("Cotas (0)")
-        self.btn_cotas_panel.setObjectName("flatBtn")
-        self.btn_cotas_panel.setCheckable(True)
-        self.btn_cotas_panel.setChecked(False)
-        self.btn_cotas_panel.setToolTip("Mostrar u ocultar el panel derecho de cotas manuales")
-        self.btn_cotas_panel.toggled.connect(self._on_toggle_cotas_panel)
-        nav_bar.addWidget(self.btn_cotas_panel)
-
-        self.btn_compare = QPushButton("Comparar")
-        self.btn_compare.setObjectName("flatBtn")
-        self.btn_compare.setCheckable(True)
-        self.btn_compare.setChecked(False)
-        self.btn_compare.setToolTip("Comparar lado a lado gráficos y mediciones con otra pestaña")
-        self.btn_compare.toggled.connect(self._on_toggle_compare)
-        nav_bar.addWidget(self.btn_compare)
-
-        nav_bar.addStretch(1)
-
-        self.btn_sheet_main = QPushButton("Hoja 1: Plano")
-        self.btn_sheet_main.setObjectName("flatBtn")
-        self.btn_sheet_main.setCheckable(True)
-        self.btn_sheet_main.setChecked(True)
-        self.btn_sheet_main.setToolTip("Ver Hoja 1 (Plano técnico con vistas ortográficas y cortes)")
-        self.btn_sheet_main.clicked.connect(lambda: self._switch_active_sheet("main"))
-        self.btn_sheet_main.hide()
-        nav_bar.addWidget(self.btn_sheet_main)
-
-        self.btn_sheet_asm = QPushButton("Hoja 2: Ensamble")
-        self.btn_sheet_asm.setObjectName("flatBtn")
-        self.btn_sheet_asm.setCheckable(True)
-        self.btn_sheet_asm.setChecked(False)
-        self.btn_sheet_asm.setToolTip("Ver Hoja 2 independiente (Vista explosionada + globos + tabla BOM)")
-        self.btn_sheet_asm.clicked.connect(lambda: self._switch_active_sheet("assembly"))
-        self.btn_sheet_asm.hide()
-        nav_bar.addWidget(self.btn_sheet_asm)
-
-        self.btn_prev_page = QPushButton("‹ Anterior")
-        self.btn_prev_page.setObjectName("flatBtn")
-        self.btn_prev_page.setEnabled(False)
-        self.btn_prev_page.clicked.connect(self._on_prev_page)
-        nav_bar.addWidget(self.btn_prev_page)
-
-        self.lbl_page = _LxLabel("Hoja 1 / 1", self)
-        self.lbl_page.setStyleSheet("padding: 0 6px; font-weight: 600;")
-        nav_bar.addWidget(self.lbl_page)
-
-        self.btn_next_page = QPushButton("Siguiente ›")
-        self.btn_next_page.setObjectName("flatBtn")
-        self.btn_next_page.setEnabled(False)
-        self.btn_next_page.clicked.connect(self._on_next_page)
-        nav_bar.addWidget(self.btn_next_page)
-
-        right_lay.addWidget(nav_frame)
 
         # Full-width aligned Compare header bar (placed ABOVE both canvases so plans align at identical Y)
         self.compare_header_bar = QFrame()
@@ -3151,6 +3229,10 @@ class MainWindow(QMainWindow):
     def _on_close_tab(self, idx: int):
         if not (0 <= idx < len(self._tabs)):
             return
+        if idx == self._active_tab_idx:
+            self._save_active_tab_state()
+        if not self._confirm_save_dirty_tab(self._tabs[idx]):
+            return
         if len(self._tabs) <= 1:
             t = self._tabs[0]
             t.model = None
@@ -3572,15 +3654,87 @@ class MainWindow(QMainWindow):
     def _set_status(self, msg: str):
         self.lbl_status.setText(self._lx(msg))
 
+    def _animate_drawer(
+        self,
+        panel: QWidget,
+        show: bool,
+        min_w: int,
+        max_w: int,
+        target_w: int,
+        anim_attr: str,
+        on_done=None,
+    ):
+        """Smoothly slide a side drawer open/closed with OutCubic easing (instant in offscreen tests)."""
+        prev = getattr(self, anim_attr, None)
+        if prev is not None:
+            try:
+                prev.stop()
+            except Exception:
+                pass
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen" or not self.isVisible():
+            panel.setMinimumWidth(min_w if show else 0)
+            panel.setMaximumWidth(max_w if show else 0)
+            panel.setVisible(show)
+            if on_done:
+                on_done()
+            return
+        if show:
+            start_w = panel.width() if panel.isVisible() else 0
+            panel.setMinimumWidth(0)
+            panel.setMaximumWidth(max(0, start_w))
+            panel.setVisible(True)
+            end_w = target_w
+        else:
+            start_w = max(0, panel.width())
+            panel.setMinimumWidth(0)
+            panel.setMaximumWidth(start_w)
+            end_w = 0
+
+        anim = QPropertyAnimation(panel, b"maximumWidth", self)
+        anim.setDuration(200)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.setStartValue(start_w)
+        anim.setEndValue(end_w)
+
+        def _finish():
+            if show:
+                panel.setMinimumWidth(min_w)
+                panel.setMaximumWidth(max_w)
+            else:
+                panel.setVisible(False)
+                panel.setMinimumWidth(min_w)
+                panel.setMaximumWidth(max_w)
+            if on_done:
+                on_done()
+
+        anim.finished.connect(_finish)
+        setattr(self, anim_attr, anim)
+        anim.start()
+
     def _toggle_sidebar(self):
         self.sidebar_visible = not self.sidebar_visible
-        self._apply_sidebar_visibility()
+        self._apply_sidebar_visibility(animate=True)
         self._save_all_prefs()
-        QTimer.singleShot(30, self.canvas.fit_view)
 
-    def _apply_sidebar_visibility(self):
-        self.sidebar_panel.setVisible(self.sidebar_visible)
-        self.btn_edge_expand.setVisible(not self.sidebar_visible)
+    def _apply_sidebar_visibility(self, animate: bool = False):
+        self.btn_edge_expand.setVisible(False)
+        if hasattr(self, "btn_props_pill"):
+            self.btn_props_pill.blockSignals(True)
+            self.btn_props_pill.setChecked(self.sidebar_visible)
+            self.btn_props_pill.blockSignals(False)
+        if animate:
+            self._animate_drawer(
+                self.sidebar_panel,
+                self.sidebar_visible,
+                min_w=276,
+                max_w=356,
+                target_w=292,
+                anim_attr="_anim_left_drawer",
+            )
+        else:
+            self.sidebar_panel.setMinimumWidth(276)
+            self.sidebar_panel.setMaximumWidth(356)
+            self.sidebar_panel.setVisible(self.sidebar_visible)
 
     def _toggle_ui_theme(self):
         self.ui_light_mode = not self.ui_light_mode
@@ -3670,7 +3824,8 @@ class MainWindow(QMainWindow):
             self.btn_sheet_main.setText(_tr(lang, "sheet_main"))
         if hasattr(self, "btn_sheet_asm"):
             self.btn_sheet_asm.setText(_tr(lang, "sheet_asm"))
-        self.btn_dup_tab.setText(_tr(lang, "duplicate"))
+        self.btn_dup_tab.setText("⧉")
+        self.btn_dup_tab.setToolTip(_tr(lang, "duplicate"))
         self.lbl_cotas_hdr.setText(_tr(lang, "cotas_hdr"))
         self.lbl_compare_title.setText(_tr(lang, "compare_hdr"))
         self.btn_fit_both.setText(_tr(lang, "fit_both"))
@@ -4173,7 +4328,9 @@ class MainWindow(QMainWindow):
     def _capture_recent_thumbnail(self, layout_data: BlueprintLayout, cfg: BlueprintConfig):
         if self.model is None or not layout_data.tiles:
             return
-        src_path = getattr(self, "_active_project_path", "") or getattr(self.model, "filepath", "")
+        cur_tab = self._active_tab()
+        proj_p = (cur_tab.project_path if cur_tab and cur_tab.project_path else "") or getattr(self, "_active_project_path", "")
+        src_path = proj_p or getattr(self.model, "filepath", "")
         if not src_path:
             return
         import hashlib
@@ -4375,7 +4532,14 @@ class MainWindow(QMainWindow):
             self._set_status(f"Calibración de impresora guardada: X={fx:.2f}%, Y={fy:.2f}%.")
 
     def _on_toggle_cotas_panel(self, checked: bool):
-        self.cotas_panel.setVisible(checked)
+        self._animate_drawer(
+            self.cotas_panel,
+            checked,
+            min_w=220,
+            max_w=280,
+            target_w=248,
+            anim_attr="_anim_right_drawer",
+        )
         QTimer.singleShot(30, self.canvas.fit_view)
 
     def _current_dim_unit(self) -> str:
@@ -4877,8 +5041,6 @@ class MainWindow(QMainWindow):
         self._push_dims_undo()
         self.custom_dims.append(cd)
         self._refresh_cotas_list()
-        if not self.btn_cotas_panel.isChecked():
-            self.btn_cotas_panel.setChecked(True)
         self._rebuild_layout_only(reset_view=False, undo_label="Agregar cota", undo_coalesce="")
         self._set_status(f"Cota agregada: {self._dim_default_text(cd)} ({len(self.custom_dims)} cota/s manuales).")
 
@@ -5173,6 +5335,34 @@ class MainWindow(QMainWindow):
         if path:
             self.open_file(path)
 
+    def _prepare_target_tab_for_open(self, filepath: str) -> bool:
+        """When a model is already open in the active tab, ask: New Tab / Replace (+Save guard) / Cancel."""
+        if self.model is None or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return True
+        cur_tab = self._active_tab()
+        cur_name = os.path.basename(cur_tab.title) if cur_tab else "plano actual"
+        new_name = os.path.basename(filepath)
+        box = QMessageBox(self)
+        box.setWindowTitle("Abrir archivo")
+        box.setIcon(QMessageBox.Question)
+        box.setText(f"Ya tenés abierto «{cur_name}» en la pestaña actual.")
+        box.setInformativeText(f"¿Cómo querés abrir «{new_name}»?")
+        btn_new = box.addButton("Abrir en nueva pestaña", QMessageBox.AcceptRole)
+        btn_rep = box.addButton("Reemplazar pestaña actual", QMessageBox.DestructiveRole)
+        btn_cancel = box.addButton("Cancelar", QMessageBox.RejectRole)
+        box.setDefaultButton(btn_new)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked == btn_cancel or clicked is None:
+            return False
+        if clicked == btn_new:
+            self._on_new_tab()
+            return True
+        # Replacing current tab: guard unsaved changes first!
+        if cur_tab is not None and not self._confirm_save_dirty_tab(cur_tab):
+            return False
+        return True
+
     def open_file(self, filepath: str, project_payload: Optional[Tuple[str, Dict[str, Any]]] = None):
         if filepath.lower().endswith((".sldprt", ".sldasm")):
             msg = (
@@ -5188,8 +5378,11 @@ class MainWindow(QMainWindow):
             self._record_recent_file(filepath)
             self.open_project_file(filepath)
             return
+        if project_payload is None and not self._prepare_target_tab_for_open(filepath):
+            return
         self._show_editor_view()
-        self._record_recent_file(filepath)
+        if project_payload is None:
+            self._record_recent_file(filepath)
         self._proj_debounce.stop()
         self._pending_start_proj = False
         for w in list(self._active_workers):

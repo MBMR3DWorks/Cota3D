@@ -4,6 +4,37 @@ Todas las versiones publicadas y compilaciones archivadas para **Windows**, **Li
 
 ---
 
+## [3.0.0] - 2027-01-02 (New Year 2027 Edition)
+
+### Added
+- **Unified CAD Exchanger-Style Workspace (`app.py`, `theme.py`):**
+  - Integrated document tabs (`+` and compact `⧉` duplicate button) directly into the sleek top bar alongside `MBMR ▾`, `Open`, `Save`, `Print`, `Export`, Theme, Settings, and Help — eliminating stacked redundant headers and giving the blueprint maximum screen space.
+  - Centered floating-style **CAD Tool Pill Dock** (`#cadPillDock`) grouping *Properties*, *View*, *Dimensioning*, *Layout*, and *Manual Dimensions* in one symmetrical capsule, paired with a compact sheet pagination pill (`‹ Sheet 1/1 ›`).
+  - Smooth **`200 ms OutCubic` slide animations** for both collapsible side drawers (*Properties* on the left, *Manual Dimensions* on the right) in Dark & Light themes.
+- **Infinite Magnetic Crosshair Guides during `Dimension` (`canvas.py`):**
+  - Full-viewport horizontal & vertical dashed alignment guides while picking P1/P2, magnetically snapping to any view's exact outer model bounds (`Left / Right / Top / Bottom` in emerald green) so you can measure accurately from internal centers (e.g., wheel hubs) to distant outer edges (e.g., bumpers) without hunting for a vertex.
+- **`Alt` 5× Micro-Precision Mode (`canvas.py`):**
+  - Hold **`Alt`** while dimensioning, dragging dimension grips, dragging assembly balloons, or moving views (`0.1 mm` step) for silky 5× slower zero-jump precision with a live `ALT · Fino 5×` badge.
+- **Free Placement Override (`Ctrl`) on Circular Detail Views (`canvas.py`):**
+  - Hold **`Ctrl`** while placing or dragging `DETALLE A` to bypass collision locks on dense sheets.
+- **Unsaved-Changes Protection & Smart Multi-Tab Open Prompt (`app.py`):**
+  - Closing a modified tab or exiting the app prompts to *Save* (direct save if linked, or *Save As* if new), *Don't Save*, or *Cancel*.
+  - Opening a new model while a blueprint is already active asks whether to **Open in New Tab** (default), **Replace Current Tab** (with unsaved-changes guard), or **Cancel**.
+- **Smooth Animated Home Brand Button & Crisp Individual Recent Removal (`home_view.py`):**
+  - Smooth `190 ms OutCubic` hover expansion on the bottom-left MBMR brand button and a pixel-centered vector `×` button on every recent-file card.
+
+### Fixed
+- **Zoom/Pan Stability While Dimensioning (`canvas.py`, `app.py`):**
+  - Live linear dimension preview now re-projects from canvas coordinates every frame so zooming or panning mid-dimension stays 100% locked to the model, and adding a dimension no longer forces the right drawer open or shifts the viewport zoom.
+- **Multiple Dimensions From the Same Center/Point (`canvas.py`):**
+  - Existing dimension grips no longer hijack the first click when a drawing tool is active, allowing unlimited dimensions from the same hole center or vertex.
+- **Large-Sheet IRAM Title Block Alignment (`renderer.py`):**
+  - Fixed lower 3-column split from `0.36 / 0.70` to symmetric `0.33 / 0.67`, centering the title column at exactly `50.0%` on large sheets (`A1` / `A0`).
+- **`.cota3d` Recents Deduplication & 3D Thumbnails (`app.py`):**
+  - Opening a `.cota3d` project no longer duplicates the underlying 3D model in Recent Files and captures the 3D isometric thumbnail directly for the `.cota3d` card.
+
+---
+
 ## [2.1.0] - 2026-12-29
 
 ### Added
